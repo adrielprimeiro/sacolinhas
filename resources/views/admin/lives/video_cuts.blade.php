@@ -748,7 +748,8 @@
                     @php
                         $hasCutTimes = $item['cut_start_sec'] !== null && $item['cut_end_sec'] !== null;
                         $isEdited = ($item['video_cut_status'] ?? '') === 'edited';
-                        $isRendered = (in_array(($item['video_cut_status'] ?? ''), ['recorded', 'edited']) || !empty($item['video_cut_url']));
+                        $cutSt = $item['video_cut_status'] ?? '';
+                        $isRendered = ($cutSt !== 'pending') && (in_array($cutSt, ['recorded', 'edited']) || !empty($item['video_cut_url']));
                         $isInvalidTime = !empty($item['is_past_video']);
                         $auditSt = $item['audit_status'] ?? '';
                         $auditScore = $item['audit_score'] ?? null;
@@ -5886,6 +5887,15 @@
         const inp = document.getElementById('global-start-code');
         if (inp && startCode) {
             inp.value = startCode;
+        }
+        const step3Inp = document.getElementById('step3-start-code');
+        if (step3Inp && startCode) {
+            step3Inp.value = startCode;
+        }
+        const fromCodeRadio = document.querySelector('input[name="step3_mode"][value="from_code"]');
+        if (fromCodeRadio && startCode) {
+            fromCodeRadio.checked = true;
+            fromCodeRadio.dispatchEvent(new Event('change'));
         }
         closeCutAuditModal();
         if (typeof openStep3Modal === 'function') {

@@ -485,6 +485,9 @@ class LiveVideoCutsController extends Controller
         $itemsRendered = $liveItems->filter(function ($i) {
             $status = is_array($i) ? ($i['video_cut_status'] ?? '') : ($i->video_cut_status ?? '');
             $url = is_array($i) ? ($i['video_cut_url'] ?? '') : ($i->video_cut_url ?? '');
+            if ($status === 'pending') {
+                return false;
+            }
             return in_array($status, ['recorded', 'edited']) || !empty($url);
         })->count();
         $itemsEdited = $liveItems->filter(function ($i) {
@@ -1730,16 +1733,37 @@ PROMPT;
                         $snippet = $snippetRaw;
                     }
 
+                    $li = $liveItemsById->get($liveItemId);
+                    $timeChanged = !$li
+                        || $li->cut_start_sec === null
+                        || $li->cut_end_sec === null
+                        || abs((float) $li->cut_start_sec - $alignedStart) >= 2.0
+                        || abs((float) $li->cut_end_sec - $alignedEnd) >= 2.0;
+
+                    $updatePayload = [
+                        'cut_start_sec' => $alignedStart,
+                        'cut_end_sec' => $alignedEnd,
+                        'transcription_snippet' => $snippet,
+                        'updated_at' => now()
+                    ];
+
+                    if ($timeChanged && $li && in_array($li->video_cut_status ?? '', ['recorded', 'edited'], true)) {
+                        $updatePayload['video_cut_status'] = 'pending';
+                    }
+
+                    if (Schema::hasColumn('live_items', 'audit_status')) {
+                        $updatePayload['audit_status'] = null;
+                        $updatePayload['audit_score'] = null;
+                        $updatePayload['audit_reason'] = null;
+                        $updatePayload['audit_detected_code'] = null;
+                        $updatePayload['audit_method'] = null;
+                        $updatePayload['audited_at'] = null;
+                    }
+
                     DB::table('live_items')
                         ->where('id', $liveItemId)
-                        ->update([
-                            'cut_start_sec' => $alignedStart,
-                            'cut_end_sec' => $alignedEnd,
-                            'transcription_snippet' => $snippet,
-                            'updated_at' => now()
-                        ]);
+                        ->update($updatePayload);
 
-                    $li = $liveItemsById->get($liveItemId);
                     $lastKnownEndSec = $alignedEnd;
 
                     $results[] = [
@@ -2075,14 +2099,34 @@ PROMPT;
             $lastEndSec = $finalEnd;
             $snippet = $this->getSnippetForTimeRange($live, $finalStart, $finalEnd);
 
+            $timeChanged = $li->cut_start_sec === null
+                || $li->cut_end_sec === null
+                || abs((float) $li->cut_start_sec - $finalStart) >= 2.0
+                || abs((float) $li->cut_end_sec - $finalEnd) >= 2.0;
+
+            $heurUpdate = [
+                'cut_start_sec' => $finalStart,
+                'cut_end_sec' => $finalEnd,
+                'transcription_snippet' => $snippet,
+                'updated_at' => now()
+            ];
+
+            if ($timeChanged && in_array($li->video_cut_status ?? '', ['recorded', 'edited'], true)) {
+                $heurUpdate['video_cut_status'] = 'pending';
+            }
+
+            if (Schema::hasColumn('live_items', 'audit_status')) {
+                $heurUpdate['audit_status'] = null;
+                $heurUpdate['audit_score'] = null;
+                $heurUpdate['audit_reason'] = null;
+                $heurUpdate['audit_detected_code'] = null;
+                $heurUpdate['audit_method'] = null;
+                $heurUpdate['audited_at'] = null;
+            }
+
             DB::table('live_items')
                 ->where('id', $li->id)
-                ->update([
-                    'cut_start_sec' => $finalStart,
-                    'cut_end_sec' => $finalEnd,
-                    'transcription_snippet' => $snippet,
-                    'updated_at' => now()
-                ]);
+                ->update($heurUpdate);
 
             $results[] = [
                 'live_item_id' => $li->id,
@@ -2153,6 +2197,43 @@ PROMPT;
             Log::info("[LiveVideoCuts] Complementando minutagem com fallback heurístico para " . $pendingItems->count() . " itens pendentes na Live #{$live->id}...");
             $heuristicResults = $this->performChronologicalHeuristicDetection($live, $sentences, $pendingItems);
             $aiResults = array_merge($aiResults, $heuristicResults);
+        }
+
+        // 3. Re-audita rapidamente os itens recém-minutados com base nos NOVOS horários para atualizar o painel na hora
+        $processedIds = array_values(array_unique(array_filter(array_column($aiResults, 'live_item_id'))));
+        if (!empty($processedIds) && Schema::hasColumn('live_items', 'audit_status')) {
+            try {
+                $auditService = app(LiveCutAuditService::class);
+                $allRowsForAudit = DB::table('live_items')
+                    ->join('items', 'live_items.item_id', '=', 'items.id')
+                    ->where('live_items.live_id', $live->id)
+                    ->select([
+                        'live_items.*',
+                        'items.nome_do_produto as item_nome',
+                        'items.descricao as item_descricao',
+                        'items.codigo as item_codigo',
+                        'items.preco as item_price',
+                        'items.image as item_image',
+                        'items.marca as item_marca',
+                        'items.cor as item_cor',
+                        'items.tamanho as item_tamanho',
+                    ])
+                    ->orderBy('live_items.id', 'asc')
+                    ->get();
+
+                $batchCtx = $auditService->buildBatchContext($allRowsForAudit);
+                $processedSet = array_flip($processedIds);
+
+                foreach ($allRowsForAudit as $aRow) {
+                    if (!isset($processedSet[$aRow->id])) {
+                        continue;
+                    }
+                    $aRes = $auditService->auditLiveItem($aRow, $live, false, $batchCtx[$aRow->id] ?? []);
+                    $auditService->persistAuditResult((int) $aRow->id, $aRes);
+                }
+            } catch (\Throwable $e) {
+                Log::warning("[LiveVideoCuts] Falha na re-auditoria pós-minutagem da Live #{$live->id}: " . $e->getMessage());
+            }
         }
 
         Log::info("[LiveVideoCuts] Minutagem concluída para Live #{$live->id}: " . count($aiResults) . " itens totalizados.");
@@ -2340,6 +2421,14 @@ PROMPT;
         }
         if (Schema::hasColumn('live_items', 'review_quality')) {
             $updateData['review_quality'] = 'human_adjusted';
+        }
+        if (Schema::hasColumn('live_items', 'audit_status')) {
+            $updateData['audit_status'] = null;
+            $updateData['audit_score'] = null;
+            $updateData['audit_reason'] = null;
+            $updateData['audit_detected_code'] = null;
+            $updateData['audit_method'] = null;
+            $updateData['audited_at'] = null;
         }
 
         DB::table('live_items')
