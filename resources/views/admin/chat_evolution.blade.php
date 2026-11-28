@@ -758,17 +758,11 @@
 
 					if (type === 'image' || /\.(jpg|jpeg|png|webp|gif)(\?|$)/.test(lower)) {
 						return `
-							<div class="mb-2">
-								<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Abrir imagem em tamanho real">
+							<div class="mb-1">
+								<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Clique para abrir a imagem em tamanho real" style="display:inline-block;">
 									<img src="${escapeHtml(url)}" alt="Anexo de imagem"
-										 style="max-width:240px; max-height:280px; width:100%; border-radius:8px; object-fit:cover; display:block; border:1px solid #cbd5e1; background:#fff;">
+										 style="max-width:240px; max-height:320px; width:100%; border-radius:8px; object-fit:cover; display:block; cursor:pointer; border:1px solid #cbd5e1; background:#fff;">
 								</a>
-								<div class="mt-1">
-									<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
-									   class="btn btn-sm py-0 px-2 bg-white text-dark border border-secondary-subtle fw-semibold" style="font-size:0.7rem;">
-										<i class="bi bi-zoom-in me-1"></i>Abrir imagem
-									</a>
-								</div>
 							</div>
 						`;
 					}
