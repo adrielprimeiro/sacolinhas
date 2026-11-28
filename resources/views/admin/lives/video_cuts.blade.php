@@ -2091,7 +2091,7 @@
                 </button>
 
                 <button type="button" id="btn-run-vision-audit" onclick="runBatchCutAudit(true)"
-                        title="Gemini analisa a foto da thumbnail + fala dos itens suspeitos/pendentes (até 35 por rodada)"
+                        title="Gemini analisa a foto da thumbnail + fala dos itens suspeitos/pendentes em lotes de até 40 fotos por clique"
                         style="padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 800; background-color: #4f46e5; color: #ffffff !important; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
                     <i class="fas fa-eye"></i>
                     <span>Auditar Suspeitos c/ Visão IA (Gemini)</span>
@@ -5457,6 +5457,7 @@
                         <div style="position: absolute; top: 8px; left: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                             <span style="padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 900; background-color: #4f46e5; color: #ffffff;">#${escapeHtmlAudit(it.codigo_live)}</span>
                             ${statusBadge}
+                            ${it.audit_method === 'ai_vision' ? '<span style="padding: 3px 7px; border-radius: 6px; font-size: 10px; font-weight: 800; background-color: #312e81; color: #ffffff;">👁️ IA</span>' : ''}
                         </div>
                         <div style="position: absolute; bottom: 8px; right: 8px;">${videoLinkBtn}</div>
                     </div>
@@ -5497,6 +5498,7 @@
             stateItem.audit_score = score;
             stateItem.audit_reason = reason;
             if (auditData.detected_code) stateItem.audit_detected_code = auditData.detected_code;
+            if (auditData.method || auditData.audit_method) stateItem.audit_method = auditData.method || auditData.audit_method;
         }
 
         const card = document.getElementById(`item-card-${liveItemId}`);
@@ -5584,15 +5586,36 @@
         }
     }
 
-    async function runBatchCutAudit(useVision) {
+    function setAuditModalFeedback(text, tone) {
         const fb = document.getElementById('audit-modal-feedback');
+        if (!fb) return;
+        fb.textContent = text || '';
+        if (!text) {
+            fb.style.cssText = 'font-size: 12px; font-weight: 700; color: #1f2937;';
+            return;
+        }
+        if (tone === 'error') {
+            fb.style.cssText = 'font-size: 12px; font-weight: 800; color: #991b1b; background-color: #fee2e2; border: 1px solid #fca5a5; padding: 5px 10px; border-radius: 8px;';
+        } else if (tone === 'success') {
+            fb.style.cssText = 'font-size: 12px; font-weight: 800; color: #166534; background-color: #dcfce7; border: 1px solid #86efac; padding: 5px 10px; border-radius: 8px;';
+        } else if (tone === 'info') {
+            fb.style.cssText = 'font-size: 12px; font-weight: 800; color: #1e3a8a; background-color: #dbeafe; border: 1px solid #93c5fd; padding: 5px 10px; border-radius: 8px;';
+        } else {
+            fb.style.cssText = 'font-size: 12px; font-weight: 700; color: #1f2937;';
+        }
+    }
+
+    async function runBatchCutAudit(useVision) {
         const btn = document.getElementById(useVision ? 'btn-run-vision-audit' : 'btn-run-fast-audit');
         const prevHtml = btn ? btn.innerHTML : '';
         if (btn) {
             btn.disabled = true;
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Auditando...</span>';
         }
-        if (fb) fb.textContent = useVision ? 'Analisando fotos + transcrições com Gemini Vision (pode levar ~30s)...' : 'Auditando todos os cortes da live...';
+        setAuditModalFeedback(
+            useVision ? '👁️ Enviando thumbnails em lotes para o Gemini Vision (aguarde ~20-40s)...' : '⚡ Auditando todos os cortes da live...',
+            'info'
+        );
 
         const startCode = document.getElementById('global-start-code')?.value || '';
 
@@ -5618,14 +5641,17 @@
                 if (data.drift) {
                     updateCascadeDriftBanner(data.drift);
                 }
-                if (fb) fb.textContent = data.message || 'Auditoria concluída!';
+                const tone = (data.vision_error && Number(data.vision_analyzed || 0) === 0)
+                    ? 'error'
+                    : (useVision && Number(data.vision_analyzed || 0) > 0 ? 'success' : 'neutral');
+                setAuditModalFeedback(data.message || 'Auditoria concluída!', tone);
                 renderAuditVisualGrid();
                 applyItemCardFilters();
             } else {
-                if (fb) fb.textContent = data.message || 'Falha ao executar auditoria.';
+                setAuditModalFeedback(data.message || 'Falha ao executar auditoria.', 'error');
             }
         } catch (err) {
-            if (fb) fb.textContent = 'Erro de conexão durante a auditoria.';
+            setAuditModalFeedback('Erro de conexão durante a auditoria.', 'error');
         } finally {
             if (btn) {
                 btn.disabled = false;
@@ -5640,6 +5666,7 @@
             btnEl.disabled = true;
             btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
         }
+        setAuditModalFeedback('👁️ Analisando foto com Gemini Vision...', 'info');
         try {
             const resp = await fetch(`/admin/lives/${liveId}/cortes/audit-item/${liveItemId}`, {
                 method: 'POST',
@@ -5654,10 +5681,13 @@
             if (resp.ok && data.success && data.audit) {
                 applyAuditResultToCard(liveItemId, data.audit);
                 renderAuditVisualGrid();
+                setAuditModalFeedback(data.message || '👁️ Foto analisada com sucesso!', 'success');
             } else {
+                setAuditModalFeedback(data.message || 'Não foi possível auditar este item.', 'error');
                 alert(data.message || 'Não foi possível auditar este item.');
             }
         } catch (err) {
+            setAuditModalFeedback('Erro de conexão ao chamar Visão IA.', 'error');
             alert('Erro de conexão ao chamar Visão IA.');
         } finally {
             if (btnEl) {

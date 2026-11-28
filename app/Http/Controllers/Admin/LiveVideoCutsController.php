@@ -3954,38 +3954,95 @@ PROMPT;
         $batchContext = $auditService->buildBatchContext($rows);
         $results = [];
         $auditedCount = 0;
+        $visionAnalyzed = 0;
+        $changedCount = 0;
+        $remainingForVision = 0;
 
-        foreach ($rows as $row) {
-            $codeNum = (int) preg_replace('/\D+/', '', (string) ($row->codigo_live ?? ''));
-            if ($startCode !== null && $codeNum > 0 && $codeNum < $startCode) {
-                continue;
+        if ($useVision) {
+            // Modo Visão IA em lotes de 5 imagens por chamada:
+            // Prioriza itens 'warning' (Conferir) e 'mismatch' NÃO duplicados que ainda não passaram por Visão IA!
+            $candidates = [];
+            foreach ($rows as $row) {
+                $codeNum = (int) preg_replace('/\D+/', '', (string) ($row->codigo_live ?? ''));
+                if ($startCode !== null && $codeNum > 0 && $codeNum < $startCode) {
+                    continue;
+                }
+
+                $st = $row->audit_status ?? null;
+                $method = $row->audit_method ?? null;
+                $dupCount = (int) ($batchContext[$row->id]['duplicate_count'] ?? 1);
+
+                // Pula aprovados/reprovados manualmente, cortes duplicados óbvios e os que já passaram pela Visão IA
+                if (in_array($st, ['approved', 'rejected'], true) || $dupCount >= 2 || $method === 'ai_vision') {
+                    continue;
+                }
+
+                if ($onlySuspicious && $st === 'ok') {
+                    continue;
+                }
+
+                $priority = match ($st) {
+                    'warning' => 1,
+                    'mismatch' => 2,
+                    default => 3,
+                };
+                $candidates[] = ['priority' => $priority, 'row' => $row];
             }
 
-            if ($preserveApproved && ($row->audit_status ?? null) === 'approved') {
-                $results[$row->id] = [
-                    'status'        => 'approved',
-                    'score'         => (int) ($row->audit_score ?? 100),
-                    'reason'        => $row->audit_reason ?? 'Aprovado manualmente.',
-                    'detected_code' => $row->audit_detected_code,
-                    'method'        => $row->audit_method ?? 'human',
-                ];
-                continue;
+            usort($candidates, fn($a, $b) => $a['priority'] <=> $b['priority']);
+
+            $maxPerClick = 40;
+            $toProcess = array_slice($candidates, 0, $maxPerClick);
+            $remainingForVision = max(0, count($candidates) - count($toProcess));
+
+            // Envia em blocos de 5 fotos por requisição Gemini (rápido e econômico em cota!)
+            foreach (array_chunk($toProcess, 5) as $chunk) {
+                $chunkRows = array_map(fn($c) => $c['row'], $chunk);
+                $chunkResults = $auditService->auditChunkWithGeminiVision($chunkRows, $live);
+
+                foreach ($chunkRows as $row) {
+                    $prevSt = $row->audit_status ?? null;
+                    if (isset($chunkResults[$row->id])) {
+                        $res = $chunkResults[$row->id];
+                        $auditService->persistAuditResult((int) $row->id, $res);
+                        $results[$row->id] = $res;
+                        $auditedCount++;
+                        $visionAnalyzed++;
+                        if ($res['status'] !== $prevSt) {
+                            $changedCount++;
+                        }
+                    }
+                }
+
+                // Se todos os modelos Gemini falharam por cota neste lote, interrompe sem perder tempo
+                if (empty($chunkResults) && !empty($auditService->lastVisionError)) {
+                    break;
+                }
+
+                usleep(300000);
             }
+        } else {
+            foreach ($rows as $row) {
+                $codeNum = (int) preg_replace('/\D+/', '', (string) ($row->codigo_live ?? ''));
+                if ($startCode !== null && $codeNum > 0 && $codeNum < $startCode) {
+                    continue;
+                }
 
-            if ($onlySuspicious && !in_array($row->audit_status ?? null, ['warning', 'mismatch', null, ''], true)) {
-                continue;
-            }
+                if ($preserveApproved && in_array($row->audit_status ?? null, ['approved', 'rejected'], true)) {
+                    $results[$row->id] = [
+                        'status'        => $row->audit_status,
+                        'score'         => (int) ($row->audit_score ?? ($row->audit_status === 'approved' ? 100 : 0)),
+                        'reason'        => $row->audit_reason ?? 'Decisão manual preservada.',
+                        'detected_code' => $row->audit_detected_code,
+                        'method'        => $row->audit_method ?? 'human',
+                    ];
+                    continue;
+                }
 
-            // No modo Visão IA em lote, limita a 35 itens por rodada para evitar timeout HTTP
-            $callVisionNow = $useVision && $auditedCount < 35;
-            $res = $auditService->auditLiveItem($row, $live, $callVisionNow, $batchContext[$row->id] ?? []);
-            $auditService->persistAuditResult((int) $row->id, $res);
-
-            $results[$row->id] = $res;
-            $auditedCount++;
-
-            if ($callVisionNow) {
-                usleep(250000);
+                $res = $auditService->auditLiveItem($row, $live, false, $batchContext[$row->id] ?? []);
+                $auditService->persistAuditResult((int) $row->id, $res);
+                $results[$row->id] = $res;
+                $auditedCount++;
             }
         }
 
@@ -4000,15 +4057,34 @@ PROMPT;
         Cache::forget('loja_popular_sizes_v2');
         Cache::forget('loja_quick_stats_v2');
 
-        return response()->json([
-            'success'       => true,
-            'audited_count' => $auditedCount,
-            'used_vision'   => $useVision,
-            'drift'         => $drift,
-            'results'       => $results,
-            'message'       => $drift['has_cascade_drift']
+        if ($useVision) {
+            if ($visionAnalyzed === 0 && !empty($auditService->lastVisionError)) {
+                $msg = '⚠️ Visão IA não conseguiu analisar os itens: ' . $auditService->lastVisionError;
+            } elseif ($visionAnalyzed === 0) {
+                $msg = 'ℹ️ Nenhum item suspeito pendente de análise por Visão IA (cortes duplicados/já revisados foram pulados).';
+            } else {
+                $modelTag = $auditService->lastVisionModel ? " ({$auditService->lastVisionModel})" : '';
+                $moreTag = $remainingForVision > 0 ? " Restam {$remainingForVision} suspeitos — clique novamente para continuar." : '';
+                $msg = "👁️ Visão IA{$modelTag} analisou {$visionAnalyzed} foto(s) ({$changedCount} mudaram de status).{$moreTag}";
+            }
+        } else {
+            $msg = $drift['has_cascade_drift']
                 ? ('🚨 ' . $drift['summary'])
-                : "Auditoria concluída em {$auditedCount} item(ns): {$drift['ok_count']} OK, {$drift['warning_count']} conferir, {$drift['mismatch_count']} incompatível(is).",
+                : "Auditoria rápida concluída em {$auditedCount} item(ns): {$drift['ok_count']} OK, {$drift['warning_count']} conferir, {$drift['mismatch_count']} errado(s).";
+        }
+
+        return response()->json([
+            'success'              => true,
+            'audited_count'        => $auditedCount,
+            'vision_analyzed'      => $visionAnalyzed,
+            'changed_count'        => $changedCount,
+            'remaining_for_vision' => $remainingForVision,
+            'vision_model'         => $auditService->lastVisionModel,
+            'vision_error'         => $auditService->lastVisionError,
+            'used_vision'          => $useVision,
+            'drift'                => $drift,
+            'results'              => $results,
+            'message'              => $msg,
         ]);
     }
 
@@ -4043,12 +4119,26 @@ PROMPT;
 
         $auditService = app(LiveCutAuditService::class);
         $res = $auditService->auditLiveItem($row, $live, $useVision);
+
+        if ($useVision && !empty($auditService->lastVisionError) && ($res['method'] ?? '') === 'rules') {
+            return response()->json([
+                'success'      => false,
+                'live_item_id' => (int) $liveItemId,
+                'vision_error' => $auditService->lastVisionError,
+                'message'      => '⚠️ Visão IA não conseguiu analisar a foto: ' . $auditService->lastVisionError,
+            ]);
+        }
+
         $auditService->persistAuditResult((int) $liveItemId, $res);
 
         return response()->json([
             'success'      => true,
             'live_item_id' => (int) $liveItemId,
             'audit'        => $res,
+            'vision_model' => $auditService->lastVisionModel,
+            'message'      => $useVision
+                ? ('👁️ Foto analisada pela Visão IA' . ($auditService->lastVisionModel ? " ({$auditService->lastVisionModel})" : '') . '.')
+                : 'Item auditado com sucesso.',
         ]);
     }
 

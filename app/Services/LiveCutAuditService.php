@@ -16,6 +16,21 @@ use Illuminate\Support\Facades\Storage;
 class LiveCutAuditService
 {
     /**
+     * Modelos Gemini multimodais ativos (em ordem de custo-benefício / cota disponível).
+     */
+    protected array $visionModels = [
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-3.8-flash',
+        'gemini-2.5-flash',
+    ];
+
+    protected array $disabledModels = [];
+    public ?string $lastVisionError = null;
+    public ?string $lastVisionModel = null;
+
+    /**
      * Grupos semânticos de categorias de vestuário para detectar troca de peça no áudio.
      */
     protected array $categoryGroups = [
@@ -570,12 +585,157 @@ class LiveCutAuditService
     }
 
     /**
-     * Chama Gemini Multimodal (Foto da thumbnail + Transcrição vs Cadastro do item).
+     * Audita um lote (até 5 itens) em UMA ÚNICA chamada multimodal do Gemini Vision.
+     * Muito mais rápido e econômico em cota de RPM/RPD do que 1 chamada por foto.
+     *
+     * @param array<int, object> $rows
+     * @return array<int, array> Mapa [live_item_id => resultado_auditoria]
+     */
+    public function auditChunkWithGeminiVision(array $rows, ?Live $live = null): array
+    {
+        $this->lastVisionError = null;
+        if (empty($rows)) {
+            return [];
+        }
+
+        $geminiKey = config('services.gemini.paid_api_key') ?: (config('services.gemini.api_key') ?: env('GEMINI_API_KEY', ''));
+        if (empty($geminiKey)) {
+            $this->lastVisionError = 'Chave GEMINI_API_KEY não configurada no servidor.';
+            return [];
+        }
+
+        $parts = [[
+            'text' => "Você é um auditor visual de qualidade do brechó online Minha Mania.\n"
+                . "Abaixo você receberá " . count($rows) . " item(ns) de uma live. Para cada item, compare:\n"
+                . "- Os dados do ITEM CADASTRADO (código, produto, marca, cor, tamanho, preço)\n"
+                . "- A IMAGEM (thumbnail capturada do vídeo da live) enviada logo abaixo do texto de cada item\n"
+                . "- O TRECHO FALADO na live\n\n"
+                . "OBJETIVO: identificar se o corte de vídeo/thumbnail realmente mostra a peça cadastrada ou se houve descompasso de minutagem (vídeo de outra peça).\n\n"
+                . "REGRAS DE JULGAMENTO:\n"
+                . "1. 'mismatch' (score 0..30): a imagem mostra claramente outro tipo de peça ou cor totalmente diferente do cadastro (ex: cadastro diz 'Vestido Preto' e a foto mostra uma calça jeans, bolsa ou calçado), OU na fala a apresentadora anuncia claramente outro código/produto/preço.\n"
+                . "2. 'ok' (score 78..98): a peça segurada/vestida pela apresentadora na imagem combina com o produto/cor/estilo do cadastro (mesmo que a transcrição seja curta ou vaga), OU imagem + fala confirmam o item.\n"
+                . "3. 'warning' (score 45..65): use APENAS quando a imagem estiver borrada/em transição sem mostrar a peça direito E a fala também for vaga.\n"
+                . "4. Foque na peça em destaque na mão ou no corpo da apresentadora (ignore roupas ao fundo na arara).\n\n"
+                . "Responda SOMENTE em JSON válido no formato exato abaixo, contendo UM objeto por item com o mesmo 'id' informado:\n"
+                . '{"items":[{"id":123,"status":"ok|warning|mismatch","score":85,"detected_code":null,"visual_description":"descrição curta da peça vista na foto","reason":"explicação objetiva em português de até 140 caracteres"}]}',
+        ]];
+
+        $rowById = [];
+        $rowByCode = [];
+        $hasImageById = [];
+
+        foreach ($rows as $idx => $row) {
+            $rowId = (int) $row->id;
+            $expectedCode = $this->extractNumericCode($row->codigo_live ?? $row->item_codigo ?? '');
+            $itemName = trim((string) ($row->item_nome ?? $row->nome_do_produto ?? ''));
+            $itemDesc = trim((string) ($row->item_descricao ?? $row->descricao ?? ''));
+            $itemBrand = trim((string) ($row->item_marca ?? $row->marca ?? ''));
+            $itemColor = trim((string) ($row->item_cor ?? $row->cor ?? ''));
+            $itemSize = trim((string) ($row->item_tamanho ?? $row->tamanho ?? ''));
+            $itemPrice = (float) ($row->item_price ?? $row->preco ?? 0);
+            $priceFmt = $itemPrice > 0 ? ('R$ ' . number_format($itemPrice, 2, ',', '.')) : 'Não informado';
+
+            $snippet = trim((string) ($row->transcription_snippet ?? ''));
+            if ($snippet === '' && $live && !empty($live->transcription_raw) && $row->cut_start_sec !== null && $row->cut_end_sec !== null) {
+                $snippet = $this->extractSnippetFromRaw($live->transcription_raw, (float) $row->cut_start_sec, (float) $row->cut_end_sec);
+            }
+            $snippetShort = $snippet !== '' ? mb_substr($snippet, 0, 260) : '(Sem transcrição — julgue pela imagem)';
+
+            $thumbPath = $this->resolveThumbnailAbsolutePath($row);
+            $encodedImg = $thumbPath ? $this->encodeImageForVision($thumbPath) : null;
+            $hasImageById[$rowId] = ($encodedImg !== null);
+
+            $rowById[$rowId] = $row;
+            if ($expectedCode !== '') {
+                $rowByCode[$expectedCode] = $rowId;
+            }
+
+            $itemNum = $idx + 1;
+            $parts[] = [
+                'text' => "\n--- ITEM {$itemNum} (id={$rowId}) ---\n"
+                    . "Código Live: #{$expectedCode}\n"
+                    . "Produto: {$itemName}\n"
+                    . "Marca: " . ($itemBrand ?: 'N/I') . " | Cor: " . ($itemColor ?: 'N/I') . " | Tam: " . ($itemSize ?: 'N/I') . " | Preço: {$priceFmt}\n"
+                    . ($itemDesc !== '' ? ("Descrição: " . mb_substr($itemDesc, 0, 160) . "\n") : '')
+                    . "Fala no corte: {$snippetShort}\n"
+                    . ($encodedImg ? "Imagem do item id={$rowId} a seguir:" : "Imagem do item id={$rowId}: (sem thumbnail disponível)"),
+            ];
+
+            if ($encodedImg) {
+                $parts[] = ['inline_data' => $encodedImg];
+            }
+        }
+
+        $parsed = $this->callGeminiMultimodalJson($geminiKey, $parts, 45);
+        if (!is_array($parsed)) {
+            return [];
+        }
+
+        $entries = [];
+        if (isset($parsed['items']) && is_array($parsed['items'])) {
+            $entries = $parsed['items'];
+        } elseif (array_is_list($parsed)) {
+            $entries = $parsed;
+        } elseif (isset($parsed['id']) || isset($parsed['status'])) {
+            $entries = [$parsed];
+        }
+
+        $results = [];
+        foreach ($entries as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $entryId = isset($entry['id']) ? (int) $entry['id'] : 0;
+            if (!isset($rowById[$entryId]) && !empty($entry['expected_code'])) {
+                $codeKey = preg_replace('/\D+/', '', (string) $entry['expected_code']);
+                if (isset($rowByCode[$codeKey])) {
+                    $entryId = $rowByCode[$codeKey];
+                }
+            }
+            if (!isset($rowById[$entryId])) {
+                continue;
+            }
+
+            $st = in_array($entry['status'] ?? '', ['ok', 'warning', 'mismatch'], true) ? $entry['status'] : 'warning';
+            $score = max(0, min(100, (int) ($entry['score'] ?? ($st === 'ok' ? 88 : ($st === 'mismatch' ? 15 : 55)))));
+            $visDesc = trim((string) ($entry['visual_description'] ?? ''));
+            $reason = trim((string) ($entry['reason'] ?? ''));
+            $combinedReason = implode(' | ', array_filter([
+                $reason !== '' ? $reason : null,
+                $visDesc !== '' ? ('Imagem: ' . $visDesc) : null,
+            ]));
+            if ($combinedReason === '') {
+                $combinedReason = $st === 'ok'
+                    ? 'Peça confirmada pela Visão IA.'
+                    : ($st === 'mismatch' ? 'Peça incompatível segundo Visão IA.' : 'Imagem inconclusiva na Visão IA.');
+            }
+
+            $detectedCode = !empty($entry['detected_code']) ? preg_replace('/\D+/', '', (string) $entry['detected_code']) : null;
+            if ($detectedCode === '') {
+                $detectedCode = null;
+            }
+
+            $results[$entryId] = [
+                'status'        => $st,
+                'score'         => $score,
+                'reason'        => $combinedReason,
+                'detected_code' => $detectedCode,
+                'method'        => !empty($hasImageById[$entryId]) ? 'ai_vision' : 'ai_text',
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
+     * Chama Gemini Multimodal para um único item (Foto da thumbnail + Transcrição vs Cadastro do item).
      */
     protected function runGeminiAudit(array $ctx): ?array
     {
+        $this->lastVisionError = null;
         $geminiKey = config('services.gemini.paid_api_key') ?: (config('services.gemini.api_key') ?: env('GEMINI_API_KEY', ''));
         if (empty($geminiKey)) {
+            $this->lastVisionError = 'Chave GEMINI_API_KEY não configurada no servidor.';
             return null;
         }
 
@@ -596,7 +756,7 @@ class LiveCutAuditService
             . "REGRAS DE JULGAMENTO:\n"
             . "1. Se a imagem mostra um tipo de peça/cor totalmente diferente do cadastro (ex: cadastro diz 'Vestido Preto' e a foto mostra uma calça jeans ou sapato) -> status='mismatch'.\n"
             . "2. Se no texto falado a apresentadora anuncia claramente OUTRO código (ex: 'código 314' quando o item é #311) ou outro produto/preço -> status='mismatch'.\n"
-            . "3. Se imagem e fala batem com o item cadastrado -> status='ok'.\n"
+            . "3. Se a peça em destaque na imagem combina com o item cadastrado (mesmo com fala vaga) -> status='ok'.\n"
             . "4. Se a imagem estiver borrada/sem mostrar a peça direito e o texto for vago -> status='warning'.\n\n"
             . "Responda SOMENTE em JSON válido neste formato exato:\n"
             . '{"status":"ok|warning|mismatch","score":0,"detected_code":null,"visual_description":"descrição curta da peça vista na foto","reason":"explicação direta em português de até 140 caracteres"}';
@@ -604,26 +764,44 @@ class LiveCutAuditService
         $parts = [['text' => $prompt]];
 
         $thumbPath = $ctx['thumb_path'] ?? null;
-        if ($thumbPath && file_exists($thumbPath) && filesize($thumbPath) > 500 && filesize($thumbPath) < 4 * 1024 * 1024) {
-            $ext = strtolower(pathinfo($thumbPath, PATHINFO_EXTENSION));
-            $mime = match ($ext) {
-                'png'  => 'image/png',
-                'webp' => 'image/webp',
-                default => 'image/jpeg',
-            };
-            $parts[] = [
-                'inline_data' => [
-                    'mime_type' => $mime,
-                    'data'      => base64_encode(file_get_contents($thumbPath)),
-                ],
+        if ($thumbPath) {
+            $encoded = $this->encodeImageForVision($thumbPath);
+            if ($encoded) {
+                $parts[] = ['inline_data' => $encoded];
+            }
+        }
+
+        $parsed = $this->callGeminiMultimodalJson($geminiKey, $parts, 30);
+        if (is_array($parsed) && isset($parsed['status'])) {
+            $st = in_array($parsed['status'], ['ok', 'warning', 'mismatch'], true) ? $parsed['status'] : 'warning';
+            $detected = !empty($parsed['detected_code']) ? preg_replace('/\D+/', '', (string) $parsed['detected_code']) : null;
+            return [
+                'status'             => $st,
+                'score'              => max(0, min(100, (int) ($parsed['score'] ?? ($st === 'ok' ? 90 : ($st === 'mismatch' ? 15 : 55))))),
+                'detected_code'      => $detected !== '' ? $detected : null,
+                'visual_description' => trim((string) ($parsed['visual_description'] ?? '')),
+                'reason'             => trim((string) ($parsed['reason'] ?? '')),
             ];
         }
 
-        $models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-        foreach ($models as $model) {
+        return null;
+    }
+
+    /**
+     * Executa chamada JSON multimodal no Gemini testando a lista de modelos ativos com fallback automático.
+     */
+    protected function callGeminiMultimodalJson(string $geminiKey, array $parts, int $timeout = 35): ?array
+    {
+        $errors = [];
+
+        foreach ($this->visionModels as $model) {
+            if (!empty($this->disabledModels[$model])) {
+                continue;
+            }
+
             try {
                 $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$geminiKey}";
-                $resp = Http::timeout(25)->post($url, [
+                $resp = Http::timeout($timeout)->post($url, [
                     'contents' => [
                         ['role' => 'user', 'parts' => $parts],
                     ],
@@ -634,12 +812,19 @@ class LiveCutAuditService
                 ]);
 
                 if (!$resp->successful()) {
-                    Log::warning("[LiveCutAudit] Gemini {$model} falhou ({$resp->status()}): " . mb_substr($resp->body(), 0, 300));
+                    $status = $resp->status();
+                    $apiMsg = (string) ($resp->json('error.message') ?? mb_substr($resp->body(), 0, 200));
+                    Log::warning("[LiveCutAudit] Gemini {$model} falhou ({$status}): {$apiMsg}");
+                    if (in_array($status, [403, 404, 429], true)) {
+                        $this->disabledModels[$model] = true;
+                    }
+                    $errors[] = "{$model}: HTTP {$status}";
                     continue;
                 }
 
                 $raw = $resp->json('candidates.0.content.parts.0.text');
                 if (!$raw) {
+                    $errors[] = "{$model}: resposta vazia";
                     continue;
                 }
 
@@ -649,22 +834,89 @@ class LiveCutAuditService
                 }
 
                 $parsed = json_decode($clean, true);
-                if (is_array($parsed) && isset($parsed['status'])) {
-                    $st = in_array($parsed['status'], ['ok', 'warning', 'mismatch'], true) ? $parsed['status'] : 'warning';
-                    return [
-                        'status'             => $st,
-                        'score'              => max(0, min(100, (int) ($parsed['score'] ?? ($st === 'ok' ? 90 : ($st === 'mismatch' ? 15 : 55))))),
-                        'detected_code'      => !empty($parsed['detected_code']) ? preg_replace('/\D+/', '', (string) $parsed['detected_code']) : null,
-                        'visual_description' => trim((string) ($parsed['visual_description'] ?? '')),
-                        'reason'             => trim((string) ($parsed['reason'] ?? '')),
-                    ];
+                if (is_array($parsed)) {
+                    $this->lastVisionModel = $model;
+                    $this->lastVisionError = null;
+                    return $parsed;
                 }
+
+                Log::warning("[LiveCutAudit] Gemini {$model} retornou JSON inválido: " . mb_substr($clean, 0, 200));
+                $errors[] = "{$model}: JSON inválido";
             } catch (\Throwable $e) {
                 Log::warning("[LiveCutAudit] Exceção Gemini {$model}: " . $e->getMessage());
+                $errors[] = "{$model}: erro de rede/timeout";
             }
         }
 
+        $this->lastVisionError = !empty($errors)
+            ? ('Falha na API Gemini (' . implode(', ', array_slice($errors, 0, 3)) . ').')
+            : 'Todos os modelos Gemini estão sem cota ou indisponíveis no momento.';
+
         return null;
+    }
+
+    /**
+     * Redimensiona a thumbnail para no máximo 512px JPEG (~25-45KB) para envio rápido e econômico ao Gemini Vision.
+     */
+    protected function encodeImageForVision(string $thumbPath): ?array
+    {
+        if (!file_exists($thumbPath) || !is_readable($thumbPath)) {
+            return null;
+        }
+        $size = @filesize($thumbPath);
+        if (!$size || $size < 500 || $size > 8 * 1024 * 1024) {
+            return null;
+        }
+
+        $raw = @file_get_contents($thumbPath);
+        if ($raw === false || $raw === '') {
+            return null;
+        }
+
+        if (function_exists('imagecreatefromstring') && function_exists('imagejpeg')) {
+            $src = @imagecreatefromstring($raw);
+            if ($src !== false) {
+                $w = imagesx($src);
+                $h = imagesy($src);
+                $maxDim = 512;
+                if ($w > 0 && $h > 0) {
+                    $scale = min(1.0, $maxDim / max($w, $h));
+                    $nw = max(1, (int) round($w * $scale));
+                    $nh = max(1, (int) round($h * $scale));
+                    $dst = imagecreatetruecolor($nw, $nh);
+                    imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
+                    ob_start();
+                    imagejpeg($dst, null, 78);
+                    $jpegBytes = ob_get_clean();
+                    imagedestroy($dst);
+                    imagedestroy($src);
+                    if (is_string($jpegBytes) && strlen($jpegBytes) > 200) {
+                        return [
+                            'mime_type' => 'image/jpeg',
+                            'data'      => base64_encode($jpegBytes),
+                        ];
+                    }
+                } else {
+                    imagedestroy($src);
+                }
+            }
+        }
+
+        if ($size >= 4 * 1024 * 1024) {
+            return null;
+        }
+
+        $ext = strtolower(pathinfo($thumbPath, PATHINFO_EXTENSION));
+        $mime = match ($ext) {
+            'png'  => 'image/png',
+            'webp' => 'image/webp',
+            default => 'image/jpeg',
+        };
+
+        return [
+            'mime_type' => $mime,
+            'data'      => base64_encode($raw),
+        ];
     }
 
     /**
