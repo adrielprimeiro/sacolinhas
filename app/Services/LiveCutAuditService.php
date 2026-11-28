@@ -1140,22 +1140,22 @@ class LiveCutAuditService
         // Define janela cronológica principal com base nos vizinhos confirmados
         $winStart = null;
         $winEnd = null;
-        if ($prevEnd !== null && $nextStart !== null && ($nextStart - $prevEnd) <= 1200) {
-            $winStart = max(0.0, $prevEnd - 45.0);
-            $winEnd = $nextStart + 45.0;
+        if ($prevEnd !== null && $nextStart !== null && ($nextStart - $prevEnd) <= 900) {
+            $winStart = max(0.0, $prevEnd - 25.0);
+            $winEnd = $nextStart + 25.0;
         } elseif ($prevEnd !== null) {
-            $winStart = max(0.0, $prevEnd - 30.0);
-            $winEnd = $prevEnd + 720.0;
+            $winStart = max(0.0, $prevEnd - 20.0);
+            $winEnd = $prevEnd + 360.0;
         } elseif ($nextStart !== null) {
-            $winStart = max(0.0, $nextStart - 720.0);
-            $winEnd = $nextStart + 30.0;
+            $winStart = max(0.0, $nextStart - 360.0);
+            $winEnd = $nextStart + 20.0;
         }
 
         $winnerRegex = '/(?:saiu\s+pra|saiu\s+para|ficou\s+pra|ficou\s+para|fila\s+pro|fila\s+para|quem\s+levou|quem\s+pediu|ganhadora|foi\s+pra)/iu';
-        $codeKeywordRegex = '/\b(?:codigo|c[oó]digo|peca|pe[cç]a|numero|n[uú]mero|item)\b/iu';
+        $codeKeywordRegex = '/\b(?:codigo|c[oó]digo|peca|pe[cç]a|numero|n[uú]mero|item|c)\b/iu';
 
         $codeMentions = [];
-        $selectedIndices = [];
+        $windowIndices = [];
 
         // 1) Coleta frases da janela dos vizinhos e menções explícitas do código em TODA a live
         foreach ($sentences as $idx => $s) {
@@ -1168,7 +1168,7 @@ class LiveCutAuditService
 
             $inWin = ($winStart !== null && $winEnd !== null && $sEnd >= $winStart && $sStart <= $winEnd);
             if ($inWin) {
-                $selectedIndices[$idx] = true;
+                $windowIndices[$idx] = true;
             }
 
             if ($codeInt > 0) {
@@ -1188,18 +1188,38 @@ class LiveCutAuditService
                             'in_win'       => $inWin,
                             'overlaps_old' => $overlapsOld,
                         ];
-
-                        // Inclui contexto de ±7 frases ao redor da menção
-                        for ($k = max(0, $idx - 7); $k <= min(count($sentences) - 1, $idx + 3); $k++) {
-                            $selectedIndices[$k] = true;
-                        }
                     }
                 }
             }
         }
 
-        // 2) Se ainda temos poucas frases candidatas, busca por palavras do produto/marca/preço em toda a live
-        if (count($selectedIndices) < 30) {
+        // Ordena menções de código por relevância (palavra-chave "código" + dentro da janela dos vizinhos + diferente do corte antigo)
+        if (!empty($codeMentions)) {
+            usort($codeMentions, function ($a, $b) {
+                $scoreA = ($a['has_code_kw'] ? 6 : 0) + ($a['in_win'] ? 4 : 0) + (!$a['overlaps_old'] ? 2 : 0);
+                $scoreB = ($b['has_code_kw'] ? 6 : 0) + ($b['in_win'] ? 4 : 0) + (!$b['overlaps_old'] ? 2 : 0);
+                return $scoreB <=> $scoreA;
+            });
+        }
+
+        // 2) Monta conjunto enxuto e focado de frases candidatas para o Gemini (sem poluir com 15 minutos de outras peças!)
+        $selectedIndices = [];
+        if (!empty($codeMentions)) {
+            // Se achamos menções explícitas do código, focamos cirurgicamente em ±8 frases ao redor das top 3 menções
+            foreach (array_slice($codeMentions, 0, 3) as $cm) {
+                for ($k = max(0, $cm['idx'] - 8); $k <= min(count($sentences) - 1, $cm['idx'] + 2); $k++) {
+                    $selectedIndices[$k] = true;
+                }
+            }
+        } else {
+            // Sem menção explícita de código: usa a janela dos vizinhos (limitada a 70 frases)
+            foreach (array_slice(array_keys($windowIndices), 0, 70) as $wi) {
+                $selectedIndices[$wi] = true;
+            }
+        }
+
+        // Se ainda temos poucas frases candidatas, busca por palavras do produto/marca/preço em toda a live
+        if (count($selectedIndices) < 15) {
             $expectedGroups = $this->detectCategoryGroups($this->normalizeText($itemName . ' ' . $itemDesc));
             $normBrand = $this->normalizeText($itemBrand);
             $extraScored = [];
@@ -1221,7 +1241,7 @@ class LiveCutAuditService
                     }
                 }
                 if ($itemPrice > 0) {
-                    foreach ($this->extractPrices($norm) as $p) {
+                    foreach ($this->extractSpokenPrices($norm) as $p) {
                         if (abs($p - $itemPrice) <= 1.0) {
                             $sc += 2;
                             break;
@@ -1234,35 +1254,16 @@ class LiveCutAuditService
             }
 
             usort($extraScored, fn($a, $b) => $b['score'] <=> $a['score']);
-            foreach (array_slice($extraScored, 0, 6) as $es) {
+            foreach (array_slice($extraScored, 0, 5) as $es) {
                 $cIdx = $es['idx'];
-                for ($k = max(0, $cIdx - 5); $k <= min(count($sentences) - 1, $cIdx + 4); $k++) {
+                for ($k = max(0, $cIdx - 5); $k <= min(count($sentences) - 1, $cIdx + 3); $k++) {
                     $selectedIndices[$k] = true;
                 }
             }
         }
 
         ksort($selectedIndices);
-        $candidateIndices = array_keys($selectedIndices);
-
-        // Limita a 160 frases mais relevantes para manter a chamada rápida e barata
-        if (count($candidateIndices) > 160) {
-            // Prioriza menções diretas de código + entorno imediato dos vizinhos
-            $priority = [];
-            foreach ($codeMentions as $cm) {
-                for ($k = max(0, $cm['idx'] - 7); $k <= min(count($sentences) - 1, $cm['idx'] + 3); $k++) {
-                    $priority[$k] = true;
-                }
-            }
-            foreach ($candidateIndices as $ci) {
-                if (count($priority) >= 160) {
-                    break;
-                }
-                $priority[$ci] = true;
-            }
-            ksort($priority);
-            $candidateIndices = array_keys($priority);
-        }
+        $candidateIndices = array_slice(array_keys($selectedIndices), 0, 80);
 
         // 3) Localização de alta precisão com Gemini (entende português falado, números soletrados e limites naturais)
         $geminiKey = config('services.gemini.paid_api_key') ?: (config('services.gemini.api_key') ?: env('GEMINI_API_KEY', ''));
@@ -1298,7 +1299,7 @@ class LiveCutAuditService
                 . "Precisamos REFAZER o corte de UM ÚNICO item porque o corte anterior estava errado.\n"
                 . "Localize nos trechos transcritos abaixo o EXATO intervalo [start_sec, end_sec] em que a apresentadora apresenta ESTA peça específica.\n\n"
                 . "=== ITEM PARA LOCALIZAR ===\n"
-                . "- Código da Live: #{$expectedCode}\n"
+                . "- Código da Live OBRIGATÓRIO: #{$expectedCode}\n"
                 . "- Produto: {$itemName}\n"
                 . "- Marca: " . ($itemBrand ?: 'N/I') . " | Cor: " . ($itemColor ?: 'N/I') . " | Tamanho: " . ($itemSize ?: 'N/I') . " | Preço: {$priceFmt}\n"
                 . ($itemDesc !== '' ? ("- Descrição: " . mb_substr($itemDesc, 0, 200) . "\n") : '')
@@ -1307,12 +1308,12 @@ class LiveCutAuditService
                 . "\n=== TRECHOS DA TRANSCRIÇÃO ===\n"
                 . implode("\n", $linesText) . "\n\n"
                 . "REGRAS RIGOROSAS:\n"
-                . "1. O Whisper frequentemente soletra códigos com vírgulas/espaços (ex: 'código 1, 4, 3' ou '1 4 3' significa #143).\n"
-                . "2. 'start_sec' deve ser o início da fala em que ela pega/apresenta ESTA peça (NÃO inclua a peça anterior).\n"
-                . "3. 'end_sec' deve ser logo após ela terminar de falar o preço/código/detalhes desta peça (duração típica: 15s a 65s).\n"
-                . "4. Ignore falas de 'saiu pra fulana / fila pro código X' — queremos o momento em que a peça é MOSTRADA para venda.\n"
-                . "5. EVITE repetir exatamente o intervalo anterior marcado como errado, a menos que o item realmente esteja naquela região com início/fim deslocados.\n"
-                . "6. Se esta peça definitivamente NÃO aparece nos trechos (ex: a gravação acabou antes deste código), retorne found=false.\n\n"
+                . "1. NUNCA selecione um trecho em que a apresentadora anuncia explicitamente OUTRO número de código diferente de #{$expectedCode} (ex: nunca pegue código 149 se estamos procurando #{$expectedCode}).\n"
+                . "2. O Whisper frequentemente soletra códigos com vírgulas/espaços (ex: 'código 1, 4, 3' ou '1 4 3' significa #143).\n"
+                . "3. 'start_sec' deve ser o início da fala em que ela pega/apresenta ESTA peça (NÃO inclua a fala do código da peça anterior!).\n"
+                . "4. 'end_sec' deve ser logo após ela terminar de falar o preço/código #{$expectedCode} (NÃO invada a fala da próxima peça; duração típica: 12s a 60s).\n"
+                . "5. Ignore falas de 'saiu pra fulana / fila pro código X' — queremos o momento em que a peça é MOSTRADA para venda.\n"
+                . "6. Se esta peça definitivamente NÃO aparece nos trechos, retorne found=false.\n\n"
                 . "Responda SOMENTE em JSON válido:\n"
                 . '{"found":true,"start_sec":0,"end_sec":0,"confidence":90,"reason":"explicação curta em português"}';
 
@@ -1328,7 +1329,7 @@ class LiveCutAuditService
                     $s = max(0.0, round($s, 2));
                     $e = round($e, 2);
                     if (($e - $s) < 10.0) {
-                        $e = round($s + 15.0, 2);
+                        $e = round($s + 14.0, 2);
                     }
                     if (($e - $s) > 85.0) {
                         $e = round($s + 60.0, 2);
@@ -1338,6 +1339,25 @@ class LiveCutAuditService
                             $found = false;
                         } else {
                             $e = min(round($videoDuration, 2), $e);
+                        }
+                    }
+
+                    // Validação rígida anti-código-trocado: confere o que está realmente falado em [s, e]
+                    if ($found && $codeInt > 0) {
+                        $candParts = [];
+                        foreach ($sentences as $sent) {
+                            $st = (float) ($sent['start'] ?? 0);
+                            $en = (float) ($sent['end'] ?? $st);
+                            if ($en >= ($s + 0.5) && $st <= ($e - 0.5)) {
+                                $candParts[] = trim((string) ($sent['text'] ?? ''));
+                            }
+                        }
+                        $candNorm = $this->normalizeText(implode(' ', $candParts));
+                        $spokenCodes = $this->extractSpokenCodes($candNorm, $itemPrice, $itemSize);
+                        $hasExpected = $this->containsSpokenNumber($candNorm, $codeInt);
+                        if (!$hasExpected && !empty($spokenCodes['explicit']) && !in_array($codeInt, $spokenCodes['explicit'], true)) {
+                            Log::warning("[LiveCutAudit] AI locator descartado para #{$expectedCode}: trecho [{$s}..{$e}] citou outro código (" . implode(',', $spokenCodes['explicit']) . ").");
+                            $found = false;
                         }
                     }
 
@@ -1352,26 +1372,17 @@ class LiveCutAuditService
                             'reason'     => $reason ?: 'Trecho localizado automaticamente pela IA na transcrição.',
                         ];
                     }
-                } elseif (!$found && $reason !== '') {
-                    // Se a IA disse explicitamente que não encontrou E também não há menção exata de código, já retorna
-                    if (empty($codeMentions)) {
-                        return [
-                            'found'  => false,
-                            'reason' => $reason,
-                        ];
-                    }
+                } elseif (!$found && $reason !== '' && empty($codeMentions)) {
+                    return [
+                        'found'  => false,
+                        'reason' => $reason,
+                    ];
                 }
             }
         }
 
         // 4) Fallback determinístico por menção de código na transcrição
         if (!empty($codeMentions)) {
-            usort($codeMentions, function ($a, $b) {
-                $scoreA = ($a['has_code_kw'] ? 4 : 0) + ($a['in_win'] ? 3 : 0) + (!$a['overlaps_old'] ? 2 : 0);
-                $scoreB = ($b['has_code_kw'] ? 4 : 0) + ($b['in_win'] ? 3 : 0) + (!$b['overlaps_old'] ? 2 : 0);
-                return $scoreB <=> $scoreA;
-            });
-
             $best = $codeMentions[0];
             $mIdx = $best['idx'];
             $mStart = $best['start'];
@@ -1392,15 +1403,22 @@ class LiveCutAuditService
                     break;
                 }
                 $sText = (string) ($sentences[$i]['text'] ?? '');
-                if (preg_match('/\b(?:c[oó]digo|pe[cç]a|n[uú]mero)\s*(?:dela\s+|dele\s+)?(?:[eé]\s+(?:o\s+)?)?\d+/iu', $sText)) {
+                if (preg_match('/\b(?:c[oó]digo|pe[cç]a|n[uú]mero|c)\s*(?:dela\s+|dele\s+)?(?:[eé]\s+(?:o\s+)?)?\d+/iu', $sText)) {
                     break;
                 }
                 $startSec = $sStart;
             }
 
-            $endSec = (float) ($sentences[min(count($sentences) - 1, $mIdx + 1)]['end'] ?? ($best['end'] + 4.0));
-            if (($endSec - $startSec) < 12.0) {
-                $endSec = $startSec + 20.0;
+            // Fim exato logo após anunciar o código, sem invadir a próxima peça
+            $endSec = (float) ($best['end'] ?? ($mStart + 8.0));
+            if (isset($sentences[$mIdx + 1])) {
+                $nextSStart = (float) ($sentences[$mIdx + 1]['start'] ?? $endSec);
+                if ($nextSStart > $endSec) {
+                    $endSec = min($nextSStart - 0.3, $endSec + 2.5);
+                }
+            }
+            if (($endSec - $startSec) < 10.0) {
+                $endSec = $startSec + 16.0;
             }
             if (($endSec - $startSec) > 70.0) {
                 $endSec = $startSec + 55.0;
@@ -1414,7 +1432,7 @@ class LiveCutAuditService
                     'found'      => true,
                     'start_sec'  => round(max(0.0, $startSec), 2),
                     'end_sec'    => round($endSec, 2),
-                    'confidence' => 78,
+                    'confidence' => 85,
                     'source'     => 'regex_locator',
                     'reason'     => 'Código #' . $expectedCode . ' localizado diretamente na transcrição.',
                 ];

@@ -4324,7 +4324,7 @@ PROMPT;
                 if ($other->cut_start_sec === null || $other->cut_end_sec === null) {
                     continue;
                 }
-                if (in_array($other->audit_status ?? null, ['mismatch', 'rejected'], true)) {
+                if (!in_array($other->audit_status ?? null, ['ok', 'approved'], true)) {
                     continue;
                 }
                 if (($batchCtx[$other->id]['duplicate_count'] ?? 1) >= 2) {
