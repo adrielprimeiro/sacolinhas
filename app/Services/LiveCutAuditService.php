@@ -296,9 +296,11 @@ class LiveCutAuditService
 
     /**
      * Reprova um corte e remove vídeo/thumbnail de live_cuts/ do cadastro do item para não aparecer errado na loja.
+     * Quando $deleteCutFiles = true (botão "Corte Errado"), exclui também os arquivos de corte (.mp4/miniaturas)
+     * e limpa as colunas de vídeo/minutagem em live_items, deixando aquele item completamente sem vídeo.
      * Preserva fotos reais de estúdio se o item já tinha fotos próprias.
      */
-    public function unlinkCutMediaFromItem(int $liveItemId, ?string $reason = null): array
+    public function unlinkCutMediaFromItem(int $liveItemId, ?string $reason = null, bool $deleteCutFiles = false): array
     {
         $liveItem = DB::table('live_items')->where('id', $liveItemId)->first();
         if (!$liveItem) {
@@ -307,8 +309,52 @@ class LiveCutAuditService
 
         $removedMediaCount = 0;
         $clearedImage = false;
+        $deletedFilesCount = 0;
+        $updatedItemImageUrl = null;
+
+        // Coleta caminhos de arquivos de corte antes de limpar o banco (para exclusão segura em disco)
+        $pathsToDelete = [];
+        if ($deleteCutFiles) {
+            if (!empty($liveItem->video_cut_path)) {
+                $pathsToDelete[] = (string) $liveItem->video_cut_path;
+            }
+            if (!empty($liveItem->thumbnail_candidates)) {
+                $cands = is_string($liveItem->thumbnail_candidates)
+                    ? json_decode($liveItem->thumbnail_candidates, true)
+                    : $liveItem->thumbnail_candidates;
+                if (is_array($cands)) {
+                    foreach ($cands as $c) {
+                        $p = is_array($c) ? ($c['path'] ?? null) : (is_string($c) ? $c : null);
+                        if (!empty($p)) {
+                            $pathsToDelete[] = (string) $p;
+                        }
+                    }
+                }
+            }
+        }
 
         if (!empty($liveItem->item_id)) {
+            // Coleta eventuais thumbnails de vídeo em item_media antes de apagar o vínculo
+            if ($deleteCutFiles) {
+                $videoMedias = ItemMedia::where('item_id', $liveItem->item_id)
+                    ->where('media_type', 'video')
+                    ->where(function ($q) use ($liveItem) {
+                        $q->where('url', 'like', '%live_cuts/%');
+                        if (!empty($liveItem->video_cut_path)) {
+                            $q->orWhere('url', $liveItem->video_cut_path);
+                        }
+                    })
+                    ->get();
+                foreach ($videoMedias as $vm) {
+                    if (!empty($vm->url)) {
+                        $pathsToDelete[] = (string) $vm->url;
+                    }
+                    if (!empty($vm->thumbnail_url)) {
+                        $pathsToDelete[] = (string) $vm->thumbnail_url;
+                    }
+                }
+            }
+
             // Remove apenas vídeos vinculados da live (preserva fotos reais do produto!)
             $removedMediaCount = ItemMedia::where('item_id', $liveItem->item_id)
                 ->where('media_type', 'video')
@@ -322,24 +368,55 @@ class LiveCutAuditService
 
             // Se a capa principal do item apontava para live_cuts/, limpa ou restaura a 1ª foto de estúdio real
             $itemObj = Item::find($liveItem->item_id);
-            if ($itemObj && !empty($itemObj->image) && str_contains($itemObj->image, 'live_cuts/')) {
-                $studioPhoto = ItemMedia::where('item_id', $itemObj->id)
-                    ->where('media_type', 'image')
-                    ->where('url', 'not like', '%live_cuts/%')
-                    ->orderByDesc('is_cover')
-                    ->orderBy('position')
-                    ->orderBy('id')
-                    ->first();
+            if ($itemObj) {
+                if (!empty($itemObj->image) && str_contains($itemObj->image, 'live_cuts/')) {
+                    if ($deleteCutFiles) {
+                        $pathsToDelete[] = (string) $itemObj->image;
+                    }
+                    $studioPhoto = ItemMedia::where('item_id', $itemObj->id)
+                        ->where('media_type', 'image')
+                        ->where('url', 'not like', '%live_cuts/%')
+                        ->orderByDesc('is_cover')
+                        ->orderBy('position')
+                        ->orderBy('id')
+                        ->first();
 
-                $itemObj->image = $studioPhoto ? ($studioPhoto->thumbnail_url ?: $studioPhoto->url) : null;
-                $itemObj->save();
-                $clearedImage = true;
+                    $itemObj->image = $studioPhoto ? ($studioPhoto->thumbnail_url ?: $studioPhoto->url) : null;
+                    $itemObj->save();
+                    $clearedImage = true;
+                }
+
+                if (!empty($itemObj->image)) {
+                    $updatedItemImageUrl = str_starts_with($itemObj->image, 'http')
+                        ? $itemObj->image
+                        : Storage::url(ltrim(str_replace('/storage/', '', $itemObj->image), '/'));
+                }
             }
         }
 
         $update = [
             'updated_at' => now(),
         ];
+
+        if ($deleteCutFiles) {
+            $update['video_cut_path'] = null;
+            $update['video_cut_filename'] = null;
+            $update['video_cut_url'] = null;
+            $update['video_cut_duration'] = null;
+            $update['video_cut_status'] = 'none';
+            $update['video_cut_finished_at'] = null;
+            $update['cut_start_sec'] = null;
+            $update['cut_end_sec'] = null;
+            $update['transcription_snippet'] = null;
+            if (Schema::hasColumn('live_items', 'thumbnail_candidates')) {
+                $update['thumbnail_candidates'] = null;
+            }
+            if (Schema::hasColumn('live_items', 'middle_cut_start_sec')) {
+                $update['middle_cut_start_sec'] = null;
+                $update['middle_cut_end_sec'] = null;
+            }
+        }
+
         if (Schema::hasColumn('live_items', 'is_reviewed')) {
             $update['is_reviewed'] = false;
         }
@@ -354,6 +431,50 @@ class LiveCutAuditService
         }
         DB::table('live_items')->where('id', $liveItemId)->update($update);
 
+        // Exclui fisicamente do disco apenas arquivos exclusivos dentro de live_cuts/ não usados por outros registros
+        if ($deleteCutFiles && !empty($pathsToDelete)) {
+            $uniqueRelPaths = [];
+            foreach ($pathsToDelete as $rawPath) {
+                $rel = ltrim(str_replace(['\\', '/storage/'], ['/', ''], $rawPath), '/');
+                if (str_starts_with($rel, 'live_cuts/') && !str_contains($rel, '..')) {
+                    $uniqueRelPaths[$rel] = true;
+                }
+            }
+
+            foreach (array_keys($uniqueRelPaths) as $rel) {
+                $stillUsedByLiveItem = DB::table('live_items')
+                    ->where('id', '!=', $liveItemId)
+                    ->where(function ($q) use ($rel) {
+                        $q->where('video_cut_path', $rel);
+                        if (Schema::hasColumn('live_items', 'thumbnail_candidates')) {
+                            $q->orWhere('thumbnail_candidates', 'like', '%' . $rel . '%');
+                        }
+                    })
+                    ->exists();
+
+                if ($stillUsedByLiveItem) {
+                    continue;
+                }
+
+                $stillUsedByMedia = ItemMedia::where('url', $rel)
+                    ->orWhere('thumbnail_url', $rel)
+                    ->exists();
+
+                if ($stillUsedByMedia) {
+                    continue;
+                }
+
+                try {
+                    if (Storage::disk('public')->exists($rel)) {
+                        Storage::disk('public')->delete($rel);
+                        $deletedFilesCount++;
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning("[LiveCutAudit] Falha ao remover arquivo {$rel}: " . $e->getMessage());
+                }
+            }
+        }
+
         Cache::forget('loja_popular_sizes_v2');
         Cache::forget('loja_quick_stats_v2');
         Cache::forget('loja_sitemap_xml_v1');
@@ -362,6 +483,9 @@ class LiveCutAuditService
             'success'             => true,
             'removed_media_count' => $removedMediaCount,
             'cleared_image'       => $clearedImage,
+            'deleted_files_count' => $deletedFilesCount,
+            'cut_deleted'         => $deleteCutFiles,
+            'item_image'          => $updatedItemImageUrl,
         ];
     }
 

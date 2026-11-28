@@ -4265,16 +4265,19 @@ PROMPT;
 
         $reason = !empty($validated['reason'])
             ? $validated['reason']
-            : 'Corte reprovado manualmente (vídeo não corresponde ao item) — mídia removida da Loja.';
-        $res = $auditService->unlinkCutMediaFromItem((int) $liveItemId, $reason);
+            : 'Corte excluído manualmente (vídeo errado) — item deixado sem vídeo e removido da Loja.';
+        $res = $auditService->unlinkCutMediaFromItem((int) $liveItemId, $reason, true);
 
         return response()->json([
             'success'             => true,
             'audit_status'        => 'rejected',
             'audit_score'         => 0,
+            'cut_deleted'         => true,
             'removed_media_count' => $res['removed_media_count'] ?? 0,
+            'deleted_files_count' => $res['deleted_files_count'] ?? 0,
             'cleared_image'       => $res['cleared_image'] ?? false,
-            'message'             => 'Corte reprovado! Vídeo/capa da live removidos da Loja.',
+            'item_image'          => $res['item_image'] ?? null,
+            'message'             => '🗑️ Corte excluído! Item deixado sem vídeo e removido da Loja.',
         ]);
     }
 

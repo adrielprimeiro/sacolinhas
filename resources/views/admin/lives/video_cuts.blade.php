@@ -907,10 +907,10 @@
                                         <i class="fas fa-eye"></i>
                                     </button>
 
-                                    <!-- Botão Reprovar Corte e Remover da Loja -->
+                                    <!-- Botão Reprovar e Excluir Corte (deixa item sem vídeo) -->
                                     <button type="button"
                                             onclick="saveCutAuditDecision({{ $item['live_item_id'] }}, 'reject')"
-                                            title="Corte ERRADO — reprovar e remover vídeo/capa da Loja Online"
+                                            title="Corte ERRADO — excluir o corte, apagar vídeo/capa da live e deixar este item sem vídeo"
                                             class="p-2 rounded-xl text-xs transition cursor-pointer shadow-xs"
                                             style="background-color: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5;">
                                         <i class="fas fa-ban"></i>
@@ -5491,7 +5491,7 @@
                                 <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'approve')" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #15803d; color: #ffffff !important;">
                                     ✓ Bateu
                                 </button>
-                                <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'reject')" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #dc2626; color: #ffffff !important;">
+                                <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'reject')" title="Excluir este corte e deixar o item sem vídeo (remove da Loja)" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #dc2626; color: #ffffff !important;">
                                     ✕ Errado
                                 </button>
                                 <button type="button" onclick="runSingleVisionAudit(${it.live_item_id}, this)" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #4f46e5; color: #ffffff !important;">
@@ -5741,6 +5741,34 @@
             });
             const data = await resp.json();
             if (resp.ok && data.success) {
+                if (decision === 'reject' && data.cut_deleted) {
+                    const stateItem = auditItemsState.find(i => Number(i.live_item_id) === Number(liveItemId));
+                    if (stateItem) {
+                        stateItem.video_cut_url = null;
+                        stateItem.video_cut_status = 'none';
+                        stateItem.thumbnail_candidates = [];
+                        stateItem.cut_start_sec = null;
+                        stateItem.cut_end_sec = null;
+                        stateItem.cut_start_formatted = '';
+                        stateItem.cut_end_formatted = '';
+                        stateItem.transcription_snippet = '';
+                        stateItem.item_image = data.item_image || 'https://placehold.co/400x300?text=Sem+Video';
+                    }
+
+                    const cardEl = document.getElementById(`item-card-${liveItemId}`);
+                    if (cardEl) {
+                        cardEl.setAttribute('data-has-cut', '0');
+                        cardEl.setAttribute('data-is-rendered', '0');
+                        cardEl.setAttribute('data-is-edited', '0');
+                        const vidLink = cardEl.querySelector('a[title="Assistir / Baixar Vídeo Cortado"]');
+                        if (vidLink) vidLink.remove();
+                    }
+                    const inpStart = document.getElementById(`input-start-${liveItemId}`);
+                    const inpEnd = document.getElementById(`input-end-${liveItemId}`);
+                    if (inpStart) inpStart.value = '';
+                    if (inpEnd) inpEnd.value = '';
+                }
+
                 applyAuditResultToCard(liveItemId, {
                     status: data.audit_status,
                     score: data.audit_score,
@@ -5749,6 +5777,7 @@
                 });
                 setAuditModalFeedback(data.message, decision === 'approve' ? 'success' : 'error');
                 renderAuditVisualGrid();
+                applyItemCardFilters();
             } else {
                 alert(data.message || 'Falha ao salvar decisão.');
             }
