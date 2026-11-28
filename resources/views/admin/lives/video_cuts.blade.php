@@ -5713,10 +5713,10 @@
                 applyAuditResultToCard(liveItemId, {
                     status: data.audit_status,
                     score: data.audit_score,
-                    reason: data.message
+                    reason: data.message,
+                    method: 'human'
                 });
-                const fb = document.getElementById('audit-modal-feedback');
-                if (fb) fb.textContent = data.message;
+                setAuditModalFeedback(data.message, decision === 'approve' ? 'success' : 'error');
                 renderAuditVisualGrid();
             } else {
                 alert(data.message || 'Falha ao salvar decisão.');

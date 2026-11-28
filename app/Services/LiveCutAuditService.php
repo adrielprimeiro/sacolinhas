@@ -345,6 +345,7 @@ class LiveCutAuditService
         }
         if (Schema::hasColumn('live_items', 'audit_status')) {
             $update['audit_status'] = 'rejected';
+            $update['audit_score'] = 0;
             $update['audit_method'] = 'human';
             $update['audited_at'] = now();
             if ($reason) {

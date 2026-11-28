@@ -4174,7 +4174,9 @@ PROMPT;
             ]);
         }
 
-        $reason = $validated['reason'] ?: 'Corte reprovado manualmente (vídeo não corresponde ao item) — mídia removida da Loja.';
+        $reason = !empty($validated['reason'])
+            ? $validated['reason']
+            : 'Corte reprovado manualmente (vídeo não corresponde ao item) — mídia removida da Loja.';
         $res = $auditService->unlinkCutMediaFromItem((int) $liveItemId, $reason);
 
         return response()->json([
