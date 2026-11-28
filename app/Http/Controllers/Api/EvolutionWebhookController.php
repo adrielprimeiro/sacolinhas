@@ -304,7 +304,20 @@ class EvolutionWebhookController extends Controller
         $without55 = (strlen($digits) >= 12 && str_starts_with($digits, '55')) ? substr($digits, 2) : $digits;
         $with55 = (strlen($without55) === 10 || strlen($without55) === 11) ? ('55' . $without55) : $digits;
 
-        $candidates = array_values(array_unique(array_filter([$digits, $without55, $with55])));
+        $candidates = [$digits, $without55, $with55];
+
+        // Suporte ao 9º dígito brasileiro (WhatsApp frequentemente omite o 9º dígito em DDDs fora de SP/RJ)
+        if (strlen($without55) === 10) {
+            $with9 = substr($without55, 0, 2) . '9' . substr($without55, 2);
+            $candidates[] = $with9;
+            $candidates[] = '55' . $with9;
+        } elseif (strlen($without55) === 11 && substr($without55, 2, 1) === '9') {
+            $without9 = substr($without55, 0, 2) . substr($without55, 3);
+            $candidates[] = $without9;
+            $candidates[] = '55' . $without9;
+        }
+
+        $candidates = array_values(array_unique(array_filter($candidates)));
 
         return User::whereIn('whatsapp', $candidates)
             ->orWhereIn('phone', $candidates)
