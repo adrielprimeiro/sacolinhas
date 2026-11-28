@@ -159,8 +159,11 @@
                         <a href="{{ route('admin.live-chat.contador') }}" target="_blank" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-purple-600 hover:bg-white {{ request()->routeIs('admin.live-chat.contador') ? 'font-bold text-purple-600 bg-white shadow-xs' : '' }}">
                             <i class="fas fa-calculator mr-1.5 text-purple-500"></i> Contador de Itens (Telão)
                         </a>
+                        <a href="{{ route('admin.lives.cortes.latest') }}" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-indigo-600 hover:bg-white {{ request()->routeIs('admin.lives.cortes', 'admin.lives.cortes.latest') ? 'font-bold text-indigo-600 bg-white shadow-xs' : '' }}">
+                            <i class="fas fa-cut mr-1.5 text-indigo-500"></i> Cortes da Live (Fatiador)
+                        </a>
                         <a href="{{ route('admin.lives.cortes.social') }}" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-pink-600 hover:bg-white {{ request()->routeIs('admin.lives.cortes.social*') ? 'font-bold text-pink-600 bg-white shadow-xs' : '' }}">
-                            <i class="fas fa-film mr-1.5 text-pink-500"></i> Cortes de Vídeo
+                            <i class="fas fa-film mr-1.5 text-pink-500"></i> Cortes de Vídeo (Social)
                         </a>
                         <a href="{{ route('admin.severino.cliper') }}" class="flex items-center justify-between py-1 px-2 rounded text-xs text-gray-600 hover:text-pink-600 hover:bg-white {{ request()->routeIs('admin.severino.cliper*') ? 'font-bold text-pink-600 bg-white shadow-xs' : '' }}">
                             <div class="flex items-center">

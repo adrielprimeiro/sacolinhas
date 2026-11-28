@@ -23,6 +23,8 @@ class LiveVideoCutsController extends Controller
      */
     public function indexLatest(Request $request)
     {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Acesso exclusivo da Matriz.');
+
         $liveId = $request->query('live_id');
         if ($liveId) {
             return redirect()->route('admin.lives.cortes', ['liveId' => $liveId]);
@@ -268,6 +270,8 @@ class LiveVideoCutsController extends Controller
      */
     public function index($liveId)
     {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Acesso exclusivo da Matriz.');
+
         $live = Live::findOrFail($liveId);
         $lives = Live::orderBy('id', 'desc')->limit(40)->get();
 
