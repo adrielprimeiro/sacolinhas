@@ -812,6 +812,12 @@ class LiveChatController extends Controller
             $live = Live::find($liveId);
             $liveBrechoId = $live ? ($live->brecho_id ?: 1) : 1;
         }
+        if (!$live) {
+            $live = Live::where('ativo', true)->orderByDesc('id')->first();
+            if ($live) {
+                $liveBrechoId = $live->brecho_id ?: 1;
+            }
+        }
 
         $item = null;
         if ($itemId) {
@@ -880,12 +886,13 @@ class LiveChatController extends Controller
         // 2. Se o item estiver em sacolinha de cliente, atualiza o preço na sacolinha imediatamente
         $sacolinhaPrice = $newPrice;
         if ($live && $live->tipo_live === 'precinho') {
-            $sacolinhaPrice = $newPrice * 0.5;
+            $sacolinhaPrice = round($newPrice * 0.5, 2);
         }
 
         // Atualiza em todas as sacolinhas ativas que contenham esta peça
         $sacolinhasAfetadas = Sacolinhas::withoutGlobalScopes()
             ->where('item_id', $item->id)
+            ->where('status', '!=', 'pedido')
             ->update([
                 'price' => $sacolinhaPrice,
                 'updated_at' => now()
@@ -1104,6 +1111,10 @@ class LiveChatController extends Controller
 
                 if ($userExistingSac) {
                     $userExistingSac->increment('quantity');
+                    $userExistingSac->update([
+                        'price' => $price,
+                        'updated_at' => now()
+                    ]);
                     $createdSacolinhaId = $userExistingSac->id;
                 } else {
                     $newSac = Sacolinhas::create([
@@ -3110,6 +3121,10 @@ class LiveChatController extends Controller
 
                 if ($userExisting) {
                     $userExisting->increment('quantity');
+                    $userExisting->update([
+                        'price' => $price,
+                        'updated_at' => now()
+                    ]);
                     $msgSuccess = 'Mais 1 unidade adicionada à sacola desta cliente!';
                 } else {
                     // 1. Criar a sacolinha do cliente nesta live (permite colocar o mesmo item em sacolinhas de clientes diferentes)

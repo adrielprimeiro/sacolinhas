@@ -50,6 +50,25 @@ class CheckoutController extends Controller
                     ], 400);
                 }
 
+                // Sincronizar preços atualizados dos itens com as sacolinhas antes de fechar o checkout
+                foreach ($itensSacolinha as $sacola) {
+                    $itemDb = DB::table('items')->where('id', $sacola->item_id)->first();
+                    if ($itemDb && (float)$itemDb->preco > 0) {
+                        $liveRow = $sacola->live_id ? DB::table('lives')->where('id', $sacola->live_id)->first() : null;
+                        $expectedPrice = (float) $itemDb->preco;
+                        if ($liveRow && $liveRow->tipo_live === 'precinho') {
+                            $expectedPrice = round($expectedPrice * 0.5, 2);
+                        }
+                        if (abs((float)$sacola->price - $expectedPrice) > 0.001) {
+                            DB::table('sacolinhas')->where('id', $sacola->id)->update([
+                                'price' => $expectedPrice,
+                                'updated_at' => now()
+                            ]);
+                            $sacola->price = $expectedPrice;
+                        }
+                    }
+                }
+
                 $brechoIds = $itensSacolinha->pluck('brecho_id')->map(fn($b) => $b ? (int)$b : 1)->unique();
                 if ($brechoIds->count() > 1) {
                     return response()->json([

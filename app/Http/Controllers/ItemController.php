@@ -383,6 +383,29 @@ class ItemController extends Controller
 
 		$item->update($validated);
 
+        // Se o preço do item foi alterado, sincroniza todas as sacolinhas ativas (não fechadas)
+        if (isset($validated['preco'])) {
+            $novoPreco = (float) $validated['preco'];
+            $sacolinhasAbertas = DB::table('sacolinhas')
+                ->where('item_id', $item->id)
+                ->where('status', '!=', 'pedido')
+                ->get(['id', 'live_id', 'price']);
+
+            foreach ($sacolinhasAbertas as $sacAberto) {
+                $precoSacola = $novoPreco;
+                if ($sacAberto->live_id) {
+                    $liveRow = DB::table('lives')->where('id', $sacAberto->live_id)->first();
+                    if ($liveRow && $liveRow->tipo_live === 'precinho') {
+                        $precoSacola = round($novoPreco * 0.5, 2);
+                    }
+                }
+                DB::table('sacolinhas')->where('id', $sacAberto->id)->update([
+                    'price' => $precoSacola,
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
         if ($request->has('categorias')) {
             $item->categorias()->sync($request->categorias);
         } else {

@@ -179,6 +179,25 @@ class AdminSacolinhaController extends Controller
             ])
             ->get();
 
+        // Sincronizar preços atualizados dos itens com as sacolinhas abertas
+        foreach ($itens as $it) {
+            $itemDb = DB::table('items')->where('id', $it->item_id)->first();
+            if ($itemDb && (float)$itemDb->preco > 0) {
+                $liveRow = $it->live_id ? DB::table('lives')->where('id', $it->live_id)->first() : null;
+                $expectedPrice = (float) $itemDb->preco;
+                if ($liveRow && $liveRow->tipo_live === 'precinho') {
+                    $expectedPrice = round($expectedPrice * 0.5, 2);
+                }
+                if (abs((float)$it->price - $expectedPrice) > 0.001) {
+                    DB::table('sacolinhas')->where('id', $it->sacolinha_id)->update([
+                        'price' => $expectedPrice,
+                        'updated_at' => now()
+                    ]);
+                    $it->price = $expectedPrice;
+                }
+            }
+        }
+
         $total = (float) $itens->sum('price');
         $brechos = \App\Models\Brecho::where('ativo', 1)->orderBy('id')->get();
         $brechoAtual = DB::table('brechos')->where('id', $brechoId)->first();
@@ -343,6 +362,25 @@ class AdminSacolinhaController extends Controller
                     ->whereIn('id', $request->itens)
                     ->where('user_id', $userId)
                     ->get();
+
+                // Sincronizar preços atualizados dos itens com as sacolinhas antes de fechar o pedido
+                foreach ($itensSacolinha as $sacola) {
+                    $itemDb = DB::table('items')->where('id', $sacola->item_id)->first();
+                    if ($itemDb && (float)$itemDb->preco > 0) {
+                        $liveRow = $sacola->live_id ? DB::table('lives')->where('id', $sacola->live_id)->first() : null;
+                        $expectedPrice = (float) $itemDb->preco;
+                        if ($liveRow && $liveRow->tipo_live === 'precinho') {
+                            $expectedPrice = round($expectedPrice * 0.5, 2);
+                        }
+                        if (abs((float)$sacola->price - $expectedPrice) > 0.001) {
+                            DB::table('sacolinhas')->where('id', $sacola->id)->update([
+                                'price' => $expectedPrice,
+                                'updated_at' => now()
+                            ]);
+                            $sacola->price = $expectedPrice;
+                        }
+                    }
+                }
 
                 $subtotal = 0;
                 foreach ($itensSacolinha as $sacola) {
@@ -584,6 +622,9 @@ class AdminSacolinhaController extends Controller
 
         $itens = $itensQuery->orderBy('s.add_at', 'asc')
             ->select([
+                's.id as sacolinha_id',
+                's.item_id',
+                's.live_id',
                 's.price',
                 's.add_at',
                 's.status as sacolinha_status',
@@ -593,6 +634,25 @@ class AdminSacolinhaController extends Controller
                 'i.marca',
             ])
             ->get();
+
+        // Sincronizar preços atualizados dos itens no PDF
+        foreach ($itens as $it) {
+            $itemDb = DB::table('items')->where('id', $it->item_id)->first();
+            if ($itemDb && (float)$itemDb->preco > 0) {
+                $liveRow = $it->live_id ? DB::table('lives')->where('id', $it->live_id)->first() : null;
+                $expectedPrice = (float) $itemDb->preco;
+                if ($liveRow && $liveRow->tipo_live === 'precinho') {
+                    $expectedPrice = round($expectedPrice * 0.5, 2);
+                }
+                if (abs((float)$it->price - $expectedPrice) > 0.001) {
+                    DB::table('sacolinhas')->where('id', $it->sacolinha_id)->update([
+                        'price' => $expectedPrice,
+                        'updated_at' => now()
+                    ]);
+                    $it->price = $expectedPrice;
+                }
+            }
+        }
 
         $total = (float) $itens->sum('price');
 
