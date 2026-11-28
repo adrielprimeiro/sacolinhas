@@ -457,6 +457,49 @@ class EvolutionApiService
         }
     }
 
+    /**
+     * Baixa a mídia descriptografada em base64 da Evolution API v2
+     */
+    public function getMediaBase64(array $messageKey, bool $convertToMp4 = false): ?array
+    {
+        if (empty($messageKey['id'])) {
+            return null;
+        }
+
+        try {
+            $resp = $this->client()->timeout(30)->post("{$this->baseUrl}/chat/getBase64FromMediaMessage/{$this->instanceName}", [
+                'message' => [
+                    'key' => $messageKey,
+                ],
+                'convertToMp4' => $convertToMp4,
+            ]);
+
+            if (!$resp->successful()) {
+                Log::warning('Evolution API getMediaBase64 failed', [
+                    'status' => $resp->status(),
+                    'key' => $messageKey,
+                    'body' => mb_substr($resp->body(), 0, 250),
+                ]);
+                return null;
+            }
+
+            $json = $resp->json();
+            if (empty($json['base64'])) {
+                return null;
+            }
+
+            return [
+                'base64' => (string) $json['base64'],
+                'mimetype' => (string) ($json['mimetype'] ?? ''),
+                'fileName' => (string) ($json['fileName'] ?? ''),
+                'mediaType' => (string) ($json['mediaType'] ?? ''),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('Evolution API getMediaBase64 exception: ' . $e->getMessage());
+            return null;
+        }
+    }
+
     private function guessMimeType(string $fileName): string
     {
         $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));

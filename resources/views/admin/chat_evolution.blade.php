@@ -732,7 +732,7 @@
 					return;
 				}
 
-				const renderSig = reqConvKey + ':' + msgs.map(m => `${m.id}_${m.status || ''}`).join(',');
+				const renderSig = reqConvKey + ':' + msgs.map(m => `${m.id}_${m.status || ''}_${m.media_url || ''}`).join(',');
 				if (renderSig === lastMessagesRenderSignature && !forceScrollToBottom) {
 					// Nada mudou: não re-renderiza nem mexe no scroll
 					return;
@@ -743,6 +743,62 @@
 				const wasNearBottom = distanceFromBottom <= 80;
 
 				lastMessagesRenderSignature = renderSig;
+
+				function renderMediaBlock(m) {
+					if (!m.media_url) {
+						if (m.media_type) {
+							return `<div class="mb-1 text-muted small fst-italic"><i class="bi bi-paperclip me-1"></i>[${escapeHtml(m.media_type)} indisponível]</div>`;
+						}
+						return '';
+					}
+
+					const url = String(m.media_url);
+					const lower = url.toLowerCase();
+					const type = String(m.media_type || '').toLowerCase();
+
+					if (type === 'image' || /\.(jpg|jpeg|png|webp|gif)(\?|$)/.test(lower)) {
+						return `
+							<div class="mb-2">
+								<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Abrir imagem em tamanho real">
+									<img src="${escapeHtml(url)}" alt="Anexo de imagem"
+										 style="max-width:240px; max-height:280px; width:100%; border-radius:8px; object-fit:cover; display:block; border:1px solid #cbd5e1; background:#fff;">
+								</a>
+								<div class="mt-1">
+									<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
+									   class="btn btn-sm py-0 px-2 bg-white text-dark border border-secondary-subtle fw-semibold" style="font-size:0.7rem;">
+										<i class="bi bi-zoom-in me-1"></i>Abrir imagem
+									</a>
+								</div>
+							</div>
+						`;
+					}
+
+					if (type === 'audio' || /\.(ogg|mp3|m4a|wav|opus)(\?|$)/.test(lower)) {
+						return `
+							<div class="mb-2">
+								<audio controls preload="metadata" src="${escapeHtml(url)}" style="max-width:250px; height:36px; display:block;"></audio>
+							</div>
+						`;
+					}
+
+					if (type === 'video' || /\.(mp4|webm|mov)(\?|$)/.test(lower)) {
+						return `
+							<div class="mb-2">
+								<video controls preload="metadata" src="${escapeHtml(url)}" style="max-width:250px; max-height:280px; border-radius:8px; display:block; background:#000;"></video>
+							</div>
+						`;
+					}
+
+					const isPdf = lower.endsWith('.pdf');
+					return `
+						<div class="mb-2">
+							<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer"
+							   class="btn btn-sm bg-white text-dark border border-secondary-subtle fw-semibold shadow-sm">
+								<i class="bi ${isPdf ? 'bi-file-earmark-pdf-fill text-danger' : 'bi-file-earmark-arrow-down text-primary'} me-1"></i>${isPdf ? 'Abrir PDF' : 'Abrir anexo'}
+							</a>
+						</div>
+					`;
+				}
 
 				container.innerHTML = msgs.map(m => {
 					const isSeverino = m.from === 'severino';
@@ -765,7 +821,7 @@
 						<div class="message-row">
 							<div class="message-bubble ${m.direction === 'outbound' ? 'sent-message' : 'received-message'}">
 								${senderBadge}
-								${m.media_url ? `<div class="mb-2"><a href="${m.media_url}" target="_blank" class="btn btn-sm bg-white text-dark border border-secondary-subtle fw-semibold shadow-sm"><i class="bi ${String(m.media_url).toLowerCase().endsWith('.pdf') ? 'bi-file-earmark-pdf-fill text-danger' : 'bi-file-earmark'} me-1"></i>${String(m.media_url).toLowerCase().endsWith('.pdf') ? 'Abrir PDF' : 'Ver anexo'}</a></div>` : ''}
+								${renderMediaBlock(m)}
 								<div class="message-content">${m.body ? escapeHtml(m.body) : ''}</div>
 								${failNotice}
 								<div class="timestamp">

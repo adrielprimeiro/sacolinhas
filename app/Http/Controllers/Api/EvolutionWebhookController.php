@@ -122,13 +122,16 @@ class EvolutionWebhookController extends Controller
             }
         }
 
-        // Extrai texto da mensagem
+        // Extrai texto e anexos da mensagem (incluindo documentWithCaptionMessage e stickerMessage)
         $messageContent = $data['message'] ?? [];
+        $docMsg = $messageContent['documentMessage']
+            ?? ($messageContent['documentWithCaptionMessage']['message']['documentMessage'] ?? null);
+
         $body = $messageContent['conversation'] 
             ?? $messageContent['extendedTextMessage']['text'] 
             ?? $messageContent['imageMessage']['caption'] 
             ?? $messageContent['videoMessage']['caption'] 
-            ?? $messageContent['documentMessage']['caption'] 
+            ?? ($docMsg['caption'] ?? null)
             ?? '';
 
         $mediaType = null;
@@ -136,11 +139,13 @@ class EvolutionWebhookController extends Controller
 
         if (isset($messageContent['imageMessage'])) {
             $mediaType = 'image';
+        } elseif (isset($messageContent['stickerMessage'])) {
+            $mediaType = 'image';
         } elseif (isset($messageContent['audioMessage'])) {
             $mediaType = 'audio';
         } elseif (isset($messageContent['videoMessage'])) {
             $mediaType = 'video';
-        } elseif (isset($messageContent['documentMessage'])) {
+        } elseif (!empty($docMsg)) {
             $mediaType = 'document';
         }
 
@@ -152,6 +157,20 @@ class EvolutionWebhookController extends Controller
         // Evita duplicatas pelo messageId (ex: mensagens já gravadas pelo sistema/Severino)
         if ($messageId && (EvolutionMessage::where('message_id', $messageId)->exists() || \Illuminate\Support\Facades\Cache::has('evo_api_sent_' . $messageId))) {
             return;
+        }
+
+        // Baixa e salva o anexo (imagem, comprovante Pix, áudio, vídeo, PDF) no disco público
+        if ($mediaType) {
+            $mediaUrl = $this->downloadAndStoreMedia($data, $messageContent, $mediaType, $messageId);
+        }
+
+        // Remove base64 gigante do raw_payload antes de gravar no MySQL (já foi salvo no disco)
+        $rawPayloadToSave = $data;
+        if (isset($rawPayloadToSave['message']['base64'])) {
+            unset($rawPayloadToSave['message']['base64']);
+        }
+        if (isset($rawPayloadToSave['base64'])) {
+            unset($rawPayloadToSave['base64']);
         }
 
         // Verifica se há um contexto de live/teste ativo para este número
@@ -197,7 +216,7 @@ class EvolutionWebhookController extends Controller
             'body' => $body,
             'media_type' => $mediaType,
             'media_url' => $mediaUrl,
-            'raw_payload' => $data,
+            'raw_payload' => $rawPayloadToSave,
         ]);
 
         // Se é mensagem recebida da cliente (ou simulação de teste), aciona o Severino se estiver ativo na conversa
@@ -290,5 +309,109 @@ class EvolutionWebhookController extends Controller
         return User::whereIn('whatsapp', $candidates)
             ->orWhereIn('phone', $candidates)
             ->first();
+    }
+
+    /**
+     * Salva anexo recebido via webhook (base64 embutido ou baixado via Evolution API getBase64FromMediaMessage)
+     */
+    protected function downloadAndStoreMedia(array $data, array $messageContent, string $mediaType, ?string $messageId): ?string
+    {
+        try {
+            $docMsg = $messageContent['documentMessage']
+                ?? ($messageContent['documentWithCaptionMessage']['message']['documentMessage'] ?? null);
+
+            $subNode = $messageContent['imageMessage']
+                ?? $messageContent['stickerMessage']
+                ?? $messageContent['audioMessage']
+                ?? $messageContent['videoMessage']
+                ?? $docMsg
+                ?? [];
+
+            $base64 = $messageContent['base64'] ?? ($data['base64'] ?? null);
+            $mimeType = (string) ($subNode['mimetype'] ?? '');
+            $origFileName = (string) ($subNode['fileName'] ?? '');
+
+            // Se o webhook não trouxe base64 embutido, baixa descriptografado pela Evolution API
+            if (empty($base64) && !empty($data['key']['id'])) {
+                $fetched = app(\App\Services\Whatsapp\EvolutionApiService::class)->getMediaBase64($data['key'], false);
+                if ($fetched && !empty($fetched['base64'])) {
+                    $base64 = $fetched['base64'];
+                    if ($mimeType === '' && !empty($fetched['mimetype'])) {
+                        $mimeType = $fetched['mimetype'];
+                    }
+                    if ($origFileName === '' && !empty($fetched['fileName'])) {
+                        $origFileName = $fetched['fileName'];
+                    }
+                }
+            }
+
+            if (empty($base64) || !is_string($base64)) {
+                return null;
+            }
+
+            // Remove prefixo data:...;base64, caso exista
+            if (str_starts_with($base64, 'data:') && str_contains($base64, ';base64,')) {
+                $base64 = substr($base64, strpos($base64, ';base64,') + 8);
+            }
+
+            $binary = base64_decode($base64, true);
+            if ($binary === false || $binary === '') {
+                return null;
+            }
+
+            $ext = $this->resolveExtension($mimeType, $origFileName, $mediaType);
+            $safeId = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($messageId ?: uniqid('msg_')));
+            $dateDir = now()->format('Y-m');
+            $relativePath = "evolution_media/inbound/{$dateDir}/{$safeId}.{$ext}";
+
+            \Illuminate\Support\Facades\Storage::disk('public')->put($relativePath, $binary);
+
+            return rtrim((string) config('app.url', 'https://minhamania.net'), '/') . '/storage/' . $relativePath;
+        } catch (\Throwable $e) {
+            Log::warning('Erro ao salvar anexo inbound da Evolution API: ' . $e->getMessage(), [
+                'message_id' => $messageId,
+                'media_type' => $mediaType,
+            ]);
+            return null;
+        }
+    }
+
+    protected function resolveExtension(string $mimeType, string $origFileName, string $mediaType): string
+    {
+        $mime = strtolower(trim(explode(';', $mimeType)[0] ?? ''));
+        $fromMime = match ($mime) {
+            'image/jpeg', 'image/jpg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            'image/gif' => 'gif',
+            'application/pdf' => 'pdf',
+            'audio/ogg', 'audio/opus' => 'ogg',
+            'audio/mpeg', 'audio/mp3' => 'mp3',
+            'audio/mp4', 'audio/aac', 'audio/m4a' => 'm4a',
+            'video/mp4' => 'mp4',
+            'video/webm' => 'webm',
+            'application/msword' => 'doc',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+            'application/vnd.ms-excel' => 'xls',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+            'text/plain' => 'txt',
+            default => null,
+        };
+        if ($fromMime) {
+            return $fromMime;
+        }
+
+        $fromName = strtolower(pathinfo($origFileName, PATHINFO_EXTENSION));
+        if ($fromName && preg_match('/^[a-z0-9]{2,5}$/', $fromName)) {
+            return $fromName;
+        }
+
+        return match ($mediaType) {
+            'image' => 'jpg',
+            'audio' => 'ogg',
+            'video' => 'mp4',
+            'document' => 'pdf',
+            default => 'bin',
+        };
     }
 }
