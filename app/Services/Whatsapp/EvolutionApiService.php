@@ -168,33 +168,38 @@ class EvolutionApiService
                 }
             }
 
-            // 2) Match seguro por CONVERSA OUTBOUND RECENTE (últimas 24h em evolution_messages):
-            //    Ex: enviamos peças da live para "Aline Freitas de Oliveira" (5519...) e minutos depois chega resposta de @lid com pushName "Aline".
+            // 2) Match seguro por CONVERSA OUTBOUND RECENTE (últimas 48h em evolution_messages):
+            //    Compara normalizando acentos e suportando handles @instagram/@tiktok (ex: "Érika Simões" <-> "@simoes.erika").
             //    Só aceita se houver match ÚNICO entre as pessoas contatadas recentemente!
             if (!$matchedJid && $targetName !== '') {
-                $normTarget = mb_strtolower($targetName);
-                $targetFirst = explode(' ', $normTarget)[0] ?? '';
+                $normTarget = mb_strtolower(\Illuminate\Support\Str::ascii($targetName));
+                $targetTokens = array_values(array_filter(
+                    preg_split('/[^a-z0-9]+/', $normTarget) ?: [],
+                    fn($t) => strlen($t) >= 3
+                ));
+                $targetFirst = $targetTokens[0] ?? '';
 
-                if (mb_strlen($targetFirst) >= 3) {
+                if ($targetFirst !== '') {
                     $recentOutbound = \App\Models\EvolutionMessage::where('direction', 'outbound')
                         ->where('status', '!=', 'failed')
                         ->where('remote_jid', 'like', '%@s.whatsapp.net')
-                        ->where('created_at', '>=', now()->subHours(24))
+                        ->where('created_at', '>=', now()->subHours(48))
                         ->orderByDesc('id')
                         ->get(['remote_jid', 'user_id', 'push_name', 'created_at']);
 
-                    $candidates = [];
+                    $strongCandidates = []; // Todos os tokens (>=2) batem (ex: "erika" e "simoes" em "@simoes.erika")
+                    $candidates = [];       // Primeiro nome bate
                     $veryRecentCandidates = [];
-                    $threeMinAgo = now()->subMinutes(3);
+                    $fiveMinAgo = now()->subMinutes(5);
 
                     $userIds = $recentOutbound->pluck('user_id')->filter()->unique()->values()->toArray();
                     $usersById = !empty($userIds)
-                        ? \App\Models\User::whereIn('id', $userIds)->get(['id', 'name', 'apelido'])->keyBy('id')
+                        ? \App\Models\User::whereIn('id', $userIds)->get(['id', 'name', 'apelido', 'instagram', 'tiktok'])->keyBy('id')
                         : collect();
 
                     foreach ($recentOutbound as $row) {
                         $jid = (string) $row->remote_jid;
-                        if (isset($candidates[$jid])) {
+                        if (isset($candidates[$jid]) || isset($strongCandidates[$jid])) {
                             continue;
                         }
                         $u = $row->user_id ? $usersById->get($row->user_id) : null;
@@ -202,27 +207,55 @@ class EvolutionApiService
                             trim((string) ($row->push_name ?? '')),
                             trim((string) ($u?->name ?? '')),
                             trim((string) ($u?->apelido ?? '')),
+                            trim((string) ($u?->instagram ?? '')),
+                            trim((string) ($u?->tiktok ?? '')),
                         ]);
 
-                        $matchedThis = false;
+                        $matchedStrong = false;
+                        $matchedFirst = false;
                         foreach ($namesToCheck as $candName) {
-                            $candLower = mb_strtolower($candName);
-                            $candFirst = explode(' ', $candLower)[0] ?? '';
-                            if ($candLower === $normTarget || $candFirst === $targetFirst || str_starts_with($candLower, $normTarget . ' ')) {
-                                $matchedThis = true;
-                                break;
+                            $candAscii = mb_strtolower(\Illuminate\Support\Str::ascii($candName));
+                            $candCompact = preg_replace('/[^a-z0-9]+/', '', $candAscii);
+                            $candTokens = array_values(array_filter(preg_split('/[^a-z0-9]+/', $candAscii) ?: []));
+                            $candFirst = $candTokens[0] ?? '';
+
+                            if (count($targetTokens) >= 2) {
+                                $allFound = true;
+                                foreach ($targetTokens as $tk) {
+                                    if (!str_contains($candCompact, $tk)) {
+                                        $allFound = false;
+                                        break;
+                                    }
+                                }
+                                if ($allFound) {
+                                    $matchedStrong = true;
+                                    break;
+                                }
+                            }
+
+                            if (
+                                $candAscii === $normTarget
+                                || $candFirst === $targetFirst
+                                || (strlen($targetFirst) >= 4 && str_starts_with($candCompact, $targetFirst))
+                            ) {
+                                $matchedFirst = true;
                             }
                         }
 
-                        if ($matchedThis) {
+                        if ($matchedStrong) {
+                            $strongCandidates[$jid] = $row;
+                        }
+                        if ($matchedStrong || $matchedFirst) {
                             $candidates[$jid] = $row;
-                            if ($row->created_at && $row->created_at->gte($threeMinAgo)) {
+                            if ($row->created_at && $row->created_at->gte($fiveMinAgo)) {
                                 $veryRecentCandidates[$jid] = $row;
                             }
                         }
                     }
 
-                    if (count($candidates) === 1) {
+                    if (count($strongCandidates) === 1) {
+                        $matchedJid = array_key_first($strongCandidates);
+                    } elseif (count($candidates) === 1) {
                         $matchedJid = array_key_first($candidates);
                     } elseif (count($veryRecentCandidates) === 1) {
                         $matchedJid = array_key_first($veryRecentCandidates);

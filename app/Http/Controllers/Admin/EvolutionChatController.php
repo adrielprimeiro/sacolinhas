@@ -128,9 +128,9 @@ class EvolutionChatController extends Controller
             ->get();
 
         $conversations->each(function ($conv) {
-            // Se ainda for LID, tenta resolver e migrar no banco
+            // Se ainda for LID, tenta resolver e migrar no banco (passando push_name para match seguro por tokens/handle)
             if (str_contains($conv->remote_jid ?? '', '@lid')) {
-                $resolved = $this->evolution->resolveLidToPhoneNumber($conv->remote_jid);
+                $resolved = $this->evolution->resolveLidToPhoneNumber($conv->remote_jid, $conv->push_name ?? null);
                 if ($resolved) {
                     EvolutionMessage::where('remote_jid', $conv->remote_jid)->update(['remote_jid' => $resolved]);
                     $conv->remote_jid = $resolved;
@@ -282,6 +282,92 @@ class EvolutionChatController extends Controller
             'message' => $result['assigned_type'] === 'severino'
                 ? 'Conversa atribuída ao Severino (IA) — ele já pode responder automaticamente!'
                 : 'Atribuição atualizada com sucesso.',
+        ]);
+    }
+
+    /**
+     * Vincula manualmente um contato @lid (sem número visível) a um telefone/cliente real
+     * e unifica imediatamente todas as mensagens das duas conversas.
+     */
+    public function linkLidToContact(Request $request)
+    {
+        if ($resp = $this->ensureMatrizOnly()) {
+            return $resp;
+        }
+
+        $request->validate([
+            'lid' => 'required|string|max:120',
+            'target_phone' => 'required|string|max:40',
+            'target_user_id' => 'nullable|integer',
+            'target_name' => 'nullable|string|max:150',
+        ]);
+
+        $lid = trim((string) $request->input('lid'));
+        if (!str_contains($lid, '@lid')) {
+            return response()->json(['success' => false, 'error' => 'Identificador @lid inválido.'], 422);
+        }
+
+        $normalizedPhone = EvolutionApiService::normalizeBrazilPhone((string) $request->input('target_phone'));
+        if (strlen($normalizedPhone) < 10) {
+            return response()->json(['success' => false, 'error' => 'Informe um número WhatsApp válido com DDD.'], 422);
+        }
+
+        $targetJid = $normalizedPhone . '@s.whatsapp.net';
+        $targetUserId = $request->input('target_user_id') ? (int) $request->input('target_user_id') : null;
+        $targetName = trim((string) $request->input('target_name', ''));
+
+        if (!$targetUserId) {
+            $without55 = (strlen($normalizedPhone) >= 12 && str_starts_with($normalizedPhone, '55'))
+                ? substr($normalizedPhone, 2)
+                : $normalizedPhone;
+            $u = User::whereIn('whatsapp', [$normalizedPhone, $without55])
+                ->orWhereIn('phone', [$normalizedPhone, $without55])
+                ->first();
+            if ($u) {
+                $targetUserId = $u->id;
+                if ($targetName === '') {
+                    $targetName = $u->name;
+                }
+            }
+        } elseif ($targetName === '') {
+            $u = User::find($targetUserId);
+            if ($u) {
+                $targetName = $u->name;
+            }
+        }
+
+        \App\Models\EvolutionContactMapping::updateOrCreate(
+            ['lid' => $lid],
+            [
+                'phone' => $normalizedPhone,
+                'remote_jid' => $targetJid,
+                'name' => $targetName ?: null,
+            ]
+        );
+        \Illuminate\Support\Facades\Cache::put('evolution_lid_map_v2_' . $lid, $targetJid, now()->addHours(24));
+
+        // Unifica todas as mensagens da conversa @lid para o JID real
+        $updateData = ['remote_jid' => $targetJid];
+        if ($targetUserId) {
+            $updateData['user_id'] = $targetUserId;
+        }
+        if ($targetName !== '') {
+            $updateData['push_name'] = $targetName;
+        }
+        $movedCount = EvolutionMessage::where('remote_jid', $lid)->update($updateData);
+
+        // Remove eventual atribuição órfã do @lid
+        if (DB::getSchemaBuilder()->hasTable('evolution_chat_assignments')) {
+            DB::table('evolution_chat_assignments')->where('remote_jid', $lid)->delete();
+        }
+
+        return response()->json([
+            'success' => true,
+            'remote_jid' => $targetJid,
+            'phone' => $normalizedPhone,
+            'user_id' => $targetUserId,
+            'name' => $targetName ?: ('+' . $normalizedPhone),
+            'moved_messages' => $movedCount,
         ]);
     }
 

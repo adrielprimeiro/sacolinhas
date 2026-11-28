@@ -140,6 +140,11 @@
 					</div>
 				</div>
 				<div class="d-flex align-items-center gap-2 flex-wrap">
+					<button type="button" id="btnLinkLid" onclick="openLinkLidModal()"
+							class="btn btn-sm fw-bold" style="display:none; border-radius:999px; font-size:0.75rem; background:#fef3c7; color:#78350f; border:1px solid #f59e0b;"
+							title="Este contato chegou sem número (@lid). Clique para vincular ao número/cliente real e unificar o histórico.">
+						🔗 Vincular Número
+					</button>
 					@if(auth()->user() && auth()->user()->is_admin == 1 && auth()->user()->role === 'admin_master')
 					<div id="assignmentControls" style="display:none; align-items:center; gap:6px;">
 						<label for="conversationAssigneeSelector" class="mb-0 d-none d-sm-inline" style="font-size:0.72rem; font-weight:700; color:#e2e8f0;">Atribuído:</label>
@@ -247,6 +252,40 @@
 							<button class="btn btn-sm btn-outline-secondary" id="btnRefreshQr"><i class="bi bi-arrow-clockwise"></i> Atualizar QR Code</button>
 						</div>
 					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Modal Vincular @lid a Número/Cliente Real -->
+	<div class="modal fade" id="linkLidModal" tabindex="-1" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<div class="modal-content" style="background:#ffffff; color:#0f172a;">
+				<div class="modal-header" style="background:#128c7e; color:#ffffff;">
+					<h6 class="modal-title fw-bold mb-0"><i class="bi bi-link-45deg me-1"></i>Vincular Contato WhatsApp (@lid)</h6>
+					<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+				</div>
+				<div class="modal-body p-3">
+					<p class="small mb-2" style="color:#334155;">
+						O WhatsApp ocultou o telefone de <strong id="linkLidContactName"></strong> (<code id="linkLidRaw" style="color:#b91c1c;"></code>).
+						Selecione a conversa correspondente abaixo ou digite o WhatsApp com DDD para unificar e responder:
+					</p>
+					<div class="mb-3">
+						<label class="form-label fw-bold small mb-1" style="color:#0f172a;">Escolher conversa já existente:</label>
+						<select id="linkLidExistingSelect" class="form-select form-select-sm" style="background:#ffffff; color:#0f172a; border-color:#cbd5e1;" onchange="onSelectExistingLidTarget()">
+							<option value="">-- Selecione um contato da lista --</option>
+						</select>
+					</div>
+					<div class="mb-2">
+						<label class="form-label fw-bold small mb-1" style="color:#0f172a;">Ou digite o WhatsApp (com DDD):</label>
+						<input type="text" id="linkLidPhoneInput" class="form-control form-control-sm" style="background:#ffffff; color:#0f172a; border-color:#cbd5e1;" placeholder="Ex: 67992041844">
+					</div>
+				</div>
+				<div class="modal-footer py-2">
+					<button type="button" class="btn btn-sm btn-outline-secondary fw-semibold" data-bs-dismiss="modal">Cancelar</button>
+					<button type="button" id="btnConfirmLinkLid" onclick="confirmLinkLid()" class="btn btn-sm fw-bold" style="background:#16a34a; color:#ffffff;">
+						<i class="bi bi-check2-circle me-1"></i>Vincular e Unificar
+					</button>
 				</div>
 			</div>
 		</div>
@@ -676,6 +715,75 @@
 			saveGlobalSeverinoConfig({ auto_reply: nextState });
 		}
 
+		function openLinkLidModal() {
+			if (!activeConv.remoteJid || !activeConv.remoteJid.includes('@lid')) return;
+			document.getElementById('linkLidContactName').innerText = activeConv.name || 'Contato';
+			document.getElementById('linkLidRaw').innerText = activeConv.remoteJid;
+			document.getElementById('linkLidPhoneInput').value = '';
+
+			const sel = document.getElementById('linkLidExistingSelect');
+			sel.innerHTML = '<option value="">-- Selecione um contato da lista --</option>';
+			(allEvolutionConvs || []).forEach(c => {
+				if (c.remote_jid && !String(c.remote_jid).includes('@lid')) {
+					const phone = c.display_phone || String(c.remote_jid).split('@')[0];
+					const label = `${c.display_name || 'Contato'} (${phone})`;
+					sel.innerHTML += `<option value="${escapeHtml(phone)}" data-user-id="${c.user_id || ''}" data-name="${escapeHtml(c.display_name || '')}">${escapeHtml(label)}</option>`;
+				}
+			});
+
+			const modalEl = document.getElementById('linkLidModal');
+			const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+			modal.show();
+		}
+
+		function onSelectExistingLidTarget() {
+			const sel = document.getElementById('linkLidExistingSelect');
+			if (sel && sel.value) {
+				document.getElementById('linkLidPhoneInput').value = sel.value;
+			}
+		}
+
+		async function confirmLinkLid() {
+			const lid = activeConv.remoteJid;
+			const sel = document.getElementById('linkLidExistingSelect');
+			const opt = sel && sel.selectedIndex > 0 ? sel.options[sel.selectedIndex] : null;
+			const targetPhone = document.getElementById('linkLidPhoneInput').value.trim();
+			const targetUserId = opt ? (opt.getAttribute('data-user-id') || null) : null;
+			const targetName = opt ? (opt.getAttribute('data-name') || '') : '';
+
+			if (!targetPhone) {
+				alert('Selecione um contato ou informe o número WhatsApp com DDD.');
+				return;
+			}
+
+			const btn = document.getElementById('btnConfirmLinkLid');
+			btn.disabled = true;
+			try {
+				const res = await fetch('/admin/chat-evolution/api/link-lid', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+					body: JSON.stringify({
+						lid: lid,
+						target_phone: targetPhone,
+						target_user_id: targetUserId ? parseInt(targetUserId, 10) : null,
+						target_name: targetName || null
+					})
+				});
+				const data = await res.json();
+				if (!data.success) {
+					alert(data.error || 'Erro ao vincular contato.');
+					return;
+				}
+				bootstrap.Modal.getInstance(document.getElementById('linkLidModal'))?.hide();
+				await loadConversations();
+				selectConversation(data.user_id || null, data.remote_jid, data.name || activeConv.name, data.phone, activeConv.assignedValue || '');
+			} catch (e) {
+				alert('Erro de comunicação ao vincular contato.');
+			} finally {
+				btn.disabled = false;
+			}
+		}
+
 		function toggleSimulatorBar() {
 			const simArea = document.getElementById('simulatorArea');
 			if (!simArea) return;
@@ -695,6 +803,8 @@
 			if (btnSim) btnSim.style.display = 'inline-block';
 			const simArea = document.getElementById('simulatorArea');
 			if (simArea) simArea.style.display = 'none';
+			const btnLid = document.getElementById('btnLinkLid');
+			if (btnLid) btnLid.style.display = (remoteJid && String(remoteJid).includes('@lid')) ? 'inline-block' : 'none';
 			updateAssignmentUI(assignedValue);
 
 			// No celular, esconde a lista lateral para exibir a conversa aberta
