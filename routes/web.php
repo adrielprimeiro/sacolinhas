@@ -398,6 +398,7 @@ Route::middleware('auth')->group(function () {
         Route::post('lives/{liveId}/cortes/audit-item/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'auditSingleCut'])->name('admin.lives.cortes.audit-item');
         Route::post('lives/{liveId}/cortes/audit-decision/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'saveAuditDecision'])->name('admin.lives.cortes.audit-decision');
         Route::post('lives/{liveId}/cortes/unlink-from-store', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'unlinkCutsFromStore'])->name('admin.lives.cortes.unlink-from-store');
+        Route::post('lives/{liveId}/cortes/redo-single/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'redoSingleCut'])->name('admin.lives.cortes.redo-single');
 
         // ===== INTEGRAÇÃO YOUTUBE SHORTS AUTOMÁTICO =====
         Route::get('youtube/connect', [\App\Http\Controllers\Admin\YouTubeIntegrationController::class, 'connect'])->name('admin.youtube.connect');

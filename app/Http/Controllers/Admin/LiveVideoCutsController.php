@@ -4239,4 +4239,210 @@ PROMPT;
                 : 'Nenhum item elegível encontrado para desvincular.',
         ]);
     }
+
+    /**
+     * Refaz o corte exclusivo de UM único item:
+     * 1) Localiza automaticamente o trecho correto da peça na transcrição (usando vizinhos + código + Gemini IA)
+     * 2) Re-fatia o vídeo com FFmpeg + gera 3 novas Miniaturas Inteligentes
+     * 3) Confirma visualmente o novo corte com Gemini Vision e sincroniza com a Loja Online
+     */
+    public function redoSingleCut(Request $request, $liveId, $liveItemId)
+    {
+        set_time_limit(180);
+
+        if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+            abort(403, 'Funcionalidade exclusiva da Matriz (Minha Mania).');
+        }
+
+        $live = Live::findOrFail($liveId);
+        $row = DB::table('live_items')
+            ->join('items', 'live_items.item_id', '=', 'items.id')
+            ->where('live_items.id', $liveItemId)
+            ->where('live_items.live_id', $liveId)
+            ->select([
+                'live_items.*',
+                'items.nome_do_produto as item_nome',
+                'items.descricao as item_descricao',
+                'items.codigo as item_codigo',
+                'items.preco as item_price',
+                'items.image as item_image',
+                'items.marca as item_marca',
+                'items.cor as item_cor',
+                'items.tamanho as item_tamanho',
+            ])
+            ->first();
+
+        if (!$row) {
+            return response()->json(['success' => false, 'message' => 'Item da live não encontrado.'], 404);
+        }
+
+        $inputPath = $this->getLocalVideoPath($live);
+        if (!$inputPath || !file_exists($inputPath)) {
+            return response()->json(['success' => false, 'message' => 'Gravação original da live não encontrada no servidor para refazer o corte.'], 400);
+        }
+        $videoDuration = $this->getVideoDuration($inputPath);
+
+        $auditService = app(LiveCutAuditService::class);
+        $locatorReason = '';
+
+        // Se o usuário enviou horários manuais, usa direto; senão localiza automaticamente na transcrição
+        $manualStart = $request->filled('cut_start_sec') ? $this->parseTimeToSeconds($request->input('cut_start_sec')) : null;
+        $manualEnd = $request->filled('cut_end_sec') ? $this->parseTimeToSeconds($request->input('cut_end_sec')) : null;
+
+        if ($manualStart !== null && $manualEnd !== null && $manualEnd > $manualStart) {
+            $newStart = round($manualStart, 2);
+            $newEnd = round($manualEnd, 2);
+            $locatorReason = 'Horário informado manualmente.';
+        } else {
+            $rawSentences = json_decode($live->transcription_raw ?? '[]', true) ?: [];
+            if (empty($rawSentences)) {
+                return response()->json([
+                    'success'   => false,
+                    'not_found' => true,
+                    'message'   => 'Esta live não possui transcrição salva para localizar o item automaticamente. Use o botão "Manual" para ajustar no player.',
+                ]);
+            }
+
+            $sentences = $this->normalizeTranscriptSentences($rawSentences);
+
+            // Busca âncoras dos itens vizinhos confirmados (ignorando cortes duplicados/errados)
+            $allLiveItems = DB::table('live_items')
+                ->where('live_id', $liveId)
+                ->select(['id', 'codigo_live', 'cut_start_sec', 'cut_end_sec', 'audit_status'])
+                ->orderBy('id', 'asc')
+                ->get();
+
+            $batchCtx = $auditService->buildBatchContext($allLiveItems);
+            $targetCodeNum = (int) preg_replace('/\D+/', '', (string) ($row->codigo_live ?? ''));
+
+            $prevNeighbor = null;
+            $nextNeighbor = null;
+            foreach ($allLiveItems as $other) {
+                if ((int) $other->id === (int) $liveItemId) {
+                    continue;
+                }
+                if ($other->cut_start_sec === null || $other->cut_end_sec === null) {
+                    continue;
+                }
+                if (in_array($other->audit_status ?? null, ['mismatch', 'rejected'], true)) {
+                    continue;
+                }
+                if (($batchCtx[$other->id]['duplicate_count'] ?? 1) >= 2) {
+                    continue;
+                }
+                $oNum = (int) preg_replace('/\D+/', '', (string) ($other->codigo_live ?? ''));
+                if ($oNum <= 0 || $targetCodeNum <= 0) {
+                    continue;
+                }
+                if ($oNum < $targetCodeNum) {
+                    if ($prevNeighbor === null || $oNum > $prevNeighbor['code_num']) {
+                        $prevNeighbor = ['code_num' => $oNum, 'code' => $other->codigo_live, 'end' => (float) $other->cut_end_sec];
+                    }
+                } elseif ($oNum > $targetCodeNum) {
+                    if ($nextNeighbor === null || $oNum < $nextNeighbor['code_num']) {
+                        $nextNeighbor = ['code_num' => $oNum, 'code' => $other->codigo_live, 'start' => (float) $other->cut_start_sec];
+                    }
+                }
+            }
+
+            $located = $auditService->locateSingleItemInTranscript($row, $sentences, [
+                'prev_code'      => $prevNeighbor['code'] ?? null,
+                'prev_end'       => $prevNeighbor['end'] ?? null,
+                'next_code'      => $nextNeighbor['code'] ?? null,
+                'next_start'     => $nextNeighbor['start'] ?? null,
+                'video_duration' => $videoDuration,
+            ]);
+
+            if (empty($located['found'])) {
+                return response()->json([
+                    'success'            => false,
+                    'not_found'          => true,
+                    'suggested_seek_sec' => $prevNeighbor['end'] ?? ($row->cut_start_sec ? (float) $row->cut_start_sec : 0),
+                    'message'            => '⚠️ ' . ($located['reason'] ?? 'Item não encontrado automaticamente na transcrição.') . ' Clique em "Manual" para buscar na fala/player.',
+                ]);
+            }
+
+            $newStart = (float) $located['start_sec'];
+            $newEnd = (float) $located['end_sec'];
+            $locatorReason = (string) ($located['reason'] ?? 'Trecho localizado pela IA.');
+        }
+
+        // Atualiza timestamps, limpa eventual corte-no-meio antigo e extrai novo trecho falado
+        $boundaries = $this->extractBoundarySentences($live, $newStart, $newEnd);
+        $updateTimes = [
+            'cut_start_sec'         => $newStart,
+            'cut_end_sec'           => $newEnd,
+            'transcription_snippet' => $boundaries['full_text'],
+            'updated_at'            => now(),
+        ];
+        if (Schema::hasColumn('live_items', 'middle_cut_start_sec')) {
+            $updateTimes['middle_cut_start_sec'] = null;
+            $updateTimes['middle_cut_end_sec'] = null;
+        }
+        DB::table('live_items')
+            ->where('id', $liveItemId)
+            ->where('live_id', $liveId)
+            ->update($updateTimes);
+
+        // Executa o fatiamento oficial (FFmpeg + legendas + 3 Miniaturas Inteligentes)
+        $genReq = new Request([
+            'without_subtitles' => $request->boolean('without_subtitles', false),
+        ]);
+        $genResp = $this->generateSingleClip($genReq, $liveId, $liveItemId);
+        $genData = $genResp->getData(true);
+
+        if (empty($genData['success'])) {
+            return response()->json([
+                'success' => false,
+                'message' => $genData['message'] ?? 'Falha ao gerar o novo corte via FFmpeg.',
+            ], 500);
+        }
+
+        // Recarrega o item já com novo vídeo e novas 3 miniaturas para conferência visual imediata com Gemini Vision
+        $freshRow = DB::table('live_items')
+            ->join('items', 'live_items.item_id', '=', 'items.id')
+            ->where('live_items.id', $liveItemId)
+            ->where('live_items.live_id', $liveId)
+            ->select([
+                'live_items.*',
+                'items.nome_do_produto as item_nome',
+                'items.descricao as item_descricao',
+                'items.codigo as item_codigo',
+                'items.preco as item_price',
+                'items.image as item_image',
+                'items.marca as item_marca',
+                'items.cor as item_cor',
+                'items.tamanho as item_tamanho',
+            ])
+            ->first();
+
+        $auditRes = $auditService->auditLiveItem($freshRow, $live, true);
+        $auditService->persistAuditResult((int) $liveItemId, $auditRes);
+        $auditService->syncItemStoreMediaForCut((int) $liveItemId, $auditRes['status'] ?? 'warning');
+
+        $startFmt = $this->formatSecondsToTime($newStart);
+        $endFmt = $this->formatSecondsToTime($newEnd);
+        $stLabel = match ($auditRes['status'] ?? '') {
+            'ok'       => '✅ Visão IA confirmou OK (' . ($auditRes['score'] ?? 90) . '%) e liberou na Loja!',
+            'mismatch' => '⚠️ Novo corte gerado, mas a Visão IA ainda suspeita de incompatibilidade — confira ou use "Manual".',
+            default    => '⚠️ Novo corte gerado (' . ($auditRes['score'] ?? 55) . '%) — confira a capa.',
+        };
+
+        return response()->json([
+            'success'               => true,
+            'live_item_id'          => (int) $liveItemId,
+            'codigo_live'           => $row->codigo_live,
+            'cut_start_sec'         => $newStart,
+            'cut_end_sec'           => $newEnd,
+            'cut_start_formatted'   => $startFmt,
+            'cut_end_formatted'     => $endFmt,
+            'transcription_snippet' => $boundaries['full_text'],
+            'video_cut_url'         => $genData['video_cut_url'] ?? $genData['video_url'] ?? null,
+            'thumbnail_url'         => $genData['thumbnail_url'] ?? null,
+            'thumbnail_candidates'  => $genData['candidates'] ?? [],
+            'audit'                 => $auditRes,
+            'locator_reason'        => $locatorReason,
+            'message'               => "✂️ Corte #{$row->codigo_live} refeito ({$startFmt} ➔ {$endFmt})! {$stLabel}",
+        ]);
+    }
 }

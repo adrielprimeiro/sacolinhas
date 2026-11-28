@@ -1103,6 +1103,411 @@ class LiveCutAuditService
         return implode(' e ', $parts);
     }
 
+    /**
+     * Localiza automaticamente na transcrição o trecho REAL de um único item (para refazer um corte errado).
+     * Usa janela cronológica dos vizinhos já confirmados + menções explícitas do código (inclusive soletrado) + Gemini IA.
+     */
+    public function locateSingleItemInTranscript(object $row, array $sentences, array $anchors = []): array
+    {
+        if (empty($sentences)) {
+            return ['found' => false, 'reason' => 'Live sem transcrição disponível.'];
+        }
+
+        $expectedCode = $this->extractNumericCode($row->codigo_live ?? $row->item_codigo ?? '');
+        $codeInt = (int) $expectedCode;
+        $itemName = trim((string) ($row->item_nome ?? $row->nome_do_produto ?? ''));
+        $itemDesc = trim((string) ($row->item_descricao ?? $row->descricao ?? ''));
+        $itemBrand = trim((string) ($row->item_marca ?? $row->marca ?? ''));
+        $itemColor = trim((string) ($row->item_cor ?? $row->cor ?? ''));
+        $itemSize = trim((string) ($row->item_tamanho ?? $row->tamanho ?? ''));
+        $itemPrice = (float) ($row->item_price ?? $row->preco ?? 0);
+
+        $oldStart = $row->cut_start_sec !== null ? (float) $row->cut_start_sec : null;
+        $oldEnd = $row->cut_end_sec !== null ? (float) $row->cut_end_sec : null;
+
+        $prevEnd = isset($anchors['prev_end']) && $anchors['prev_end'] !== null ? (float) $anchors['prev_end'] : null;
+        $nextStart = isset($anchors['next_start']) && $anchors['next_start'] !== null ? (float) $anchors['next_start'] : null;
+        $prevCode = $anchors['prev_code'] ?? null;
+        $nextCode = $anchors['next_code'] ?? null;
+        $videoDuration = isset($anchors['video_duration']) && $anchors['video_duration'] !== null ? (float) $anchors['video_duration'] : null;
+
+        // Valida coerência dos vizinhos
+        if ($prevEnd !== null && $nextStart !== null && $nextStart <= $prevEnd) {
+            $nextStart = null;
+            $nextCode = null;
+        }
+
+        // Define janela cronológica principal com base nos vizinhos confirmados
+        $winStart = null;
+        $winEnd = null;
+        if ($prevEnd !== null && $nextStart !== null && ($nextStart - $prevEnd) <= 1200) {
+            $winStart = max(0.0, $prevEnd - 45.0);
+            $winEnd = $nextStart + 45.0;
+        } elseif ($prevEnd !== null) {
+            $winStart = max(0.0, $prevEnd - 30.0);
+            $winEnd = $prevEnd + 720.0;
+        } elseif ($nextStart !== null) {
+            $winStart = max(0.0, $nextStart - 720.0);
+            $winEnd = $nextStart + 30.0;
+        }
+
+        $winnerRegex = '/(?:saiu\s+pra|saiu\s+para|ficou\s+pra|ficou\s+para|fila\s+pro|fila\s+para|quem\s+levou|quem\s+pediu|ganhadora|foi\s+pra)/iu';
+        $codeKeywordRegex = '/\b(?:codigo|c[oó]digo|peca|pe[cç]a|numero|n[uú]mero|item)\b/iu';
+
+        $codeMentions = [];
+        $selectedIndices = [];
+
+        // 1) Coleta frases da janela dos vizinhos e menções explícitas do código em TODA a live
+        foreach ($sentences as $idx => $s) {
+            $sStart = (float) ($s['start'] ?? 0);
+            $sEnd = (float) ($s['end'] ?? $sStart);
+            $text = trim((string) ($s['text'] ?? ''));
+            if ($text === '') {
+                continue;
+            }
+
+            $inWin = ($winStart !== null && $winEnd !== null && $sEnd >= $winStart && $sStart <= $winEnd);
+            if ($inWin) {
+                $selectedIndices[$idx] = true;
+            }
+
+            if ($codeInt > 0) {
+                $normText = $this->normalizeText($text);
+                if ($this->containsSpokenNumber($normText, $codeInt)) {
+                    $isWinner = (bool) preg_match($winnerRegex, $text);
+                    $hasCodeKw = (bool) preg_match($codeKeywordRegex, $text);
+                    $overlapsOld = ($oldStart !== null && $oldEnd !== null && $sStart >= ($oldStart - 5) && $sStart <= ($oldEnd + 5));
+
+                    if (!$isWinner) {
+                        $codeMentions[] = [
+                            'idx'          => $idx,
+                            'start'        => $sStart,
+                            'end'          => $sEnd,
+                            'text'         => $text,
+                            'has_code_kw'  => $hasCodeKw,
+                            'in_win'       => $inWin,
+                            'overlaps_old' => $overlapsOld,
+                        ];
+
+                        // Inclui contexto de ±7 frases ao redor da menção
+                        for ($k = max(0, $idx - 7); $k <= min(count($sentences) - 1, $idx + 3); $k++) {
+                            $selectedIndices[$k] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2) Se ainda temos poucas frases candidatas, busca por palavras do produto/marca/preço em toda a live
+        if (count($selectedIndices) < 30) {
+            $expectedGroups = $this->detectCategoryGroups($this->normalizeText($itemName . ' ' . $itemDesc));
+            $normBrand = $this->normalizeText($itemBrand);
+            $extraScored = [];
+
+            foreach ($sentences as $idx => $s) {
+                $text = trim((string) ($s['text'] ?? ''));
+                if ($text === '' || preg_match($winnerRegex, $text)) {
+                    continue;
+                }
+                $norm = $this->normalizeText($text);
+                $sc = 0;
+                if (strlen($normBrand) >= 3 && str_contains($norm, $normBrand)) {
+                    $sc += 4;
+                }
+                if (!empty($expectedGroups)) {
+                    $spGroups = $this->detectCategoryGroups($norm);
+                    if (!empty(array_intersect($expectedGroups, $spGroups))) {
+                        $sc += 3;
+                    }
+                }
+                if ($itemPrice > 0) {
+                    foreach ($this->extractPrices($norm) as $p) {
+                        if (abs($p - $itemPrice) <= 1.0) {
+                            $sc += 2;
+                            break;
+                        }
+                    }
+                }
+                if ($sc >= 3) {
+                    $extraScored[] = ['idx' => $idx, 'score' => $sc];
+                }
+            }
+
+            usort($extraScored, fn($a, $b) => $b['score'] <=> $a['score']);
+            foreach (array_slice($extraScored, 0, 6) as $es) {
+                $cIdx = $es['idx'];
+                for ($k = max(0, $cIdx - 5); $k <= min(count($sentences) - 1, $cIdx + 4); $k++) {
+                    $selectedIndices[$k] = true;
+                }
+            }
+        }
+
+        ksort($selectedIndices);
+        $candidateIndices = array_keys($selectedIndices);
+
+        // Limita a 160 frases mais relevantes para manter a chamada rápida e barata
+        if (count($candidateIndices) > 160) {
+            // Prioriza menções diretas de código + entorno imediato dos vizinhos
+            $priority = [];
+            foreach ($codeMentions as $cm) {
+                for ($k = max(0, $cm['idx'] - 7); $k <= min(count($sentences) - 1, $cm['idx'] + 3); $k++) {
+                    $priority[$k] = true;
+                }
+            }
+            foreach ($candidateIndices as $ci) {
+                if (count($priority) >= 160) {
+                    break;
+                }
+                $priority[$ci] = true;
+            }
+            ksort($priority);
+            $candidateIndices = array_keys($priority);
+        }
+
+        // 3) Localização de alta precisão com Gemini (entende português falado, números soletrados e limites naturais)
+        $geminiKey = config('services.gemini.paid_api_key') ?: (config('services.gemini.api_key') ?: env('GEMINI_API_KEY', ''));
+        if (!empty($geminiKey) && !empty($candidateIndices)) {
+            $linesText = [];
+            $lastIdx = null;
+            foreach ($candidateIndices as $ci) {
+                if ($lastIdx !== null && ($ci - $lastIdx) > 1) {
+                    $linesText[] = '... (salto na gravação) ...';
+                }
+                $s = $sentences[$ci];
+                $st = round((float) ($s['start'] ?? 0), 1);
+                $en = round((float) ($s['end'] ?? $st), 1);
+                $hhmmss = gmdate('H:i:s', max(0, (int) round($st)));
+                $linesText[] = "[{$st}s - {$en}s | {$hhmmss}] " . trim((string) ($s['text'] ?? ''));
+                $lastIdx = $ci;
+            }
+
+            $priceFmt = $itemPrice > 0 ? ('R$ ' . number_format($itemPrice, 2, ',', '.')) : 'Não informado';
+            $oldRangeTxt = ($oldStart !== null && $oldEnd !== null)
+                ? sprintf('%s a %s (%.1fs a %.1fs) — ATENÇÃO: ESTE CORTE ANTERIOR FOI MARCADO COMO ERRADO!', gmdate('H:i:s', (int) round($oldStart)), gmdate('H:i:s', (int) round($oldEnd)), $oldStart, $oldEnd)
+                : 'Nenhum corte anterior.';
+
+            $anchorsTxt = [];
+            if ($prevEnd !== null) {
+                $anchorsTxt[] = sprintf('Item anterior #%s terminou em %s (%.1fs)', $prevCode ?: '?', gmdate('H:i:s', (int) round($prevEnd)), $prevEnd);
+            }
+            if ($nextStart !== null) {
+                $anchorsTxt[] = sprintf('Próximo item #%s começou em %s (%.1fs)', $nextCode ?: '?', gmdate('H:i:s', (int) round($nextStart)), $nextStart);
+            }
+
+            $prompt = "Você é o especialista em minutagem de vídeos da live de brechó Minha Mania.\n"
+                . "Precisamos REFAZER o corte de UM ÚNICO item porque o corte anterior estava errado.\n"
+                . "Localize nos trechos transcritos abaixo o EXATO intervalo [start_sec, end_sec] em que a apresentadora apresenta ESTA peça específica.\n\n"
+                . "=== ITEM PARA LOCALIZAR ===\n"
+                . "- Código da Live: #{$expectedCode}\n"
+                . "- Produto: {$itemName}\n"
+                . "- Marca: " . ($itemBrand ?: 'N/I') . " | Cor: " . ($itemColor ?: 'N/I') . " | Tamanho: " . ($itemSize ?: 'N/I') . " | Preço: {$priceFmt}\n"
+                . ($itemDesc !== '' ? ("- Descrição: " . mb_substr($itemDesc, 0, 200) . "\n") : '')
+                . "- Corte anterior (ERRADO): {$oldRangeTxt}\n"
+                . (!empty($anchorsTxt) ? ("- Referência dos itens vizinhos confirmados: " . implode(' | ', $anchorsTxt) . "\n") : '')
+                . "\n=== TRECHOS DA TRANSCRIÇÃO ===\n"
+                . implode("\n", $linesText) . "\n\n"
+                . "REGRAS RIGOROSAS:\n"
+                . "1. O Whisper frequentemente soletra códigos com vírgulas/espaços (ex: 'código 1, 4, 3' ou '1 4 3' significa #143).\n"
+                . "2. 'start_sec' deve ser o início da fala em que ela pega/apresenta ESTA peça (NÃO inclua a peça anterior).\n"
+                . "3. 'end_sec' deve ser logo após ela terminar de falar o preço/código/detalhes desta peça (duração típica: 15s a 65s).\n"
+                . "4. Ignore falas de 'saiu pra fulana / fila pro código X' — queremos o momento em que a peça é MOSTRADA para venda.\n"
+                . "5. EVITE repetir exatamente o intervalo anterior marcado como errado, a menos que o item realmente esteja naquela região com início/fim deslocados.\n"
+                . "6. Se esta peça definitivamente NÃO aparece nos trechos (ex: a gravação acabou antes deste código), retorne found=false.\n\n"
+                . "Responda SOMENTE em JSON válido:\n"
+                . '{"found":true,"start_sec":0,"end_sec":0,"confidence":90,"reason":"explicação curta em português"}';
+
+            $parsed = $this->callGeminiMultimodalJson($geminiKey, [['text' => $prompt]], 30);
+            if (is_array($parsed)) {
+                $found = !empty($parsed['found']);
+                $s = isset($parsed['start_sec']) ? (float) $parsed['start_sec'] : 0.0;
+                $e = isset($parsed['end_sec']) ? (float) $parsed['end_sec'] : 0.0;
+                $conf = max(0, min(100, (int) ($parsed['confidence'] ?? 0)));
+                $reason = trim((string) ($parsed['reason'] ?? ''));
+
+                if ($found && $e > ($s + 4.0) && $s >= 0) {
+                    $s = max(0.0, round($s, 2));
+                    $e = round($e, 2);
+                    if (($e - $s) < 10.0) {
+                        $e = round($s + 15.0, 2);
+                    }
+                    if (($e - $s) > 85.0) {
+                        $e = round($s + 60.0, 2);
+                    }
+                    if ($videoDuration !== null) {
+                        if ($s >= $videoDuration - 2.0) {
+                            $found = false;
+                        } else {
+                            $e = min(round($videoDuration, 2), $e);
+                        }
+                    }
+
+                    if ($found && $e > ($s + 3.0)) {
+                        return [
+                            'found'      => true,
+                            'start_sec'  => $s,
+                            'end_sec'    => $e,
+                            'confidence' => $conf,
+                            'source'     => 'ai_locator',
+                            'model'      => $this->lastVisionModel,
+                            'reason'     => $reason ?: 'Trecho localizado automaticamente pela IA na transcrição.',
+                        ];
+                    }
+                } elseif (!$found && $reason !== '') {
+                    // Se a IA disse explicitamente que não encontrou E também não há menção exata de código, já retorna
+                    if (empty($codeMentions)) {
+                        return [
+                            'found'  => false,
+                            'reason' => $reason,
+                        ];
+                    }
+                }
+            }
+        }
+
+        // 4) Fallback determinístico por menção de código na transcrição
+        if (!empty($codeMentions)) {
+            usort($codeMentions, function ($a, $b) {
+                $scoreA = ($a['has_code_kw'] ? 4 : 0) + ($a['in_win'] ? 3 : 0) + (!$a['overlaps_old'] ? 2 : 0);
+                $scoreB = ($b['has_code_kw'] ? 4 : 0) + ($b['in_win'] ? 3 : 0) + (!$b['overlaps_old'] ? 2 : 0);
+                return $scoreB <=> $scoreA;
+            });
+
+            $best = $codeMentions[0];
+            $mIdx = $best['idx'];
+            $mStart = $best['start'];
+            $startSec = $mStart;
+
+            // Recua até o início da apresentação da peça (máx 35s) sem invadir outro código nem silêncio > 10s
+            for ($i = $mIdx - 1; $i >= max(0, $mIdx - 7); $i--) {
+                $sStart = (float) ($sentences[$i]['start'] ?? 0);
+                $sEnd = (float) ($sentences[$i]['end'] ?? $sStart);
+                if (($mStart - $sStart) > 35.0) {
+                    break;
+                }
+                if ($prevEnd !== null && $best['in_win'] && $sStart < ($prevEnd - 1.0)) {
+                    break;
+                }
+                $nextSStart = (float) ($sentences[$i + 1]['start'] ?? $sEnd);
+                if (($nextSStart - $sEnd) > 10.0) {
+                    break;
+                }
+                $sText = (string) ($sentences[$i]['text'] ?? '');
+                if (preg_match('/\b(?:c[oó]digo|pe[cç]a|n[uú]mero)\s*(?:dela\s+|dele\s+)?(?:[eé]\s+(?:o\s+)?)?\d+/iu', $sText)) {
+                    break;
+                }
+                $startSec = $sStart;
+            }
+
+            $endSec = (float) ($sentences[min(count($sentences) - 1, $mIdx + 1)]['end'] ?? ($best['end'] + 4.0));
+            if (($endSec - $startSec) < 12.0) {
+                $endSec = $startSec + 20.0;
+            }
+            if (($endSec - $startSec) > 70.0) {
+                $endSec = $startSec + 55.0;
+            }
+            if ($videoDuration !== null) {
+                $endSec = min($videoDuration, $endSec);
+            }
+
+            if ($endSec > ($startSec + 3.0)) {
+                return [
+                    'found'      => true,
+                    'start_sec'  => round(max(0.0, $startSec), 2),
+                    'end_sec'    => round($endSec, 2),
+                    'confidence' => 78,
+                    'source'     => 'regex_locator',
+                    'reason'     => 'Código #' . $expectedCode . ' localizado diretamente na transcrição.',
+                ];
+            }
+        }
+
+        // 5) Fallback final: lacuna limpa entre o item anterior e o próximo item confirmados
+        if ($prevEnd !== null && $nextStart !== null) {
+            $gap = $nextStart - $prevEnd;
+            $sameAsOld = ($oldStart !== null && $oldEnd !== null && abs($oldStart - $prevEnd) < 6 && abs($oldEnd - $nextStart) < 6);
+            if ($gap >= 12.0 && $gap <= 120.0 && !$sameAsOld) {
+                return [
+                    'found'      => true,
+                    'start_sec'  => round($prevEnd, 2),
+                    'end_sec'    => round(min($nextStart, $prevEnd + 65.0), 2),
+                    'confidence' => 60,
+                    'source'     => 'neighbor_gap',
+                    'reason'     => "Intervalo livre entre os itens vizinhos confirmados (#{$prevCode} e #{$nextCode}).",
+                ];
+            }
+        }
+
+        return [
+            'found'  => false,
+            'reason' => "Não foi possível localizar o código #{$expectedCode} na transcrição automaticamente (pode estar fora da gravação ou sem menção falada).",
+        ];
+    }
+
+    /**
+     * Vincula ou desvincula a mídia de vídeo da live na Loja Online de acordo com o resultado final da auditoria
+     * (sem alterar o audit_status já gravado).
+     */
+    public function syncItemStoreMediaForCut(int $liveItemId, string $auditStatus): void
+    {
+        $liveItem = DB::table('live_items')->where('id', $liveItemId)->first();
+        if (!$liveItem || empty($liveItem->item_id)) {
+            return;
+        }
+
+        if (in_array($auditStatus, ['mismatch', 'rejected'], true)) {
+            ItemMedia::where('item_id', $liveItem->item_id)
+                ->where('media_type', 'video')
+                ->where(function ($q) use ($liveItem) {
+                    $q->where('url', 'like', '%live_cuts/%');
+                    if (!empty($liveItem->video_cut_path)) {
+                        $q->orWhere('url', $liveItem->video_cut_path);
+                    }
+                })
+                ->delete();
+
+            $itemObj = Item::find($liveItem->item_id);
+            if ($itemObj && !empty($itemObj->image) && str_contains($itemObj->image, 'live_cuts/')) {
+                $studioPhoto = ItemMedia::where('item_id', $itemObj->id)
+                    ->where('media_type', 'image')
+                    ->where('url', 'not like', '%live_cuts/%')
+                    ->orderByDesc('is_cover')
+                    ->orderBy('position')
+                    ->orderBy('id')
+                    ->first();
+
+                $itemObj->image = $studioPhoto ? ($studioPhoto->thumbnail_url ?: $studioPhoto->url) : null;
+                $itemObj->save();
+            }
+        } elseif (!empty($liveItem->video_cut_path)) {
+            $primaryThumbPath = $this->resolveThumbnailRelativePath($liveItem);
+            if ($primaryThumbPath) {
+                ItemMedia::updateOrCreate(
+                    [
+                        'item_id'    => $liveItem->item_id,
+                        'media_type' => 'video',
+                    ],
+                    [
+                        'url'           => $liveItem->video_cut_path,
+                        'thumbnail_url' => $primaryThumbPath,
+                        'position'      => 99,
+                        'is_cover'      => false,
+                        'alt_text'      => 'Vídeo do produto na Live',
+                    ]
+                );
+
+                $itemObj = Item::find($liveItem->item_id);
+                if ($itemObj && (empty($itemObj->image) || str_contains($itemObj->image, 'live_cuts/'))) {
+                    $itemObj->image = $primaryThumbPath;
+                    $itemObj->save();
+                }
+            }
+        }
+
+        Cache::forget('loja_popular_sizes_v2');
+        Cache::forget('loja_quick_stats_v2');
+        Cache::forget('loja_sitemap_xml_v1');
+    }
+
     protected function detectCategoryGroups(string $normText): array
     {
         $found = [];

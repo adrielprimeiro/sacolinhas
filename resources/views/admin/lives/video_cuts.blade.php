@@ -915,6 +915,15 @@
                                         <i class="fas fa-ban"></i>
                                     </button>
 
+                                    <!-- Botão Refazer Corte Exclusivo com IA (re-localiza + re-fatia + confere com Visão IA) -->
+                                    <button type="button"
+                                            onclick="redoSingleCutFromAudit({{ $item['live_item_id'] }}, this)"
+                                            title="Refazer corte exclusivo deste código (IA re-localiza o trecho certo na live, refatia e valida a foto)"
+                                            class="p-2 rounded-xl text-xs transition cursor-pointer shadow-xs"
+                                            style="background-color: #fffbeb; color: #b45309; border: 1px solid #fcd34d;">
+                                        <i class="fas fa-sync-alt"></i>
+                                    </button>
+
                                     <!-- Botão Aprovar Padrão Ouro para Treinar o Severino -->
                                     <button type="button" 
                                             onclick="approveItemCut({{ $item['live_item_id'] }})" 
@@ -5440,6 +5449,9 @@
             ].filter(Boolean).join(' • ');
 
             const snippetShort = it.transcription_snippet ? String(it.transcription_snippet).slice(0, 140) : 'Sem transcrição neste trecho.';
+            const timeRangeLabel = (it.cut_start_formatted && it.cut_end_formatted)
+                ? `<span style="padding: 3px 7px; border-radius: 6px; font-size: 10px; font-weight: 800; background-color: rgba(17,24,39,0.85); color: #ffffff; font-family: monospace;">⏱ ${escapeHtmlAudit(it.cut_start_formatted)} ➔ ${escapeHtmlAudit(it.cut_end_formatted)}</span>`
+                : '';
             const videoLinkBtn = it.video_cut_url
                 ? `<a href="${escapeHtmlAudit(it.video_cut_url)}" target="_blank" style="padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 800; background-color: rgba(0,0,0,0.82); color: #ffffff !important; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;"><i class="fas fa-play"></i> Ver Vídeo</a>`
                 : '';
@@ -5450,6 +5462,8 @@
                     ? 'background-color: #fffbeb; color: #92400e; border: 1px solid #fde68a;'
                     : 'background-color: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0;');
 
+            const showRecutRow = isBad || isWarn || !it.video_cut_url;
+
             return `
                 <div style="background-color: #ffffff; border-radius: 14px; border: 2px solid ${borderColor}; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.06); display: flex; flex-direction: column;">
                     <div style="position: relative; width: 100%; height: 220px; background-color: #111827; overflow: hidden; flex-shrink: 0;">
@@ -5459,6 +5473,7 @@
                             ${statusBadge}
                             ${it.audit_method === 'ai_vision' ? '<span style="padding: 3px 7px; border-radius: 6px; font-size: 10px; font-weight: 800; background-color: #312e81; color: #ffffff;">👁️ IA</span>' : ''}
                         </div>
+                        <div style="position: absolute; bottom: 8px; left: 8px;">${timeRangeLabel}</div>
                         <div style="position: absolute; bottom: 8px; right: 8px;">${videoLinkBtn}</div>
                     </div>
                     <div style="padding: 12px 14px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
@@ -5470,16 +5485,31 @@
                             <div style="margin-top: 8px; font-size: 10px; font-weight: 800; text-transform: uppercase; color: #6b7280;">Fala no vídeo:</div>
                             <p style="margin: 2px 0 0 0; font-size: 11px; color: #4b5563; font-style: italic; line-height: 1.35;">"${escapeHtmlAudit(snippetShort)}"</p>
                         </div>
-                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding-top: 10px; border-top: 1px solid #f3f4f6;">
-                            <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'approve')" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #15803d; color: #ffffff !important;">
-                                ✓ Bateu
-                            </button>
-                            <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'reject')" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #dc2626; color: #ffffff !important;">
-                                ✕ Errado
-                            </button>
-                            <button type="button" onclick="runSingleVisionAudit(${it.live_item_id}, this)" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #4f46e5; color: #ffffff !important;">
-                                👁️ Foto IA
-                            </button>
+                        <div style="padding-top: 10px; border-top: 1px solid #f3f4f6;">
+                            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;">
+                                <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'approve')" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #15803d; color: #ffffff !important;">
+                                    ✓ Bateu
+                                </button>
+                                <button type="button" onclick="saveCutAuditDecision(${it.live_item_id}, 'reject')" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #dc2626; color: #ffffff !important;">
+                                    ✕ Errado
+                                </button>
+                                <button type="button" onclick="runSingleVisionAudit(${it.live_item_id}, this)" style="padding: 7px 6px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #4f46e5; color: #ffffff !important;">
+                                    👁️ Foto IA
+                                </button>
+                            </div>
+                            ${showRecutRow ? `
+                            <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 6px;">
+                                <button type="button" onclick="redoSingleCutFromAudit(${it.live_item_id}, this)"
+                                        title="Localizar automaticamente o trecho certo do item #${escapeHtmlAudit(it.codigo_live)} na live, re-fatiar com FFmpeg e validar a foto com IA"
+                                        style="padding: 7px 10px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: none; background-color: #d97706; color: #ffffff !important; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">
+                                    <i class="fas fa-scissors"></i> <span>Refazer Corte #${escapeHtmlAudit(it.codigo_live)}</span>
+                                </button>
+                                <button type="button" onclick="jumpToItemEditorFromAudit(${it.live_item_id})"
+                                        title="Fechar modal e abrir busca na transcrição / ajuste manual deste item"
+                                        style="padding: 7px 10px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; border: 1px solid #d1d5db; background-color: #f9fafb; color: #1f2937; display: inline-flex; align-items: center; justify-content: center; gap: 4px;">
+                                    <i class="fas fa-sliders-h"></i> <span>Manual</span>
+                                </button>
+                            </div>` : ''}
                         </div>
                     </div>
                 </div>
@@ -5759,6 +5789,96 @@
             }
         } catch (err) {
             alert('Erro de conexão ao desvincular da Loja.');
+        }
+    }
+
+    async function redoSingleCutFromAudit(liveItemId, btnEl) {
+        const stateItem = auditItemsState.find(i => Number(i.live_item_id) === Number(liveItemId));
+        const codeLabel = stateItem ? `#${stateItem.codigo_live}` : `ID ${liveItemId}`;
+        const prevHtml = btnEl ? btnEl.innerHTML : '';
+
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Refazendo...</span>';
+        }
+        setAuditModalFeedback(`✂️ Localizando ${codeLabel} na live, re-fatiando com FFmpeg e conferindo a nova foto com IA (~10-20s)...`, 'info');
+
+        try {
+            const resp = await fetch(`/admin/lives/${liveId}/cortes/redo-single/${liveItemId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                },
+                body: JSON.stringify({})
+            });
+            const data = await resp.json();
+
+            if (resp.ok && data.success) {
+                if (stateItem) {
+                    if (data.video_cut_url) stateItem.video_cut_url = data.video_cut_url;
+                    if (data.thumbnail_candidates && data.thumbnail_candidates.length > 0) {
+                        stateItem.thumbnail_candidates = data.thumbnail_candidates;
+                    }
+                    if (typeof data.transcription_snippet === 'string') {
+                        stateItem.transcription_snippet = data.transcription_snippet;
+                    }
+                    if (data.cut_start_formatted) stateItem.cut_start_formatted = data.cut_start_formatted;
+                    if (data.cut_end_formatted) stateItem.cut_end_formatted = data.cut_end_formatted;
+                }
+
+                // Atualiza os inputs de Início e Fim no card principal da página também
+                const inpStart = document.getElementById(`input-start-${liveItemId}`);
+                const inpEnd = document.getElementById(`input-end-${liveItemId}`);
+                if (inpStart && data.cut_start_formatted) inpStart.value = data.cut_start_formatted;
+                if (inpEnd && data.cut_end_formatted) inpEnd.value = data.cut_end_formatted;
+
+                if (data.audit) {
+                    applyAuditResultToCard(liveItemId, data.audit);
+                }
+                const tone = (data.audit && data.audit.status === 'ok') ? 'success' : 'info';
+                setAuditModalFeedback(data.message || `Corte ${codeLabel} refeito!`, tone);
+                renderAuditVisualGrid();
+                applyItemCardFilters();
+                const auditModalEl = document.getElementById('cut-audit-modal');
+                if (!auditModalEl || auditModalEl.style.display === 'none') {
+                    alert(data.message || `Corte ${codeLabel} refeito!`);
+                }
+            } else if (data.not_found) {
+                setAuditModalFeedback(data.message || `Item ${codeLabel} não localizado automaticamente.`, 'error');
+                if (confirm(`${data.message}\n\nDeseja abrir a busca na transcrição / ajuste manual para o item ${codeLabel} agora?`)) {
+                    jumpToItemEditorFromAudit(liveItemId);
+                }
+            } else {
+                setAuditModalFeedback(data.message || `Falha ao refazer corte ${codeLabel}.`, 'error');
+                alert(data.message || `Falha ao refazer corte ${codeLabel}.`);
+            }
+        } catch (err) {
+            setAuditModalFeedback(`Erro de conexão ao refazer corte ${codeLabel}.`, 'error');
+            alert(`Erro de conexão ao refazer corte ${codeLabel}.`);
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = prevHtml;
+            }
+        }
+    }
+
+    function jumpToItemEditorFromAudit(liveItemId) {
+        const it = auditItemsState.find(i => Number(i.live_item_id) === Number(liveItemId));
+        closeCutAuditModal();
+        if (typeof setItemsFilter === 'function') {
+            setItemsFilter('all');
+        }
+        const card = document.getElementById(`item-card-${liveItemId}`);
+        if (card) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.style.outline = '3px solid #d97706';
+            setTimeout(() => { card.style.outline = ''; }, 3000);
+        }
+        if (it && typeof openTranscriptionSearchModal === 'function') {
+            openTranscriptionSearchModal(liveItemId, it.codigo_live, it.item_name, it.item_codigo || '');
         }
     }
 
