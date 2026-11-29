@@ -634,8 +634,8 @@ class SeverinoWhatsappAgentService
     }
 
     /**
-     * 2. Envia o Fechamento de Fim de Live pelo WhatsApp (PDF padrão + opcionalmente texto financeiro e opções)
-     *    Quando $pdfOnly = true, envia APENAS o PDF com legenda "📄 Fechamento da Live #XXX" sem texto nem sequência do Severino.
+     * 2. Envia o Fechamento de Fim de Live pelo WhatsApp (PDF padrão + legenda com pagamento/frete + opcionalmente sequência do Severino)
+     *    Quando $pdfOnly = true, envia APENAS o PDF com legenda ("📄 Fechamento da Live #XXX" + instruções de pagamento/frete/30 dias) sem acionar a sequência do Severino.
      */
     public function sendLiveClosingMessage(
         int $userId,
@@ -875,12 +875,19 @@ class SeverinoWhatsappAgentService
             $fileSlug = Str::slug($primeiroNome ?: 'cliente', '_');
             $pdfFileName = "Sacolinha_Live_{$liveId}_{$fileSlug}.pdf";
 
+            $pdfCaption = "📄 Fechamento da Live #{$liveId}\n\n"
+                . "Agora é hora de escolher a forma de pagamento:\n"
+                . "- pelo pix: mania@maniademelissa.com\n"
+                . "- cartão de crédito (me pede que eu te envio o link)\n\n"
+                . "Quando quiser o envio, me avisa que eu faço a cotação do seu frete.\n"
+                . "Lembrando que você pode juntar peças na sacolinha por até 30 dias";
+
             $pdfRes = $this->sendAndRecordSeverinoMedia(
                 $cleanPhone,
                 $user,
                 $mediaPayload,
                 $publicUrl,
-                "📄 Fechamento da Live #{$liveId}",
+                $pdfCaption,
                 $pdfFileName,
                 [
                     'event_type' => 'live_closing_pdf',

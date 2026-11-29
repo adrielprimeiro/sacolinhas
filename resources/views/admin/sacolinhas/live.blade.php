@@ -120,7 +120,7 @@
                         </p>
                         <label class="inline-flex items-center gap-2 mt-2 px-2.5 py-1 rounded-lg cursor-pointer select-none" style="background-color:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a;">
                             <input type="checkbox" id="cq-pdf-only" checked class="rounded" style="accent-color:#1d4ed8;">
-                            <span class="text-[11px] font-extrabold">Apenas PDF ("Fechamento da Live #XXX", sem texto/sequência do Severino)</span>
+                            <span class="text-[11px] font-extrabold">Apenas PDF + texto de pagamento/frete ("Fechamento da Live #XXX", sem sequência do Severino)</span>
                         </label>
                     </div>
                     <div class="flex flex-wrap items-center gap-2" id="cq-controls">
@@ -320,7 +320,7 @@
         const targetPhone = isTest ? (phoneInput?.value || '5548984136870') : '';
 
         const tipoTxt = pdfOnly
-            ? `APENAS o PDF ("Fechamento da Live #${liveId}", sem texto/sequência do Severino)`
+            ? `APENAS o PDF + texto de pagamento/frete ("Fechamento da Live #${liveId}", sem sequência do Severino)`
             : `PDF + Fechamento Completo com Severino`;
 
         const msgConfirm = isTest
@@ -567,7 +567,7 @@
         const limitVal = (isTest && limitSel && limitSel.value) ? parseInt(limitSel.value, 10) : null;
 
         const descTipo = pdfOnly
-            ? `APENAS PDF ("Fechamento da Live #${selectedLiveId}", sem texto/sequência do Severino)`
+            ? `APENAS PDF + texto de pagamento/frete ("Fechamento da Live #${selectedLiveId}", sem sequência do Severino)`
             : `PDF + Fechamento Completo (Severino)`;
 
         const msg = isTest
