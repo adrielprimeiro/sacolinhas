@@ -601,7 +601,23 @@ class LiveController extends Controller
 		$pdf = Pdf::loadHTML($html)->setPaper('a4', 'portrait');
 
 		$relativePath = "pedidos/live_{$liveId}/pedido_cliente_{$clienteId}.pdf";
-		Storage::disk('public')->put($relativePath, $pdf->output());
+		$fullPath = storage_path('app/public/' . $relativePath);
+		$dirPath = dirname($fullPath);
+		if (!is_dir($dirPath)) {
+			@mkdir($dirPath, 0777, true);
+		}
+		@chmod($dirPath, 0777);
+
+		$binary = $pdf->output();
+		$written = Storage::disk('public')->put($relativePath, $binary);
+		if (!$written || !file_exists($fullPath) || filesize($fullPath) === 0) {
+			// Fallback direto via file_put_contents caso o Flysystem falhe silenciosamente
+			$bytes = @file_put_contents($fullPath, $binary);
+			if ($bytes === false || !file_exists($fullPath) || filesize($fullPath) === 0) {
+				throw new \RuntimeException("Falha ao gravar arquivo PDF em disco ({$relativePath}) — verifique permissões da pasta.");
+			}
+		}
+		@chmod($fullPath, 0666);
 
 		$url = asset("storage/{$relativePath}");
 

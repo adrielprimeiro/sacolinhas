@@ -361,6 +361,19 @@ class WhatsappController extends Controller
 					->first();
 			}
 
+			// Verificação física em disco: se o registro existe em live_pdfs mas o arquivo PDF sumiu/falhou ao gravar, força regeneração na hora
+			if ($pdfRow && !empty($pdfRow->pdf_path)) {
+				$physPath = storage_path('app/public/' . ltrim((string) $pdfRow->pdf_path, '/'));
+				if (!file_exists($physPath) || filesize($physPath) === 0) {
+					Log::warning('PDF ausente em disco no confirm; regenerando on-the-fly', [
+						'user_id' => $user->id,
+						'live_id' => $pdfRow->live_id,
+						'pdf_path' => $pdfRow->pdf_path,
+					]);
+					$pdfRow = null;
+				}
+			}
+
 			// Fallback 2: se não tem registro em live_pdfs, tenta gerar na hora para a última live com sacolinha
 			if (!$pdfRow) {
 				$liveIdParaGerar = $context['live_id'] ?? DB::table('sacolinhas')
