@@ -356,10 +356,34 @@ class EvolutionApiService
     }
 
     /**
+     * Verifica rapidamente se a instância está conectada (open) antes de tentar enviar.
+     * Evita travamentos de 30s (cURL error 28) quando o WhatsApp está desconectado aguardando QR Code.
+     */
+    protected function ensureConnectedForSend(): ?array
+    {
+        $st = $this->getConnectionStatus();
+        if (!empty($st['success'])) {
+            $state = strtolower((string) ($st['state'] ?? ''));
+            if ($state !== '' && !in_array($state, ['open', 'connected'], true)) {
+                return [
+                    'success' => false,
+                    'status' => 'failed',
+                    'error' => "WhatsApp desconectado (status: {$state}). Abra o Chat Evolution → Conectar e escaneie o QR Code no celular.",
+                ];
+            }
+        }
+        return null;
+    }
+
+    /**
      * Envia mensagem de texto
      */
     public function sendText(string $to, string $text, int $delay = 1500): array
     {
+        if ($connErr = $this->ensureConnectedForSend()) {
+            return $connErr;
+        }
+
         $target = $to;
         if (str_contains($target, '@lid')) {
             $resolved = $this->resolveLidToPhoneNumber($target);
@@ -426,6 +450,10 @@ class EvolutionApiService
         string $fileName = 'arquivo.pdf',
         int $delay = 1500
     ): array {
+        if ($connErr = $this->ensureConnectedForSend()) {
+            return $connErr;
+        }
+
         $target = $to;
         if (str_contains($target, '@lid')) {
             $resolved = $this->resolveLidToPhoneNumber($target);
@@ -454,7 +482,7 @@ class EvolutionApiService
                 'delay' => max(0, $delay),
             ];
 
-            $resp = $this->client()->timeout(30)->post("{$this->baseUrl}/message/sendMedia/{$this->instanceName}", $payload);
+            $resp = $this->client()->timeout(45)->post("{$this->baseUrl}/message/sendMedia/{$this->instanceName}", $payload);
             $json = $resp->json();
 
             $errorMessage = null;

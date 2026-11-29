@@ -525,7 +525,9 @@
                 nextInfo.textContent = 'Processando próximo item da fila...';
             }
         } else if (isPaused) {
-            nextInfo.textContent = 'Fila pausada pelo operador. Clique em Retomar para continuar.';
+            nextInfo.textContent = st.pause_reason
+                ? `⚠️ ${st.pause_reason}`
+                : 'Fila pausada pelo operador. Clique em Retomar para continuar.';
         } else if (st.status === 'completed') {
             nextInfo.textContent = 'Todos os envios cadenciados desta live foram finalizados!';
         } else {

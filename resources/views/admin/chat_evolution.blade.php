@@ -917,7 +917,11 @@
 						const rawErr = String(m.failed_reason || '');
 						const friendlyErr = rawErr.includes('"exists":false')
 							? 'Número não encontrado no WhatsApp (confira DDD/DDI)'
-							: (rawErr ? rawErr.substring(0, 120) : 'Falha no envio');
+							: (rawErr.includes('cURL error 28') || rawErr.toLowerCase().includes('timed out')
+								? 'Tempo esgotado — WhatsApp desconectado ou sem resposta (verifique Conectar / QR Code)'
+								: (rawErr.includes('Connection Closed')
+									? 'WhatsApp desconectado — clique em Conectar e escaneie o QR Code'
+									: (rawErr ? rawErr.substring(0, 140) : 'Falha no envio')));
 						failNotice = `<div style="margin-top:6px; padding:3px 7px; border-radius:6px; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; font-size:0.7rem; font-weight:700;">⚠️ Não enviada: ${escapeHtml(friendlyErr)}</div>`;
 					}
 

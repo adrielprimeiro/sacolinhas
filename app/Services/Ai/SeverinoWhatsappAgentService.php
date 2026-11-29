@@ -2015,6 +2015,15 @@ class SeverinoWhatsappAgentService
             return ['success' => false, 'error' => 'Recurso exclusivo da Minha Mania (Matriz).'];
         }
 
+        $connStatus = $this->evolution->getConnectionStatus();
+        $connState = strtolower((string) ($connStatus['state'] ?? ''));
+        if (!empty($connStatus['success']) && $connState !== '' && !in_array($connState, ['open', 'connected'], true)) {
+            return [
+                'success' => false,
+                'error' => "WhatsApp desconectado (status: {$connState}). Abra o Chat Evolution → Conectar, escaneie o QR Code no celular e tente iniciar novamente.",
+            ];
+        }
+
         $config = self::getConfig();
         $useTestPhone = array_key_exists('use_test_phone', $options)
             ? (bool) $options['use_test_phone']
@@ -2194,7 +2203,16 @@ class SeverinoWhatsappAgentService
             return ['success' => false, 'error' => 'Nenhuma fila encontrada para esta live.'];
         }
         if (in_array($state['status'], ['paused'], true)) {
+            $connStatus = app(EvolutionApiService::class)->getConnectionStatus();
+            $connState = strtolower((string) ($connStatus['state'] ?? ''));
+            if (!empty($connStatus['success']) && $connState !== '' && !in_array($connState, ['open', 'connected'], true)) {
+                return [
+                    'success' => false,
+                    'error' => "WhatsApp ainda desconectado (status: {$connState}). Reconecte o QR Code no Chat Evolution antes de retomar.",
+                ];
+            }
             $state['status'] = 'running';
+            $state['pause_reason'] = null;
             $state['next_send_at'] = now()->toIso8601String();
             $state['updated_at'] = now()->toIso8601String();
             Cache::put($key, $state, now()->addHours(48));
@@ -2250,6 +2268,23 @@ class SeverinoWhatsappAgentService
                 $state['finished_at'] = now()->toIso8601String();
                 $state['updated_at'] = now()->toIso8601String();
                 Cache::put($key, $state, now()->addHours(48));
+                return;
+            }
+
+            // Se o WhatsApp cair no meio da fila, pausa automaticamente sem perder/falhar as clientes restantes
+            $connStatus = $this->evolution->getConnectionStatus();
+            $connState = strtolower((string) ($connStatus['state'] ?? ''));
+            if (!empty($connStatus['success']) && $connState !== '' && !in_array($connState, ['open', 'connected'], true)) {
+                $state['status'] = 'paused';
+                $state['current_client'] = null;
+                $state['next_send_at'] = null;
+                $state['pause_reason'] = "WhatsApp desconectado (status: {$connState}). Reconecte o QR Code no Chat Evolution e clique em Retomar.";
+                $state['updated_at'] = now()->toIso8601String();
+                Cache::put($key, $state, now()->addHours(48));
+                Log::warning('Fila de fechamento pausada automaticamente: WhatsApp desconectado', [
+                    'live_id' => $liveId,
+                    'state' => $connState,
+                ]);
                 return;
             }
 
@@ -2347,6 +2382,7 @@ class SeverinoWhatsappAgentService
             'last_delay_seconds' => $state['last_delay_seconds'] ?? null,
             'started_at' => $state['started_at'] ?? null,
             'finished_at' => $state['finished_at'] ?? null,
+            'pause_reason' => $state['pause_reason'] ?? null,
             'items' => array_slice($queue, 0, 100),
         ];
     }
