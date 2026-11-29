@@ -392,6 +392,7 @@ Route::middleware('auth')->group(function () {
         Route::post('lives/{liveId}/cortes/capture-frame/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'captureFrame'])->name('admin.lives.cortes.capture-frame');
         Route::post('lives/{liveId}/cortes/select-thumbnail/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'selectThumbnail'])->name('admin.lives.cortes.select-thumbnail');
         Route::post('lives/{liveId}/cortes/generate-thumbnails/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'generateSmartThumbnailsAction'])->name('admin.lives.cortes.generate-thumbnails');
+        Route::post('lives/{liveId}/cortes/batch-thumbnails', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'batchGenerateThumbnails'])->name('admin.lives.cortes.batch-thumbnails');
         Route::post('lives/{liveId}/cortes/apply-edition/{liveItemId}', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'applyEdition'])->name('admin.lives.cortes.apply-edition');
         Route::match(['get', 'post'], 'lives/{liveId}/cortes/batch-edition', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'batchApplyEdition'])->name('admin.lives.cortes.batch-edition');
         Route::post('lives/{liveId}/cortes/audit-batch', [\App\Http\Controllers\Admin\LiveVideoCutsController::class, 'auditBatchCuts'])->name('admin.lives.cortes.audit-batch');

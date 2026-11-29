@@ -134,17 +134,120 @@ class LiveCutAuditService
                     $reasons[] = $ruleResult['reason'];
                 }
 
-                return [
+                $finalRes = [
                     'status'        => $finalStatus,
                     'score'         => max(0, min(100, (int) $finalScore)),
                     'reason'        => implode(' | ', array_filter($reasons)),
                     'detected_code' => $aiResult['detected_code'] ?: $ruleResult['detected_code'],
                     'method'        => $thumbAbsolutePath ? 'ai_vision' : 'ai_text',
                 ];
+
+                return $this->applyMediaIntegrityChecks($finalRes, $row, $batchContext);
             }
         }
 
-        return $ruleResult;
+        return $this->applyMediaIntegrityChecks($ruleResult, $row, $batchContext);
+    }
+
+    /**
+     * Verifica se o item possui capa real elegível na Loja Online (items.image ou item_media).
+     */
+    public function hasStoreCover(object $row, array $batchContext = []): bool
+    {
+        if (!empty($batchContext['pending_cover_path'])) {
+            return true;
+        }
+        if (array_key_exists('has_store_cover', $batchContext)) {
+            return (bool) $batchContext['has_store_cover'];
+        }
+        if (!empty($row->item_image)) {
+            return true;
+        }
+        if (!empty($row->item_id) && Schema::hasTable('item_media')) {
+            return DB::table('item_media')
+                ->where('item_id', $row->item_id)
+                ->where(function ($q) {
+                    $q->where(function ($sq) {
+                        $sq->where('media_type', 'image')
+                           ->whereNotNull('url')
+                           ->where('url', '!=', '');
+                    })->orWhere(function ($sq) {
+                        $sq->where('media_type', 'video')
+                           ->whereNotNull('thumbnail_url')
+                           ->where('thumbnail_url', '!=', '');
+                    });
+                })
+                ->exists();
+        }
+        return false;
+    }
+
+    /**
+     * Verifica se as miniaturas candidatas pertencem a outro trecho da live (ex: após re-minutagem).
+     */
+    public function hasStaleThumbnails(object $row): bool
+    {
+        if ($row->cut_start_sec === null || $row->cut_end_sec === null || empty($row->thumbnail_candidates)) {
+            return false;
+        }
+        $cands = is_string($row->thumbnail_candidates)
+            ? json_decode($row->thumbnail_candidates, true)
+            : $row->thumbnail_candidates;
+        if (!is_array($cands) || empty($cands)) {
+            return false;
+        }
+        $start = (float) $row->cut_start_sec;
+        $end = (float) $row->cut_end_sec;
+        foreach ($cands as $c) {
+            if (is_array($c) && isset($c['timestamp']) && is_numeric($c['timestamp'])) {
+                $ts = (float) $c['timestamp'];
+                if ($ts < ($start - 45.0) || $ts > ($end + 45.0)) {
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Garante que a auditoria SEMPRE avise quando o corte estiver pendente de re-fatiar (Passo 4),
+     * sem capa vinculada (fora da Loja) ou com miniaturas antigas de outro horário.
+     */
+    protected function applyMediaIntegrityChecks(array $result, object $row, array $batchContext = []): array
+    {
+        $hasCutTimes = ($row->cut_start_sec !== null && $row->cut_end_sec !== null);
+        if (!$hasCutTimes) {
+            return $result;
+        }
+
+        $cutStatus = (string) ($row->video_cut_status ?? '');
+        $warnings = [];
+
+        if ($cutStatus === 'pending') {
+            $warnings[] = 'Minutagem alterada — vídeo e capa antigos ainda precisam ser re-fatiados no Passo 4 (Fatiar Pendentes)';
+        }
+
+        if ($cutStatus !== 'sold_cleaned' && !$this->hasStoreCover($row, $batchContext)) {
+            $warnings[] = 'Sem capa vinculada ao produto (fora da Loja Online) — rode o Passo 4 ou clique em Gerar Capas Faltantes';
+        } elseif ($cutStatus !== 'pending' && $this->hasStaleThumbnails($row)) {
+            $warnings[] = 'Miniaturas antigas de outro trecho da live — gere novas Miniaturas IA ou re-fatie no Passo 4';
+        }
+
+        if (empty($warnings)) {
+            return $result;
+        }
+
+        if (($result['status'] ?? '') === 'ok') {
+            $result['status'] = 'warning';
+            $result['score'] = min((int) ($result['score'] ?? 55), 55);
+        }
+
+        $prefix = implode(' • ', $warnings);
+        $existing = trim((string) ($result['reason'] ?? ''));
+        $result['reason'] = $existing !== '' ? ($prefix . ' • ' . $existing) : $prefix;
+
+        return $result;
     }
 
     /**
@@ -192,6 +295,27 @@ class LiveCutAuditService
             ];
         }
 
+        $itemIds = $rows->pluck('item_id')->filter()->unique()->values()->all();
+        $itemCoverIds = [];
+        if (!empty($itemIds) && Schema::hasTable('item_media')) {
+            $itemCoverIds = DB::table('item_media')
+                ->whereIn('item_id', $itemIds)
+                ->where(function ($q) {
+                    $q->where(function ($sq) {
+                        $sq->where('media_type', 'image')
+                           ->whereNotNull('url')
+                           ->where('url', '!=', '');
+                    })->orWhere(function ($sq) {
+                        $sq->where('media_type', 'video')
+                           ->whereNotNull('thumbnail_url')
+                           ->where('thumbnail_url', '!=', '');
+                    });
+                })
+                ->pluck('item_id')
+                ->flip()
+                ->all();
+        }
+
         $contextById = [];
         foreach ($rows as $row) {
             $dupCount = 1;
@@ -205,6 +329,7 @@ class LiveCutAuditService
                 'duplicate_count'      => $dupCount,
                 'duplicate_time_label' => $timeLabel,
                 'out_of_order_msg'     => null,
+                'has_store_cover'      => !empty($row->item_image) || isset($itemCoverIds[$row->item_id]),
             ];
         }
 
@@ -716,7 +841,7 @@ class LiveCutAuditService
      * @param array<int, object> $rows
      * @return array<int, array> Mapa [live_item_id => resultado_auditoria]
      */
-    public function auditChunkWithGeminiVision(array $rows, ?Live $live = null): array
+    public function auditChunkWithGeminiVision(array $rows, ?Live $live = null, array $batchContext = []): array
     {
         $this->lastVisionError = null;
         if (empty($rows)) {
@@ -840,13 +965,13 @@ class LiveCutAuditService
                 $detectedCode = null;
             }
 
-            $results[$entryId] = [
+            $results[$entryId] = $this->applyMediaIntegrityChecks([
                 'status'        => $st,
                 'score'         => $score,
                 'reason'        => $combinedReason,
                 'detected_code' => $detectedCode,
                 'method'        => !empty($hasImageById[$entryId]) ? 'ai_vision' : 'ai_text',
-            ];
+            ], $rowById[$entryId], $batchContext[$entryId] ?? []);
         }
 
         return $results;

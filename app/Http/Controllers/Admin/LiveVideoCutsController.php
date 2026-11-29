@@ -361,7 +361,31 @@ class LiveVideoCutsController extends Controller
             }
         }
 
-        $liveItems = $query->get()->map(function ($row) use ($videoDurationSec) {
+        $rawRows = $query->get();
+
+        // Carrega em lote quais itens realmente possuem capa válida em item_media (regra real da Loja Online)
+        $itemIds = $rawRows->pluck('item_id')->filter()->unique()->values()->all();
+        $itemCoverIds = [];
+        if (!empty($itemIds) && Schema::hasTable('item_media')) {
+            $itemCoverIds = DB::table('item_media')
+                ->whereIn('item_id', $itemIds)
+                ->where(function ($q) {
+                    $q->where(function ($sq) {
+                        $sq->where('media_type', 'image')
+                           ->whereNotNull('url')
+                           ->where('url', '!=', '');
+                    })->orWhere(function ($sq) {
+                        $sq->where('media_type', 'video')
+                           ->whereNotNull('thumbnail_url')
+                           ->where('thumbnail_url', '!=', '');
+                    });
+                })
+                ->pluck('item_id')
+                ->flip()
+                ->all();
+        }
+
+        $liveItems = $rawRows->map(function ($row) use ($videoDurationSec, $itemCoverIds) {
             // Nome do produto
             $name = $row->item_nome ?: ($row->item_descricao ?: 'Produto #' . $row->item_id);
 
@@ -375,11 +399,18 @@ class LiveVideoCutsController extends Controller
             // Candidatas de Thumbnail
             $rawCandidates = !empty($row->thumbnail_candidates) ? json_decode($row->thumbnail_candidates, true) : [];
             $candidates = [];
+            $hasStaleThumbnails = false;
             if (is_array($rawCandidates)) {
                 foreach ($rawCandidates as $cand) {
                     if (is_array($cand) && !empty($cand['path'])) {
                         $cand['url'] = str_starts_with($cand['path'], 'http') ? $cand['path'] : Storage::url($cand['path']);
                         $candidates[] = $cand;
+                        if (!$hasStaleThumbnails && $row->cut_start_sec !== null && $row->cut_end_sec !== null && isset($cand['timestamp']) && is_numeric($cand['timestamp'])) {
+                            $ts = (float) $cand['timestamp'];
+                            if ($ts < ((float) $row->cut_start_sec - 45.0) || $ts > ((float) $row->cut_end_sec + 45.0)) {
+                                $hasStaleThumbnails = true;
+                            }
+                        }
                     } elseif (is_string($cand)) {
                         $candidates[] = [
                             'path' => $cand,
@@ -390,6 +421,9 @@ class LiveVideoCutsController extends Controller
                     }
                 }
             }
+
+            // Capa real elegível na Loja Online (NÃO considera candidatas órfãs não vinculadas ao item!)
+            $hasStoreCover = !empty($rawImage) || isset($itemCoverIds[$row->item_id]);
 
             // URL do corte se existir
             $videoUrl = $row->video_cut_url;
@@ -417,7 +451,8 @@ class LiveVideoCutsController extends Controller
                 'item_tamanho' => $row->item_tamanho ?? '',
                 'item_image' => $image ?: 'https://placehold.co/100x100?text=Sem+Foto',
                 'raw_image_path' => $rawImage,
-                'has_thumbnail' => !empty($rawImage) || !empty($candidates),
+                'has_thumbnail' => $hasStoreCover,
+                'has_stale_thumbnails' => $hasStaleThumbnails,
                 'audit_status' => $row->audit_status ?? null,
                 'audit_score' => isset($row->audit_score) ? (int) $row->audit_score : null,
                 'audit_reason' => $row->audit_reason ?? null,
@@ -495,6 +530,14 @@ class LiveVideoCutsController extends Controller
             return $status === 'edited';
         })->count();
         $itemsInvalidTimes = $liveItems->where('is_past_video', true)->count();
+        $itemsWithoutThumbnail = $liveItems->filter(function ($i) {
+            $hasCut = ($i['cut_start_sec'] ?? null) !== null && ($i['cut_end_sec'] ?? null) !== null;
+            $st = $i['video_cut_status'] ?? '';
+            $auditSt = $i['audit_status'] ?? '';
+            return $hasCut && empty($i['has_thumbnail']) && $st !== 'sold_cleaned' && $auditSt !== 'rejected';
+        })->count();
+        $itemsPendingRecut = $liveItems->filter(fn($i) => ($i['video_cut_status'] ?? '') === 'pending')->count();
+        $itemsStaleThumbnails = $liveItems->filter(fn($i) => !empty($i['has_stale_thumbnails']) && ($i['video_cut_status'] ?? '') !== 'sold_cleaned')->count();
         $itemsPublishedYouTube = $liveItems->whereNotNull('youtube_video_id')->count();
         $itemsPublishedTikTok = $liveItems->whereNotNull('tiktok_publish_id')->count();
         $itemsPublishedInstagram = $liveItems->whereNotNull('instagram_media_id')->count();
@@ -537,6 +580,9 @@ class LiveVideoCutsController extends Controller
                 'items_rendered' => $itemsRendered,
                 'items_edited' => $itemsEdited,
                 'items_invalid_times' => $itemsInvalidTimes,
+                'items_without_thumbnail' => $itemsWithoutThumbnail,
+                'items_pending_recut' => $itemsPendingRecut,
+                'items_stale_thumbnails' => $itemsStaleThumbnails,
                 'items_audit_mismatch' => $auditDrift['mismatch_count'],
                 'items_audit_warning' => $auditDrift['warning_count'],
                 'items_audit_ok' => $auditDrift['ok_count'] + $auditDrift['approved_count'],
@@ -3112,7 +3158,9 @@ PROMPT;
 
             if ($auditRow) {
                 $auditService = app(LiveCutAuditService::class);
-                $auditResult = $auditService->auditLiveItem($auditRow, $live, false);
+                $auditResult = $auditService->auditLiveItem($auditRow, $live, false, [
+                    'pending_cover_path' => $primaryPath,
+                ]);
                 $auditService->persistAuditResult((int) $liveItemId, $auditResult);
             }
         } catch (\Throwable $e) {
@@ -3550,6 +3598,186 @@ PROMPT;
             'message' => '3 miniaturas inteligentes geradas com sucesso!',
             'candidates' => $candidates,
             'primary_url' => $primary ? $primary['url'] : null
+        ]);
+    }
+
+    /**
+     * Gera e vincula em lote as 3 miniaturas inteligentes para todos os cortes sem capa ou com capa desatualizada.
+     */
+    public function batchGenerateThumbnails(Request $request, $liveId)
+    {
+        @set_time_limit(300);
+
+        $live = Live::findOrFail($liveId);
+        if (!$live->recording_path) {
+            return response()->json(['success' => false, 'message' => 'Gravação da live não encontrada.'], 404);
+        }
+
+        $inputPath = Storage::disk('public')->path($live->recording_path);
+        if (!file_exists($inputPath) && file_exists($live->recording_path)) {
+            $inputPath = $live->recording_path;
+        }
+        if (!file_exists($inputPath)) {
+            return response()->json(['success' => false, 'message' => 'Arquivo de vídeo original não encontrado no servidor.'], 404);
+        }
+
+        $mode = $request->input('mode', 'missing_or_stale');
+        $startCode = $request->input('start_code');
+        $startCodeInt = ($startCode !== null && $startCode !== '') ? (int) $startCode : null;
+
+        $rows = DB::table('live_items')
+            ->join('items', 'live_items.item_id', '=', 'items.id')
+            ->where('live_items.live_id', $liveId)
+            ->whereNotNull('live_items.cut_start_sec')
+            ->whereNotNull('live_items.cut_end_sec')
+            ->select([
+                'live_items.*',
+                'items.image as item_image',
+                'items.nome_do_produto as item_nome',
+                'items.descricao as item_descricao',
+                'items.codigo as item_codigo',
+                'items.preco as item_price',
+                'items.marca as item_marca',
+                'items.cor as item_cor',
+                'items.tamanho as item_tamanho',
+            ])
+            ->orderBy('live_items.id', 'asc')
+            ->get();
+
+        $itemIds = $rows->pluck('item_id')->filter()->unique()->values()->all();
+        $itemCoverIds = [];
+        if (!empty($itemIds) && Schema::hasTable('item_media')) {
+            $itemCoverIds = DB::table('item_media')
+                ->whereIn('item_id', $itemIds)
+                ->where(function ($q) {
+                    $q->where(function ($sq) {
+                        $sq->where('media_type', 'image')
+                           ->whereNotNull('url')
+                           ->where('url', '!=', '');
+                    })->orWhere(function ($sq) {
+                        $sq->where('media_type', 'video')
+                           ->whereNotNull('thumbnail_url')
+                           ->where('thumbnail_url', '!=', '');
+                    });
+                })
+                ->pluck('item_id')
+                ->flip()
+                ->all();
+        }
+
+        $auditService = app(LiveCutAuditService::class);
+        $outputDir = storage_path('app/public/live_cuts/live_' . $liveId);
+        $hasCandCol = Schema::hasColumn('live_items', 'thumbnail_candidates');
+
+        $generated = 0;
+        $skipped = 0;
+        $failed = 0;
+        $pendingRecutCount = 0;
+
+        foreach ($rows as $row) {
+            if (($row->video_cut_status ?? '') === 'pending') {
+                $pendingRecutCount++;
+            }
+
+            if (in_array($row->video_cut_status ?? '', ['sold_cleaned'], true)
+                || in_array($row->audit_status ?? '', ['rejected'], true)) {
+                $skipped++;
+                continue;
+            }
+
+            $codeNum = (int) preg_replace('/\D+/', '', (string) ($row->codigo_live ?? ''));
+            if ($startCodeInt !== null && $codeNum > 0 && $codeNum < $startCodeInt) {
+                $skipped++;
+                continue;
+            }
+
+            $start = (float) $row->cut_start_sec;
+            $end = (float) $row->cut_end_sec;
+            if ($start < 0 || $end <= $start) {
+                $skipped++;
+                continue;
+            }
+
+            $hasStoreCover = !empty($row->item_image) || isset($itemCoverIds[$row->item_id]);
+            $isStale = $auditService->hasStaleThumbnails($row);
+
+            if ($mode !== 'all' && $hasStoreCover && !$isStale) {
+                $skipped++;
+                continue;
+            }
+
+            $duration = max(1, round($end - $start, 2));
+            $codeClean = preg_replace('/[^a-zA-Z0-9_-]/', '_', $row->codigo_live ?: 'item_' . $row->item_id);
+            $result = $this->extractSmartThumbnails($inputPath, $outputDir, $liveId, $row->id, $codeClean, $start, $duration);
+            $candidates = $result['candidates'] ?? [];
+            $primary = $result['primary'] ?? null;
+
+            if (empty($candidates) || !$primary) {
+                $failed++;
+                continue;
+            }
+
+            if ($hasCandCol) {
+                DB::table('live_items')->where('id', $row->id)->update([
+                    'thumbnail_candidates' => json_encode($candidates),
+                    'updated_at' => now(),
+                ]);
+                $row->thumbnail_candidates = json_encode($candidates);
+            }
+
+            if (!empty($row->item_id)) {
+                ItemMedia::updateOrCreate(
+                    [
+                        'item_id' => $row->item_id,
+                        'media_type' => 'video',
+                    ],
+                    [
+                        'url' => $row->video_cut_path ?: '',
+                        'thumbnail_url' => $primary['path'],
+                        'position' => 99,
+                        'is_cover' => false,
+                        'alt_text' => 'Vídeo do produto na Live',
+                    ]
+                );
+
+                $itemObj = Item::find($row->item_id);
+                if ($itemObj && (empty($itemObj->image) || str_contains($itemObj->image, 'live_cuts/'))) {
+                    $itemObj->image = $primary['path'];
+                    $itemObj->save();
+                }
+                $row->item_image = $primary['path'];
+            }
+
+            // Reavalia auditoria determinística do item (preservando aprovados manuais)
+            if (!in_array($row->audit_status ?? '', ['approved', 'rejected'], true)) {
+                $auditRes = $auditService->auditLiveItem($row, $live, false, ['has_store_cover' => true]);
+                $auditService->persistAuditResult((int) $row->id, $auditRes);
+            }
+
+            $generated++;
+        }
+
+        Cache::forget('loja_popular_sizes_v2');
+        Cache::forget('loja_quick_stats_v2');
+        Cache::forget('loja_sitemap_xml_v1');
+
+        $msg = $generated > 0
+            ? "🖼️ {$generated} capa(s) gerada(s) e vinculada(s) com sucesso!"
+            : 'ℹ️ Todos os cortes já possuem capa atualizada.';
+        if ($failed > 0) {
+            $msg .= " ({$failed} falha(s) ao extrair frame)";
+        }
+        if ($pendingRecutCount > 0) {
+            $msg .= " ⚠️ Atenção: {$pendingRecutCount} item(ns) ainda estão pendentes de re-fatiar o vídeo MP4 no Passo 4.";
+        }
+
+        return response()->json([
+            'success'             => true,
+            'generated_count'     => $generated,
+            'skipped_count'       => $skipped,
+            'failed_count'        => $failed,
+            'pending_recut_count' => $pendingRecutCount,
+            'message'             => $msg,
         ]);
     }
 
@@ -4087,7 +4315,7 @@ PROMPT;
             // Envia em blocos de 5 fotos por requisição Gemini (rápido e econômico em cota!)
             foreach (array_chunk($toProcess, 5) as $chunk) {
                 $chunkRows = array_map(fn($c) => $c['row'], $chunk);
-                $chunkResults = $auditService->auditChunkWithGeminiVision($chunkRows, $live);
+                $chunkResults = $auditService->auditChunkWithGeminiVision($chunkRows, $live, $batchContext);
 
                 foreach ($chunkRows as $row) {
                     $prevSt = $row->audit_status ?? null;

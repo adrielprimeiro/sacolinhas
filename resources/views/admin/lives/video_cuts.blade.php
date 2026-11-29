@@ -659,6 +659,19 @@
                         <span id="tab-audit-issues-count" class="px-1.5 py-0.2 rounded-full text-[10px] font-black" style="background-color: #dc2626; color: #ffffff !important;">{{ $auditIssuesTotal }}</span>
                     </button>
 
+                    @if(($stats['items_without_thumbnail'] ?? 0) > 0)
+                        <button type="button"
+                                onclick="setItemsFilter('no_thumbnail')"
+                                data-filter="no_thumbnail"
+                                id="tab-filter-no-thumbnail"
+                                class="item-filter-tab px-2.5 py-1 rounded-xl text-xs font-black transition cursor-pointer flex items-center gap-1 shadow-2xs"
+                                style="background-color: #fef3c7; color: #92400e; border: 1px solid #f59e0b;">
+                            <i class="fas fa-image text-amber-700"></i>
+                            <span>Sem Capa</span>
+                            <span class="px-1.5 py-0.2 rounded-full text-[10px] font-black" style="background-color: #d97706; color: #ffffff !important;">{{ $stats['items_without_thumbnail'] }}</span>
+                        </button>
+                    @endif
+
                     @if(($stats['items_invalid_times'] ?? 0) > 0)
                         <button type="button" 
                                 onclick="setItemsFilter('invalid_time')"
@@ -709,6 +722,51 @@
                     </button>
                 </div>
             </div>
+
+            <!-- Banner de Alerta de Capas Faltantes / Cortes Pendentes de Re-fatiar -->
+            @if(($stats['items_without_thumbnail'] ?? 0) > 0 || ($stats['items_pending_recut'] ?? 0) > 0)
+                <div id="missing-covers-alert" class="p-4 bg-amber-50 border-2 border-amber-400 rounded-2xl text-xs text-amber-950 shadow-sm space-y-2.5">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div class="font-black text-amber-950 text-sm flex items-center gap-2">
+                            <i class="fas fa-images text-amber-700 text-base"></i>
+                            <span>
+                                @if(($stats['items_pending_recut'] ?? 0) > 0 && ($stats['items_without_thumbnail'] ?? 0) > 0)
+                                    {{ $stats['items_pending_recut'] }} corte(s) pendente(s) de re-fatiar (Passo 4) e {{ $stats['items_without_thumbnail'] }} sem capa vinculada (fora do site)
+                                @elseif(($stats['items_pending_recut'] ?? 0) > 0)
+                                    {{ $stats['items_pending_recut'] }} corte(s) re-minutado(s) aguardando re-fatiar o vídeo MP4 no Passo 4
+                                @else
+                                    {{ $stats['items_without_thumbnail'] }} corte(s) sem capa vinculada ao produto (bloqueados na Loja Online)
+                                @endif
+                            </span>
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-amber-900 font-semibold leading-relaxed">
+                        @if(($stats['items_pending_recut'] ?? 0) > 0)
+                            <strong>Dica rápida:</strong> você <strong>não</strong> precisa clicar em <em>3 Miniaturas IA</em> item por item. Rodando o <strong>Passo 4 (Fatiar Pendentes)</strong> o sistema refatia os vídeos MP4 nos horários novos, gera as 3 miniaturas e vincula a capa na Loja automaticamente. Se quiser gerar apenas as capas em segundos agora, use <strong>Gerar Capas Faltantes (Lote)</strong>.
+                        @else
+                            Você <strong>não</strong> precisa gerar capa manualmente item por item — clique abaixo para extrair e vincular automaticamente todas as capas faltantes em lote.
+                        @endif
+                    </p>
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if(($stats['items_pending_recut'] ?? 0) > 0)
+                            <button type="button"
+                                    onclick="openStep4Modal()"
+                                    class="px-3.5 py-2 rounded-xl font-extrabold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                                    style="background-color: #4f46e5; color: #ffffff !important;">
+                                <i class="fas fa-scissors"></i>
+                                <span>Fatiar Pendentes — Passo 4 ({{ $stats['items_pending_recut'] }})</span>
+                            </button>
+                        @endif
+                        <button type="button"
+                                onclick="batchGenerateMissingThumbnails(this)"
+                                class="px-3.5 py-2 rounded-xl font-extrabold text-xs transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                                style="background-color: #047857; color: #ffffff !important;">
+                            <i class="fas fa-images"></i>
+                            <span>Gerar Capas Faltantes em Lote</span>
+                        </button>
+                    </div>
+                </div>
+            @endif
 
             <!-- Banner Informativo quando filtrado por Não Minutados -->
             <div id="filter-unminuted-banner" class="hidden p-3.5 bg-amber-50 border border-amber-300 rounded-2xl text-xs text-amber-950 shadow-xs">
@@ -765,6 +823,8 @@
                          data-is-rendered="{{ $isRendered ? '1' : '0' }}"
                          data-is-edited="{{ $isEdited ? '1' : '0' }}"
                          data-is-invalid-time="{{ $isInvalidTime ? '1' : '0' }}"
+                         data-has-thumbnail="{{ $hasThumb ? '1' : '0' }}"
+                         data-is-pending-recut="{{ $cutSt === 'pending' ? '1' : '0' }}"
                          data-audit-status="{{ $auditSt }}"
                          data-code="{{ $item['codigo_live'] }}"
                          data-search="{{ strtolower($item['codigo_live'] . ' ' . $item['item_codigo'] . ' ' . $item['item_name'] . ' ' . ($item['buyer_name'] ?? '')) }}"
@@ -802,9 +862,14 @@
                                                 Sem preço (fora do site)
                                             </span>
                                         @endif
-                                        @if(!$hasThumb)
-                                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-black bg-gray-200 text-gray-800 border border-gray-300" title="Peça sem thumbnail/foto — bloqueada na Loja Online">
-                                                Sem capa (fora do site)
+                                        @if(!$hasThumb && $cutSt !== 'sold_cleaned' && $auditSt !== 'rejected')
+                                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-xs" style="background-color: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;" title="Peça sem capa vinculada (items.image / item_media) — bloqueada na Loja Online">
+                                                <i class="fas fa-image"></i> Sem capa (fora do site)
+                                            </span>
+                                        @endif
+                                        @if($cutSt === 'pending')
+                                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-xs" style="background-color: #fef3c7; color: #92400e; border: 1px solid #f59e0b;" title="Minutagem alterada — vídeo MP4 e capas ainda são antigos e precisam ser re-fatiados no Passo 4">
+                                                <i class="fas fa-scissors"></i> Re-fatiar (Passo 4)
                                             </span>
                                         @endif
                                         @if(!$hasCutTimes)
@@ -2118,6 +2183,13 @@
                     <span>Auditar Suspeitos c/ Visão IA (Gemini)</span>
                 </button>
 
+                <button type="button" id="btn-batch-missing-thumbs" onclick="batchGenerateMissingThumbnails(this)"
+                        title="Extrair 3 Miniaturas IA e vincular capa em lote para todos os itens sem capa ou com capa desatualizada"
+                        style="padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 800; background-color: #0f766e; color: #ffffff !important; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                    <i class="fas fa-images"></i>
+                    <span>Gerar Capas Faltantes (Lote)</span>
+                </button>
+
                 <div style="display: inline-flex; align-items: center; gap: 6px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 5px 10px; margin-left: auto;">
                     <span style="font-size: 11px; font-weight: 800; color: #991b1b;">Tirar da Loja a partir do #:</span>
                     <input type="number" id="audit-unlink-from-code" min="1" placeholder="Ex: 311" value="{{ $auditDrift['first_bad_code'] ?? '' }}"
@@ -2181,7 +2253,7 @@
                 btn.style.backgroundColor = '#1f2937';
                 btn.style.color = '#ffffff';
             } else {
-                if (f === 'unminuted') {
+                if (f === 'unminuted' || f === 'no_thumbnail') {
                     btn.style.backgroundColor = '#fef3c7';
                     btn.style.color = '#92400e';
                 } else if (f === 'invalid_time' || f === 'audit_issues') {
@@ -2231,6 +2303,7 @@
             const isRendered = card.getAttribute('data-is-rendered') === '1';
             const isEdited = card.getAttribute('data-is-edited') === '1';
             const isInvalidTime = card.getAttribute('data-is-invalid-time') === '1';
+            const hasThumbnail = card.getAttribute('data-has-thumbnail') === '1';
             const auditStatus = (card.getAttribute('data-audit-status') || '').toLowerCase();
             const searchData = (card.getAttribute('data-search') || '').toLowerCase();
             const code = (card.getAttribute('data-code') || '').toLowerCase();
@@ -2246,6 +2319,8 @@
                 matchesTab = isEdited;
             } else if (currentItemFilter === 'invalid_time') {
                 matchesTab = isInvalidTime;
+            } else if (currentItemFilter === 'no_thumbnail') {
+                matchesTab = hasCut && !hasThumbnail && auditStatus !== 'rejected';
             } else if (currentItemFilter === 'audit_issues') {
                 matchesTab = (auditStatus === 'mismatch' || auditStatus === 'rejected' || auditStatus === 'warning');
             }
@@ -5483,6 +5558,8 @@
                         <div style="position: absolute; top: 8px; left: 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                             <span style="padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 900; background-color: #4f46e5; color: #ffffff;">#${escapeHtmlAudit(it.codigo_live)}</span>
                             ${statusBadge}
+                            ${!it.has_thumbnail && it.video_cut_status !== 'sold_cleaned' && st !== 'rejected' ? '<span style="padding: 3px 7px; border-radius: 6px; font-size: 10px; font-weight: 800; background-color: #dc2626; color: #ffffff;">🖼️ Sem Capa</span>' : ''}
+                            ${it.video_cut_status === 'pending' ? '<span style="padding: 3px 7px; border-radius: 6px; font-size: 10px; font-weight: 800; background-color: #d97706; color: #ffffff;">✂️ Re-fatiar</span>' : ''}
                             ${it.audit_method === 'ai_vision' ? '<span style="padding: 3px 7px; border-radius: 6px; font-size: 10px; font-weight: 800; background-color: #312e81; color: #ffffff;">👁️ IA</span>' : ''}
                         </div>
                         <div style="position: absolute; bottom: 8px; left: 8px;">${timeRangeLabel}</div>
@@ -5711,6 +5788,55 @@
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = prevHtml;
+            }
+        }
+    }
+
+    async function batchGenerateMissingThumbnails(btnEl = null) {
+        const startCode = document.getElementById('global-start-code')?.value || '';
+        const scopeLabel = startCode ? `a partir do código #${startCode}` : 'de toda a live';
+        if (!confirm(`Gerar e vincular automaticamente as 3 Miniaturas IA para todos os cortes sem capa ou com capa desatualizada (${scopeLabel})?\n\n(Obs.: isso corrige as capas em poucos segundos. Se houver vídeos marcados como "Re-fatiar (Passo 4)", rode também o Passo 4 para atualizar os arquivos MP4.)`)) {
+            return;
+        }
+
+        const prevHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Gerando capas em lote...</span>';
+        }
+        setAuditModalFeedback('🖼️ Extraindo 3 Miniaturas IA e vinculando capas em lote (aguarde alguns segundos)...', 'info');
+
+        try {
+            const resp = await fetch(`/admin/lives/${liveId}/cortes/batch-thumbnails`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                },
+                body: JSON.stringify({
+                    mode: 'missing_or_stale',
+                    start_code: startCode || null
+                })
+            });
+            const data = await resp.json();
+            if (resp.ok && data.success) {
+                setAuditModalFeedback(data.message || 'Capas geradas com sucesso!', 'success');
+                alert(data.message || 'Capas geradas com sucesso!');
+                if (Number(data.generated_count || 0) > 0) {
+                    window.location.reload();
+                }
+            } else {
+                setAuditModalFeedback(data.message || 'Falha ao gerar capas em lote.', 'error');
+                alert(data.message || 'Falha ao gerar capas em lote.');
+            }
+        } catch (err) {
+            setAuditModalFeedback('Erro de conexão ao gerar capas em lote.', 'error');
+            alert('Erro de conexão ao gerar capas em lote.');
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = prevHtml;
             }
         }
     }
