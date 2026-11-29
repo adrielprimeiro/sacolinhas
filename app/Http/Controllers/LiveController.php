@@ -952,4 +952,176 @@ class LiveController extends Controller
 			'message' => "Msg Inicial enviada pela Twilio para {$telefoneTeste}!\nCliente: {$user->name}\nPerfil: {$resolved['label']}\n\nToque em 'Revisar e Confirmar' no WhatsApp para receber a mensagem correspondente a este cliente."
 		]);
 	}
+
+	/**
+	 * Dispara o fechamento da live em lote pelo sistema antigo oficial da Twilio
+	 * (gera os PDFs em live_pdfs e enfileira SendWhatsAppMessage 'first' para todas as sacolas abertas).
+	 * Funciona tanto com a live ainda ativa quanto já encerrada. Exclusivo Matriz.
+	 */
+	public function sendTwilioClosingBatch(Request $request, int $liveId)
+	{
+		@set_time_limit(300);
+
+		if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+			return response()->json([
+				'success' => false,
+				'message' => 'Recurso exclusivo da Minha Mania (Matriz).',
+			], 403);
+		}
+
+		$live = DB::table('lives')->where('id', $liveId)->first();
+		if (!$live) {
+			return response()->json([
+				'success' => false,
+				'message' => "Live #{$liveId} não encontrada.",
+			], 404);
+		}
+
+		if (!empty($live->brecho_id) && (int) $live->brecho_id > 1) {
+			return response()->json([
+				'success' => false,
+				'message' => 'Recurso exclusivo da Minha Mania (Matriz).',
+			], 403);
+		}
+
+		$clientesIds = DB::table('sacolinhas')
+			->where('live_id', $liveId)
+			->where('status', '!=', 'pedido')
+			->distinct()
+			->pluck('user_id')
+			->filter()
+			->values();
+
+		if ($clientesIds->isEmpty()) {
+			$clientesIds = DB::table('sacolinhas')
+				->where('live_id', $liveId)
+				->distinct()
+				->pluck('user_id')
+				->filter()
+				->values();
+		}
+
+		if ($clientesIds->isEmpty()) {
+			return response()->json([
+				'success' => false,
+				'message' => "Nenhuma sacolinha encontrada na Live #{$liveId}.",
+			], 404);
+		}
+
+		// Evita duplicar envio para clientes que já receberam o template 'first' da Twilio nesta live
+		$jaEnviadosIds = DB::table('whatsapp_messages')
+			->where('live_id', $liveId)
+			->where('message_type', 'first')
+			->where('direction', 'outbound')
+			->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+			->pluck('user_id')
+			->flip()
+			->all();
+
+		$pdfsOk = 0;
+		$jobsEnfileirados = 0;
+		$jaEnviados = 0;
+		$delay = 0;
+		$clientesSemTelefone = [];
+
+		foreach ($clientesIds as $clienteId) {
+			$clienteId = (int) $clienteId;
+
+			if (isset($jaEnviadosIds[$clienteId])) {
+				$jaEnviados++;
+				continue;
+			}
+
+			// 1) Gera/atualiza PDF em live_pdfs (status='ready') para quando a cliente clicar em "Revisar e Confirmar"
+			try {
+				$pdfInfo = $this->gerarPdfSacolinhaLiveSalvar($clienteId, $liveId);
+				DB::table('live_pdfs')->updateOrInsert(
+					['live_id' => $liveId, 'user_id' => $clienteId],
+					[
+						'pdf_path'   => $pdfInfo['path'],
+						'pdf_url'    => $pdfInfo['url'],
+						'status'     => 'ready',
+						'sent_at'    => null,
+						'updated_at' => now(),
+						'created_at' => now(),
+					]
+				);
+				$pdfsOk++;
+			} catch (\Throwable $e) {
+				Log::error('Erro PDF no fechamento Twilio em lote', [
+					'live_id' => $liveId,
+					'user_id' => $clienteId,
+					'erro'    => $e->getMessage(),
+				]);
+			}
+
+			// 2) Busca e valida telefone
+			$user = DB::table('users')->where('id', $clienteId)->first();
+			if (!$user) {
+				continue;
+			}
+
+			$rawTelefone = $user->whatsapp ?: ($user->phone ?: ($user->telefone_principal ?: $user->telefone_2));
+			$cleanPhone = ltrim(preg_replace('/\D+/', '', (string) $rawTelefone), '0');
+
+			if (empty($cleanPhone) || strlen($cleanPhone) < 8) {
+				$clientesSemTelefone[] = [
+					'id'       => $user->id,
+					'name'     => $user->name,
+					'username' => $user->instagram ?: ($user->tiktok ?: $user->apelido),
+				];
+				DB::table('whatsapp_messages')->insert([
+					'user_id'           => $clienteId,
+					'live_id'           => $liveId,
+					'direction'         => 'outbound',
+					'status'            => 'failed',
+					'message_type'      => 'first',
+					'failed_reason'     => 'Sem telefone cadastrado',
+					'retry_count'       => 0,
+					'status_updated_at' => now(),
+					'created_at'        => now(),
+					'updated_at'        => now(),
+				]);
+				continue;
+			}
+
+			// 3) Enfileira envio via Twilio oficial (1 por segundo)
+			SendWhatsAppMessage::dispatch($cleanPhone, $liveId, $clienteId, 'first')
+				->onQueue('whatsapp')
+				->delay(now()->addSeconds($delay));
+
+			$jobsEnfileirados++;
+			$delay++;
+		}
+
+		Log::info('Fechamento Twilio em lote disparado', [
+			'live_id'          => $liveId,
+			'total_clientes'   => $clientesIds->count(),
+			'pdfs_ok'          => $pdfsOk,
+			'jobs_enfileirados'=> $jobsEnfileirados,
+			'ja_enviados'      => $jaEnviados,
+			'sem_telefone'     => count($clientesSemTelefone),
+		]);
+
+		$msg = "Fechamento via Twilio enfileirado para a Live #{$liveId}!\n"
+			. "• Mensagens Twilio na fila: {$jobsEnfileirados}\n"
+			. "• PDFs gerados/prontos: {$pdfsOk}";
+		if ($jaEnviados > 0) {
+			$msg .= "\n• Já enviadas anteriormente (puladas): {$jaEnviados}";
+		}
+		if (count($clientesSemTelefone) > 0) {
+			$nomes = implode(', ', array_map(fn($c) => $c['name'], $clientesSemTelefone));
+			$msg .= "\n• Sem WhatsApp cadastrado (" . count($clientesSemTelefone) . "): {$nomes}";
+		}
+
+		return response()->json([
+			'success'               => true,
+			'message'               => $msg,
+			'total_clientes'        => $clientesIds->count(),
+			'pdfs_ok'               => $pdfsOk,
+			'jobs_enfileirados'     => $jobsEnfileirados,
+			'ja_enviados'           => $jaEnviados,
+			'clientes_sem_telefone' => $clientesSemTelefone,
+		]);
+	}
 }

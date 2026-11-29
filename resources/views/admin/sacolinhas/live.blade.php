@@ -134,6 +134,12 @@
                                 style="background-color:#16a34a; color:#ffffff; border:1px solid #15803d;">
                             <i class="fas fa-rocket"></i> Iniciar Fechamento Cadenciado
                         </button>
+                        <button type="button" id="btn-twilio-closing" onclick="enviarFechamentoTwilio()"
+                                class="font-extrabold px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                                style="background-color:#2563eb; color:#ffffff !important; border:1px solid #1d4ed8;"
+                                title="Enviar fechamento desta live pelo sistema antigo (API oficial Twilio)">
+                            <i class="fas fa-sms"></i> Enviar via Twilio (Antigo)
+                        </button>
                         <button type="button" id="btn-cq-pause" onclick="pausarFilaFechamento()"
                                 class="hidden font-extrabold px-3 py-2 rounded-lg text-xs flex items-center gap-1 shadow-sm transition cursor-pointer"
                                 style="background-color:#f59e0b; color:#111827; border:1px solid #d97706;">
@@ -606,6 +612,45 @@
             }
         } catch (e) {
             alert('Erro ao iniciar fila cadenciada de fechamento.');
+        }
+    }
+
+    async function enviarFechamentoTwilio() {
+        if (!selectedLiveId) return;
+
+        const msg = `Enviar as mensagens de fechamento da Live #${selectedLiveId} pelo SISTEMA ANTIGO (API oficial Twilio)?\n\n`
+            + `• Gera os PDFs de todas as sacolas abertas desta live\n`
+            + `• Enfileira o template oficial da Twilio para cada cliente real\n`
+            + `• Clientes que já receberam pela Twilio nesta live são puladas automaticamente`;
+
+        if (!confirm(msg)) return;
+
+        const btn = document.getElementById('btn-twilio-closing');
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Gerando PDFs e enfileirando Twilio...';
+        }
+
+        try {
+            const res = await fetch(`/admin/lives/${selectedLiveId}/twilio-closing`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            alert(data.message || (data.success ? 'Envio via Twilio enfileirado com sucesso!' : 'Erro ao enfileirar envio via Twilio.'));
+        } catch (e) {
+            alert('Erro de conexão ao disparar fechamento via Twilio.');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
         }
     }
 

@@ -823,6 +823,7 @@ Route::prefix('admin')->middleware(['auth', 'check.admin'])->group(function () {
     Route::post('/live/{liveId}/finalize', [LiveController::class, 'finalize'])->name('admin.live.finalize');
     Route::get('/live/{liveId}/status', [LiveController::class, 'status'])->name('admin.live.status');
     Route::post('/live/{liveId}/retry', [LiveController::class, 'retryFailed'])->name('admin.live.retry');
+    Route::post('/lives/{liveId}/twilio-closing', [LiveController::class, 'sendTwilioClosingBatch'])->name('admin.lives.twilio-closing');
 });
 
 
