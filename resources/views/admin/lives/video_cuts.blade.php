@@ -897,7 +897,18 @@
 
 
                                 <!-- Ações de Vídeo & Severino -->
-                                <div class="flex items-center gap-1.5">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <!-- Botão Bateu (Aprovar corte manualmente e liberar na Loja Online) -->
+                                    <button type="button"
+                                            id="btn-audit-approve-{{ $item['live_item_id'] }}"
+                                            onclick="saveCutAuditDecision({{ $item['live_item_id'] }}, 'approve', this)"
+                                            title="{{ $auditSt === 'approved' ? 'Corte já aprovado para a Loja (clique para revalidar vínculo de vídeo/capa)' : 'Bateu — confirmar que o corte corresponde à peça e liberar na Loja Online' }}"
+                                            class="px-2.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer active:scale-95 shadow-xs flex items-center gap-1 shrink-0"
+                                            style="{{ $auditSt === 'approved' ? 'background-color: #dcfce7; color: #14532d !important; border: 1px solid #86efac;' : 'background-color: #15803d; color: #ffffff !important; border: 1px solid #166534;' }}">
+                                        <i class="fas {{ $auditSt === 'approved' ? 'fa-check-double' : 'fa-check' }}"></i>
+                                        <span>Bateu</span>
+                                    </button>
+
                                     <!-- Botão Visão IA Individual (conferir foto + fala) -->
                                     <button type="button"
                                             onclick="runSingleVisionAudit({{ $item['live_item_id'] }}, this)"
@@ -909,7 +920,7 @@
 
                                     <!-- Botão Reprovar e Excluir Corte (deixa item sem vídeo) -->
                                     <button type="button"
-                                            onclick="saveCutAuditDecision({{ $item['live_item_id'] }}, 'reject')"
+                                            onclick="saveCutAuditDecision({{ $item['live_item_id'] }}, 'reject', this)"
                                             title="Corte ERRADO — excluir o corte, apagar vídeo/capa da live e deixar este item sem vídeo"
                                             class="p-2 rounded-xl text-xs transition cursor-pointer shadow-xs"
                                             style="background-color: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5;">
@@ -5535,15 +5546,28 @@
         const card = document.getElementById(`item-card-${liveItemId}`);
         const badge = document.getElementById(`badge-audit-${liveItemId}`);
         const reasonBox = document.getElementById(`audit-reason-${liveItemId}`);
+        const btnApprove = document.getElementById(`btn-audit-approve-${liveItemId}`);
 
         if (card) {
             card.setAttribute('data-audit-status', st);
-            card.classList.remove('border-red-500');
+            card.classList.remove('border-red-500', 'bg-red-50/40');
             if (st === 'mismatch' || st === 'rejected') {
                 card.classList.add('border-red-500');
                 card.style.backgroundColor = '#fef2f2';
             } else {
                 card.style.backgroundColor = '';
+            }
+        }
+
+        if (btnApprove) {
+            if (st === 'approved') {
+                btnApprove.style.cssText = 'background-color: #dcfce7; color: #14532d !important; border: 1px solid #86efac;';
+                btnApprove.innerHTML = '<i class="fas fa-check-double"></i><span>Bateu</span>';
+                btnApprove.title = 'Corte já aprovado para a Loja (clique para revalidar vínculo de vídeo/capa)';
+            } else {
+                btnApprove.style.cssText = 'background-color: #15803d; color: #ffffff !important; border: 1px solid #166534;';
+                btnApprove.innerHTML = '<i class="fas fa-check"></i><span>Bateu</span>';
+                btnApprove.title = 'Bateu — confirmar que o corte corresponde à peça e liberar na Loja Online';
             }
         }
 
@@ -5728,7 +5752,42 @@
         }
     }
 
-    async function saveCutAuditDecision(liveItemId, decision) {
+    function showCutAuditToast(message, tone = 'success') {
+        let toast = document.getElementById('cut-audit-floating-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'cut-audit-floating-toast';
+            toast.style.cssText = 'position: fixed; bottom: 20px; right: 20px; z-index: 10000; max-width: 380px; padding: 11px 16px; border-radius: 12px; font-size: 12px; font-weight: 800; box-shadow: 0 12px 30px rgba(0,0,0,0.22); transition: opacity 0.2s ease, transform 0.2s ease; pointer-events: none;';
+            document.body.appendChild(toast);
+        }
+        if (tone === 'error') {
+            toast.style.backgroundColor = '#b91c1c';
+            toast.style.color = '#ffffff';
+            toast.style.border = '1px solid #991b1b';
+        } else {
+            toast.style.backgroundColor = '#15803d';
+            toast.style.color = '#ffffff';
+            toast.style.border = '1px solid #166534';
+        }
+        toast.textContent = message;
+        toast.style.opacity = '1';
+        toast.style.transform = 'translateY(0)';
+        clearTimeout(window.__cutAuditToastTimer);
+        window.__cutAuditToastTimer = setTimeout(() => {
+            if (toast) {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(8px)';
+            }
+        }, 3200);
+    }
+
+    async function saveCutAuditDecision(liveItemId, decision, btnEl = null) {
+        const prevHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        }
+        let succeeded = false;
         try {
             const resp = await fetch(`/admin/lives/${liveId}/cortes/audit-decision/${liveItemId}`, {
                 method: 'POST',
@@ -5741,6 +5800,7 @@
             });
             const data = await resp.json();
             if (resp.ok && data.success) {
+                succeeded = true;
                 if (decision === 'reject' && data.cut_deleted) {
                     const stateItem = auditItemsState.find(i => Number(i.live_item_id) === Number(liveItemId));
                     if (stateItem) {
@@ -5778,11 +5838,26 @@
                 setAuditModalFeedback(data.message, decision === 'approve' ? 'success' : 'error');
                 renderAuditVisualGrid();
                 applyItemCardFilters();
+
+                const auditModalEl = document.getElementById('cut-audit-modal');
+                if (!auditModalEl || auditModalEl.style.display === 'none' || auditModalEl.style.display === '') {
+                    showCutAuditToast(
+                        decision === 'approve' ? `✓ ${data.message}` : data.message,
+                        decision === 'approve' ? 'success' : 'error'
+                    );
+                }
             } else {
                 alert(data.message || 'Falha ao salvar decisão.');
             }
         } catch (err) {
             alert('Erro de conexão ao salvar decisão.');
+        } finally {
+            if (btnEl) {
+                btnEl.disabled = false;
+                if (!succeeded || btnEl.id !== `btn-audit-approve-${liveItemId}`) {
+                    btnEl.innerHTML = prevHtml;
+                }
+            }
         }
     }
 
