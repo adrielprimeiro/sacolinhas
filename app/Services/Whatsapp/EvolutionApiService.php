@@ -75,6 +75,12 @@ class EvolutionApiService
             if ($connectResp->successful()) {
                 $data = $connectResp->json();
                 if (!empty($data['base64'])) {
+                    \Illuminate\Support\Facades\Cache::put('evolution_qr_code_' . $this->instanceName, [
+                        'base64' => $data['base64'],
+                        'pairingCode' => $data['pairingCode'] ?? null,
+                        'updated_at' => now()->toDateTimeString(),
+                    ], now()->addSeconds(45));
+
                     return [
                         'success' => true,
                         'base64' => $data['base64'],
@@ -84,8 +90,10 @@ class EvolutionApiService
                 }
             }
 
-            // Se ainda não tem no cache nem na resposta direta, força restart da conexão para emitir novo QR
-            $this->client()->post("{$this->baseUrl}/instance/restart/{$this->instanceName}");
+            // Só força restart com cooldown de 25s para não derrubar o WebSocket antes do QR ser gerado
+            if (\Illuminate\Support\Facades\Cache::add('evolution_restart_cooldown_' . $this->instanceName, true, 25)) {
+                $this->client()->post("{$this->baseUrl}/instance/restart/{$this->instanceName}");
+            }
 
             return [
                 'success' => true,
