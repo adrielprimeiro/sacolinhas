@@ -79,9 +79,14 @@
 					<i class="bi bi-whatsapp fs-5"></i>
 					<span style="font-size:0.95rem;">Chat Evolution</span>
 				</div>
-				<button class="btn btn-sm btn-outline-light" id="btnQrModal" data-bs-toggle="modal" data-bs-target="#qrModal" title="Conexão WhatsApp">
-					<i class="bi bi-qr-code"></i> Conectar
-				</button>
+				<div class="d-flex align-items-center gap-1">
+					<button class="btn btn-sm btn-outline-light" id="btnSyncEvolution" onclick="syncEvolutionMessages()" title="Puxar mensagens recentes do WhatsApp real (Evolution) para o sistema">
+						<i class="bi bi-arrow-repeat"></i>
+					</button>
+					<button class="btn btn-sm btn-outline-light" id="btnQrModal" data-bs-toggle="modal" data-bs-target="#qrModal" title="Conexão WhatsApp">
+						<i class="bi bi-qr-code"></i> Conectar
+					</button>
+				</div>
 			</div>
 
 			@if(auth()->user() && auth()->user()->is_admin == 1 && auth()->user()->role === 'admin_master')
@@ -1028,6 +1033,40 @@
 		});
 
 		document.getElementById('btnRefreshQr').addEventListener('click', checkStatus);
+
+		async function syncEvolutionMessages() {
+			const btn = document.getElementById('btnSyncEvolution');
+			if (!btn || btn.disabled) return;
+			const origHtml = btn.innerHTML;
+			btn.disabled = true;
+			btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+			try {
+				const res = await fetch('/admin/chat-evolution/api/sync', {
+					method: 'POST',
+					headers: {
+						'X-CSRF-TOKEN': csrfToken,
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({ days: 14 })
+				});
+				const data = await res.json();
+				if (data.success) {
+					await loadConversations();
+					if (activeConv.remoteJid || activeConv.userId) {
+						await loadMessages(true);
+					}
+					alert(`Sincronização concluída!\n• Novas mensagens importadas: ${data.imported} (${data.imported_inbound} recebidas, ${data.imported_outbound} enviadas)\n• Status/conversas atualizadas: ${data.updated_existing}\n• Mídias baixadas: ${data.media_downloaded}`);
+				} else {
+					alert('Erro ao sincronizar: ' + (data.error || 'Falha desconhecida'));
+				}
+			} catch (e) {
+				console.error(e);
+				alert('Erro de comunicação ao sincronizar mensagens.');
+			} finally {
+				btn.disabled = false;
+				btn.innerHTML = origHtml;
+			}
+		}
 
 		// Inicialização
 		checkStatus();

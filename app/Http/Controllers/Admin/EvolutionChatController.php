@@ -67,6 +67,23 @@ class EvolutionChatController extends Controller
     }
 
     /**
+     * Sincroniza mensagens do WhatsApp real (Evolution API) para o Chat Evolution do sistema
+     */
+    public function syncMessages(Request $request, \App\Services\Whatsapp\EvolutionMessageSyncService $syncService)
+    {
+        if ($resp = $this->ensureMatrizOnly()) {
+            return $resp;
+        }
+
+        @set_time_limit(180);
+        $days = max(1, min(60, (int) $request->input('days', 14)));
+        $tz = config('app.timezone', 'America/Sao_Paulo');
+        $result = $syncService->sync(now($tz)->subDays($days), 30, false);
+
+        return response()->json($result, !empty($result['success']) ? 200 : 500);
+    }
+
+    /**
      * Lista conversas (com atribuição igual ao outro chat — inclui Severino IA!)
      */
     public function getConversations()

@@ -799,6 +799,7 @@ Route::prefix('admin')->middleware(['auth', 'check.admin'])->group(function () {
     Route::get('/chat-evolution/api/status', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'getStatusAndQr']);
     Route::get('/chat-evolution/api/refresh-qr', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'refreshQr']);
     Route::post('/chat-evolution/api/logout', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'logout']);
+    Route::post('/chat-evolution/api/sync', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'syncMessages']);
     Route::get('/chat-evolution/api/conversations', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'getConversations']);
     Route::get('/chat-evolution/api/admins', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'getAdmins']);
     Route::post('/chat-evolution/api/assign', [\App\Http\Controllers\Admin\EvolutionChatController::class, 'assignConversation']);

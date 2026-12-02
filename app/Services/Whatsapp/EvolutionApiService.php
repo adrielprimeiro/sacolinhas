@@ -191,7 +191,7 @@ class EvolutionApiService
                     $recentOutbound = \App\Models\EvolutionMessage::where('direction', 'outbound')
                         ->where('status', '!=', 'failed')
                         ->where('remote_jid', 'like', '%@s.whatsapp.net')
-                        ->where('created_at', '>=', now()->subHours(48))
+                        ->where('created_at', '>=', now()->subDays(7))
                         ->orderByDesc('id')
                         ->get(['remote_jid', 'user_id', 'push_name', 'created_at']);
 
@@ -548,6 +548,79 @@ class EvolutionApiService
                 'error' => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Lista contatos conhecidos pela Evolution API v2
+     */
+    public function findContacts(array $where = []): array
+    {
+        try {
+            $payload = empty($where) ? (object) [] : ['where' => $where];
+            $resp = $this->client()->timeout(25)->post("{$this->baseUrl}/chat/findContacts/{$this->instanceName}", $payload);
+            if ($resp->successful()) {
+                $json = $resp->json();
+                return is_array($json) ? $json : [];
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Evolution API findContacts exception: ' . $e->getMessage());
+        }
+
+        return [];
+    }
+
+    /**
+     * Lista mensagens paginadas do banco da Evolution API v2 (/chat/findMessages)
+     */
+    public function findMessages(int $page = 1, int $offset = 100, array $where = []): array
+    {
+        try {
+            $resp = $this->client()->timeout(30)->post("{$this->baseUrl}/chat/findMessages/{$this->instanceName}", [
+                'where' => empty($where) ? (object) [] : $where,
+                'page' => $page,
+                'offset' => $offset,
+            ]);
+
+            if ($resp->successful()) {
+                $json = $resp->json();
+                if (isset($json['messages']['records']) && is_array($json['messages']['records'])) {
+                    return [
+                        'success' => true,
+                        'records' => $json['messages']['records'],
+                        'total' => (int) ($json['messages']['total'] ?? count($json['messages']['records'])),
+                        'pages' => (int) ($json['messages']['pages'] ?? 1),
+                        'currentPage' => (int) ($json['messages']['currentPage'] ?? $page),
+                    ];
+                }
+                if (is_array($json) && array_is_list($json)) {
+                    return [
+                        'success' => true,
+                        'records' => $json,
+                        'total' => count($json),
+                        'pages' => 1,
+                        'currentPage' => $page,
+                    ];
+                }
+            }
+
+            return [
+                'success' => false,
+                'records' => [],
+                'error' => mb_substr((string) $resp->body(), 0, 300),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('Evolution API findMessages exception: ' . $e->getMessage());
+            return [
+                'success' => false,
+                'records' => [],
+                'error' => $e->getMessage(),
+            ];
+        }
+    }
+
+    public function getInstanceName(): string
+    {
+        return $this->instanceName;
     }
 
     /**
