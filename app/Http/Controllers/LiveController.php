@@ -1030,6 +1030,7 @@ class LiveController extends Controller
 			->where('message_type', 'first')
 			->where('direction', 'outbound')
 			->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+			->whereNull('error_code')
 			->pluck('user_id')
 			->flip()
 			->all();

@@ -346,7 +346,7 @@ class StoreQuickAuthController extends Controller
      */
     protected function findClientByPhone(string $normalized): ?User
     {
-        $withoutDdi = str_starts_with($normalized, '55') ? substr($normalized, 2) : $normalized;
+        $withoutDdi = EvolutionApiService::stripBrazilDdi($normalized);
         $ddd = substr($withoutDdi, 0, 2);
         $local = substr($withoutDdi, 2);
 
@@ -385,7 +385,7 @@ class StoreQuickAuthController extends Controller
 
     protected function maskPhone(string $normalized): string
     {
-        $clean = str_starts_with($normalized, '55') ? substr($normalized, 2) : $normalized;
+        $clean = EvolutionApiService::stripBrazilDdi($normalized);
         if (strlen($clean) >= 10) {
             $ddd = substr($clean, 0, 2);
             $last4 = substr($clean, -4);

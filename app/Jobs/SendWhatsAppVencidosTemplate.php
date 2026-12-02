@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Services\Whatsapp\EvolutionApiService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -47,9 +48,7 @@ class SendWhatsAppVencidosTemplate implements ShouldQueue
             return;
         }
 
-        if (!str_starts_with($digits, '55')) {
-            $digits = '55' . $digits;
-        }
+        $digits = EvolutionApiService::normalizeBrazilPhone($digits);
 
         $to = 'whatsapp:+' . $digits;
 

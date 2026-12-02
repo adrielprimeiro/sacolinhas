@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Whatsapp\EvolutionApiService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -97,14 +98,10 @@ class LiveWhatsAppService
     {
         if (!$raw) return null;
 
-        $digits = preg_replace('/\D+/', '', $raw);
-        if (!$digits) return null;
+        $digits = EvolutionApiService::normalizeBrazilPhone($raw);
+        if (strlen($digits) < 12) return null;
 
-        $e164 = str_starts_with($digits, '55') ? ('+' . $digits) : ('+55' . $digits);
-
-        if (strlen(preg_replace('/\D+/', '', $e164)) < 12) return null;
-
-        return 'whatsapp:' . $e164;
+        return 'whatsapp:+' . $digits;
     }
 
     private function formatBRL(float $value): string

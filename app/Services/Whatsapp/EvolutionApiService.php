@@ -345,11 +345,35 @@ class EvolutionApiService
             return '';
         }
 
-        // Remove zeros à esquerda (ex: 055991810652 -> 55991810652)
+        // Remove zeros à esquerda (ex: 055991810652 -> 55991810652, 04898474293 -> 4898474293)
         $digits = ltrim($digits, '0');
+
+        // Remove zero imediatamente após DDI 55 (ex: 5504898474293 -> 554898474293)
+        if (str_starts_with($digits, '550') && (strlen($digits) === 13 || strlen($digits) === 14)) {
+            $digits = '55' . ltrim(substr($digits, 2), '0');
+        }
 
         if (strlen($digits) === 10 || strlen($digits) === 11) {
             return '55' . $digits;
+        }
+
+        return $digits;
+    }
+
+    /**
+     * Remove o DDI 55 apenas quando o número possui 12+ dígitos, preservando o DDD 55 (10/11 dígitos).
+     */
+    public static function stripBrazilDdi(string $raw): string
+    {
+        $digits = preg_replace('/\D+/', '', explode('@', $raw)[0] ?? '');
+        if ($digits === '') {
+            return '';
+        }
+
+        $digits = ltrim($digits, '0');
+
+        if (strlen($digits) >= 12 && str_starts_with($digits, '55')) {
+            return ltrim(substr($digits, 2), '0');
         }
 
         return $digits;

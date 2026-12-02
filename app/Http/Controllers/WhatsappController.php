@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\Whatsapp\AutoReplyService;
+use App\Services\Whatsapp\EvolutionApiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -810,9 +811,8 @@ class WhatsappController extends Controller
 
     private function normalizeToWhatsapp($fromRaw)
     {
-        $digits = $this->normalizeDigits($fromRaw);
+        $digits = EvolutionApiService::normalizeBrazilPhone((string) $fromRaw);
         if (!$digits) return null;
-        if (!str_starts_with($digits, '55')) $digits = '55' . $digits;
         return 'whatsapp:+' . $digits;
     }
 
@@ -821,9 +821,9 @@ class WhatsappController extends Controller
 		$digits = preg_replace('/\D+/', '', $digits);
 		if ($digits === '') return collect();
 
-		// normaliza com e sem 55
-		$without55 = str_starts_with($digits, '55') ? substr($digits, 2) : $digits; // ex: DDD+numero
-		$with55 = '55' . $without55;
+		// normaliza com e sem DDI 55 (preservando DDD 55 quando 10/11 dígitos)
+		$without55 = EvolutionApiService::stripBrazilDdi($digits); // ex: DDD+numero
+		$with55 = EvolutionApiService::normalizeBrazilPhone($without55);
 
 		$candidates = collect([$digits, $without55, $with55])->filter()->unique()->values()->all();
 
@@ -934,11 +934,11 @@ class WhatsappController extends Controller
 		$digits = preg_replace('/\D+/', '', $digits);
 		if ($digits === '') return null;
 
-		$without55 = str_starts_with($digits, '55') ? substr($digits, 2) : $digits;
-		$with55 = '55' . $without55;
+		$without55 = EvolutionApiService::stripBrazilDdi($digits);
+		$with55 = EvolutionApiService::normalizeBrazilPhone($without55);
 
 		$userIds = User::query()
-			->whereIn('whatsapp', [$digits, $with55, $without55])
+			->whereIn('whatsapp', array_values(array_unique(array_filter([$digits, $with55, $without55]))))
 			->where('id', '<>', 1)
 			->pluck('id');
 
@@ -958,16 +958,43 @@ class WhatsappController extends Controller
         $status     = $request->input('MessageStatus');
         $errorCode  = $request->input('ErrorCode');
 
-        if ($messageSid) {
-            $updateData = [
-                'status' => $status,
-                'status_updated_at' => now(),
-                'updated_at' => now(),
-            ];
-            if ($errorCode) {
-                $updateData['failed_reason'] = "Twilio Error Code: {$errorCode}";
+        if ($messageSid && $status) {
+            $existing = DB::table('whatsapp_messages')->where('message_sid', $messageSid)->first();
+            if ($existing) {
+                $currentStatus = strtolower((string) ($existing->status ?? ''));
+                $incomingStatus = strtolower((string) $status);
+                $failureStatuses = ['failed', 'undelivered'];
+                $progressRank = [
+                    'queued' => 1,
+                    'accepted' => 1,
+                    'sending' => 2,
+                    'sent' => 3,
+                    'delivered' => 4,
+                    'read' => 5,
+                ];
+
+                $ignoreDowngrade = false;
+                if (in_array($currentStatus, $failureStatuses, true) && !in_array($incomingStatus, $failureStatuses, true)) {
+                    if (($progressRank[$incomingStatus] ?? 0) <= 3) {
+                        $ignoreDowngrade = true;
+                    }
+                } elseif (isset($progressRank[$currentStatus], $progressRank[$incomingStatus]) && $progressRank[$incomingStatus] < $progressRank[$currentStatus]) {
+                    $ignoreDowngrade = true;
+                }
+
+                if (!$ignoreDowngrade) {
+                    $updateData = [
+                        'status' => $status,
+                        'status_updated_at' => now(),
+                        'updated_at' => now(),
+                    ];
+                    if ($errorCode) {
+                        $updateData['error_code'] = $errorCode;
+                        $updateData['failed_reason'] = "Twilio Error Code: {$errorCode}";
+                    }
+                    DB::table('whatsapp_messages')->where('id', $existing->id)->update($updateData);
+                }
             }
-            DB::table('whatsapp_messages')->where('message_sid', $messageSid)->update($updateData);
         }
         return response('OK', 200);
     }	

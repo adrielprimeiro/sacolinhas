@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\WhatsappMessage;
+use App\Services\Whatsapp\EvolutionApiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -424,13 +425,7 @@ class ChatController extends Controller
 
     private function normalizeToWhatsapp(string $raw): ?string
     {
-        $digits = preg_replace('/\D+/', '', $raw);
-        if (!$digits) return null;
-
-        if (!str_starts_with($digits, '55')) {
-            $digits = '55' . $digits;
-        }
-
+        $digits = EvolutionApiService::normalizeBrazilPhone($raw);
         if (strlen($digits) < 12) return null;
 
         return 'whatsapp:+' . $digits;
@@ -545,6 +540,39 @@ class ChatController extends Controller
             return response()->json(['error' => 'Message not found'], 404);
         }
 
+        $currentStatus = strtolower((string) ($message->status ?? ''));
+        $incomingStatus = strtolower((string) $messageStatus);
+        $failureStatuses = ['failed', 'undelivered'];
+        $progressRank = [
+            'queued' => 1,
+            'accepted' => 1,
+            'sending' => 2,
+            'sent' => 3,
+            'delivered' => 4,
+            'read' => 5,
+        ];
+
+        $ignoreDowngrade = false;
+        if (in_array($currentStatus, $failureStatuses, true) && !in_array($incomingStatus, $failureStatuses, true)) {
+            if (($progressRank[$incomingStatus] ?? 0) <= 3) {
+                $ignoreDowngrade = true;
+            }
+        } elseif (isset($progressRank[$currentStatus], $progressRank[$incomingStatus]) && $progressRank[$incomingStatus] < $progressRank[$currentStatus]) {
+            $ignoreDowngrade = true;
+        }
+
+        if ($ignoreDowngrade) {
+            Log::info('Webhook Twilio: status fora de ordem ignorado para preservar estado final', [
+                'message_id' => $message->id,
+                'message_sid' => $messageSid,
+                'current_status' => $message->status,
+                'ignored_status' => $messageStatus,
+                'user_id' => $message->user_id,
+                'live_id' => $message->live_id,
+            ]);
+            return response()->json(['success' => true, 'ignored' => true]);
+        }
+
         $updateData = [
             'status' => $messageStatus,
             'status_updated_at' => now(),
@@ -557,7 +585,7 @@ class ChatController extends Controller
             $updateData['read_timestamp'] = now();
         }
 
-        if (in_array($messageStatus, ['failed', 'undelivered'])) {
+        if (in_array($incomingStatus, $failureStatuses, true)) {
             $updateData['failed_reason'] = $errorMessage ?: 'Erro Twilio';
             $updateData['error_code'] = $errorCode;
         }
@@ -790,12 +818,12 @@ class ChatController extends Controller
 
 		// digits pode estar "2199..." ou "+5521..." dependendo de como você gravou.
 		$digits = preg_replace('/\D+/', '', (string)$conflict->digits);
-		$without55 = str_starts_with($digits, '55') ? substr($digits, 2) : $digits;
-		$with55 = '55' . $without55;
+		$without55 = EvolutionApiService::stripBrazilDdi($digits);
+		$with55 = EvolutionApiService::normalizeBrazilPhone($without55);
 
 		// Opção A: só envia se agora existir 1 único usuário com esse whatsapp (exceto Sistema)
 		$users = DB::table('users')
-			->whereIn('whatsapp', [$digits, $with55, $without55])
+			->whereIn('whatsapp', array_values(array_unique(array_filter([$digits, $with55, $without55]))))
 			->where('id', '<>', 1)
 			->get(['id', 'name', 'whatsapp']);
 
@@ -823,7 +851,7 @@ class ChatController extends Controller
 			], 422);
 		}
 
-		$to = 'whatsapp:+' . (str_starts_with($digits, '55') ? $digits : ('55' . $digits));
+		$to = 'whatsapp:+' . EvolutionApiService::normalizeBrazilPhone($digits);
 
 		// Mensagem padrão Msg2 (pedido com anexo) — use a que você já usa no WhatsappController
 		$msg = "📋 Checklist!\n"

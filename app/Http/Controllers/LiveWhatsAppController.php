@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\LiveWhatsAppService;
+use App\Services\Whatsapp\EvolutionApiService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -57,13 +58,12 @@ class LiveWhatsAppController extends Controller
         $failed = 0;
 
         foreach ($rows as $index => $r) {
-            $digits = preg_replace('/\D+/', '', $r->user_whatsapp);
-            if (!$digits || strlen($digits) < 8) {
+            $digits = EvolutionApiService::normalizeBrazilPhone((string) $r->user_whatsapp);
+            if (!$digits || strlen($digits) < 10) {
                 $failed++;
                 continue;
             }
-            $to = str_starts_with($digits, '55') ? ('+' . $digits) : ('+55' . $digits);
-            $to = 'whatsapp:' . $to;
+            $to = 'whatsapp:+' . $digits;
 
             // Dispara o job com delay (1 segundo entre cada envio para rate limit)
             \App\Jobs\SendWhatsAppMessage::dispatch($to, $liveId, $r->user_id, 'portal')
