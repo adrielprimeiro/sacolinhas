@@ -303,28 +303,32 @@
                     </div>
 
                     @if(!auth()->check() || !auth()->user()->isBrechoParceiro())
-                    {{-- Campo Leitor de QR Code para Importação Rápida de Peças (Ex: Taco Balaio) --}}
-                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-indigo-50/80 border border-indigo-200 rounded-lg p-2">
+                    {{-- Campo Leitor de QR Code para Importação Rápida de Peças (Exclusivo Taco Balaio) --}}
+                    <div x-show="isTacoBalaioSelected()" x-cloak
+                         style="background-color: #eef2ff; border: 1px solid #c7d2fe;"
+                         class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 rounded-lg p-2">
                         <div class="relative flex-1 sm:w-72">
                             <div class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
-                                <i class="fas fa-qrcode text-indigo-600 text-sm"></i>
+                                <i class="fas fa-qrcode text-sm" style="color: #4338ca;"></i>
                             </div>
                             <input type="text"
                                    id="qr-import-input"
                                    x-model="qrImportCode"
                                    @keydown.enter.prevent="importByQrCode()"
-                                   placeholder="Ler QR Code / código da peça..."
+                                   placeholder="Ler QR Code / código Taco Balaio..."
                                    autocomplete="off"
-                                   class="block w-full pl-8 pr-8 py-1.5 text-xs font-semibold text-gray-900 bg-white border border-indigo-300 rounded-md shadow-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                                   style="background-color: #ffffff; color: #111827; border: 1px solid #818cf8;"
+                                   class="block w-full pl-8 pr-8 py-1.5 text-xs font-semibold rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                             <button type="button"
                                     x-show="qrImportCode && !isImportingQr"
                                     x-cloak
                                     @click="qrImportCode = ''; $nextTick(() => document.getElementById('qr-import-input')?.focus())"
-                                    class="absolute inset-y-0 right-0 pr-2 flex items-center text-gray-400 hover:text-gray-700"
+                                    style="color: #6b7280; background: transparent;"
+                                    class="absolute inset-y-0 right-0 pr-2 flex items-center"
                                     title="Limpar campo">
                                 <i class="fas fa-times text-xs"></i>
                             </button>
-                            <div x-show="isImportingQr" x-cloak class="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-indigo-600">
+                            <div x-show="isImportingQr" x-cloak class="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none" style="color: #4338ca;">
                                 <i class="fas fa-spinner fa-spin text-xs"></i>
                             </div>
                         </div>
@@ -333,15 +337,17 @@
                             <button type="button"
                                     @click="importByQrCode()"
                                     :disabled="isImportingQr || !qrImportCode.trim()"
-                                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md shadow-sm transition whitespace-nowrap">
-                                <i class="fas fa-file-import"></i>
+                                    style="background-color: #4338ca; color: #ffffff; border: 1px solid #3730a3;"
+                                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed rounded-md shadow-sm transition whitespace-nowrap">
+                                <i class="fas fa-file-import" style="color: #ffffff;"></i>
                                 <span>Importar</span>
                             </button>
                             <button type="button"
                                     @click="openQrCameraModal()"
                                     title="Abrir câmera para ler QR Code da etiqueta"
-                                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-md shadow-sm transition whitespace-nowrap">
-                                <i class="fas fa-camera"></i>
+                                    style="background-color: #ffffff; color: #1e293b; border: 1.5px solid #475569;"
+                                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md shadow-sm transition whitespace-nowrap">
+                                <i class="fas fa-camera" style="color: #1e293b;"></i>
                                 <span>Câmera</span>
                             </button>
                         </div>
@@ -351,23 +357,24 @@
 
                 @if(!auth()->check() || !auth()->user()->isBrechoParceiro())
                 {{-- Feedback Visual da Importação por QR Code --}}
-                <div x-show="qrImportFeedback.message" x-cloak
-                     :class="{
-                        'bg-emerald-50 border-emerald-300 text-emerald-900': qrImportFeedback.type === 'success',
-                        'bg-amber-50 border-amber-300 text-amber-900': qrImportFeedback.type === 'warning',
-                        'bg-red-50 border-red-300 text-red-900': qrImportFeedback.type === 'error'
-                     }"
-                     class="mb-3 px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 shadow-sm">
+                <div x-show="isTacoBalaioSelected() && qrImportFeedback.message" x-cloak
+                     :style="qrImportFeedback.type === 'success'
+                        ? 'background-color: #ecfdf5; border: 1px solid #6ee7b7; color: #064e3b;'
+                        : (qrImportFeedback.type === 'warning'
+                            ? 'background-color: #fffbeb; border: 1px solid #fcd34d; color: #78350f;'
+                            : 'background-color: #fef2f2; border: 1px solid #fca5a5; color: #7f1d1d;')"
+                     class="mb-3 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 shadow-sm">
                     <div class="flex items-center gap-2">
                         <i class="fas"
                            :class="{
-                              'fa-check-circle text-emerald-600': qrImportFeedback.type === 'success',
-                              'fa-exclamation-triangle text-amber-600': qrImportFeedback.type === 'warning',
-                              'fa-times-circle text-red-600': qrImportFeedback.type === 'error'
-                           }"></i>
+                              'fa-check-circle': qrImportFeedback.type === 'success',
+                              'fa-exclamation-triangle': qrImportFeedback.type === 'warning',
+                              'fa-times-circle': qrImportFeedback.type === 'error'
+                           }"
+                           :style="qrImportFeedback.type === 'success' ? 'color: #059669;' : (qrImportFeedback.type === 'warning' ? 'color: #d97706;' : 'color: #dc2626;')"></i>
                         <span x-text="qrImportFeedback.message"></span>
                     </div>
-                    <button type="button" @click="qrImportFeedback.message = ''" class="text-current opacity-60 hover:opacity-100 px-1">
+                    <button type="button" @click="qrImportFeedback.message = ''" style="background: transparent; color: inherit;" class="opacity-70 hover:opacity-100 px-1">
                         <i class="fas fa-times"></i>
                     </button>
                 </div>
@@ -720,58 +727,61 @@
         @if(!auth()->check() || !auth()->user()->isBrechoParceiro())
         <div x-show="showQrCameraModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" style="z-index: 99999;">
             <div class="flex items-center justify-center min-h-screen px-4 py-6 text-center">
-                <div x-show="showQrCameraModal" x-transition.opacity class="fixed inset-0 bg-slate-900/75 transition-opacity" @click="closeQrCameraModal()"></div>
+                <div x-show="showQrCameraModal" x-transition.opacity class="fixed inset-0 transition-opacity" style="background-color: rgba(15, 23, 42, 0.75);" @click="closeQrCameraModal()"></div>
 
-                <div x-show="showQrCameraModal" x-transition.scale class="relative inline-block w-full max-w-md bg-white rounded-xl text-left overflow-hidden shadow-2xl border border-gray-200 transform transition-all">
-                    <div class="bg-slate-900 px-4 py-3 flex items-center justify-between">
-                        <div class="flex items-center gap-2 text-white">
-                            <i class="fas fa-qrcode text-indigo-400"></i>
-                            <h3 class="text-sm font-bold text-white">Leitor de QR Code — Importar Peças</h3>
+                <div x-show="showQrCameraModal" x-transition.scale class="relative inline-block w-full max-w-md rounded-xl text-left overflow-hidden shadow-2xl transform transition-all" style="background-color: #ffffff; border: 1px solid #cbd5e1;">
+                    <div class="px-4 py-3 flex items-center justify-between" style="background-color: #1e293b; color: #ffffff;">
+                        <div class="flex items-center gap-2">
+                            <i class="fas fa-qrcode" style="color: #a5b4fc;"></i>
+                            <h3 class="text-sm font-bold" style="color: #ffffff; margin: 0;">Leitor de QR Code — Taco Balaio</h3>
                         </div>
-                        <button type="button" @click="closeQrCameraModal()" class="text-slate-300 hover:text-white p-1">
+                        <button type="button" @click="closeQrCameraModal()" style="color: #e2e8f0; background: transparent;" class="p-1">
                             <i class="fas fa-times"></i>
                         </button>
                     </div>
 
-                    <div class="p-4 bg-white space-y-3">
+                    <div class="p-4 space-y-3" style="background-color: #ffffff; color: #111827;">
                         <div class="flex items-center justify-between gap-2 text-xs">
-                            <label class="inline-flex items-center gap-2 text-gray-800 font-semibold cursor-pointer select-none">
+                            <label class="inline-flex items-center gap-2 font-semibold cursor-pointer select-none" style="color: #1f2937;">
                                 <input type="checkbox" x-model="qrContinuousMode" class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
                                 <span>Leitura contínua (várias peças seguidas)</span>
                             </label>
-                            <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-bold text-[11px]"
+                            <span class="px-2 py-0.5 rounded-full font-bold text-[11px]"
+                                  style="background-color: #e0e7ff; color: #312e81;"
                                   x-text="qrSessionImportedCount + ' importada(s)'"></span>
                         </div>
 
-                        <div class="relative w-full bg-black rounded-lg overflow-hidden border border-gray-300" style="min-height: 260px;">
+                        <div class="relative w-full rounded-lg overflow-hidden" style="min-height: 260px; background-color: #000000; border: 1px solid #cbd5e1;">
                             <div id="avaliacao-qr-reader" class="w-full"></div>
                         </div>
 
-                        <div x-show="qrCameraStatus" x-cloak class="text-xs text-gray-700 bg-gray-100 border border-gray-200 rounded-md px-3 py-2 font-medium flex items-center gap-2">
-                            <i class="fas fa-info-circle text-indigo-600"></i>
+                        <div x-show="qrCameraStatus" x-cloak class="text-xs rounded-md px-3 py-2 font-medium flex items-center gap-2" style="background-color: #f3f4f6; color: #1f2937; border: 1px solid #e5e7eb;">
+                            <i class="fas fa-info-circle" style="color: #4338ca;"></i>
                             <span x-text="qrCameraStatus"></span>
                         </div>
 
                         <div x-show="qrImportFeedback.message" x-cloak
-                             :class="{
-                                'bg-emerald-50 border-emerald-300 text-emerald-900': qrImportFeedback.type === 'success',
-                                'bg-amber-50 border-amber-300 text-amber-900': qrImportFeedback.type === 'warning',
-                                'bg-red-50 border-red-300 text-red-900': qrImportFeedback.type === 'error'
-                             }"
-                             class="px-3 py-2 rounded-md border text-xs font-bold flex items-center gap-2">
+                             :style="qrImportFeedback.type === 'success'
+                                ? 'background-color: #ecfdf5; border: 1px solid #6ee7b7; color: #064e3b;'
+                                : (qrImportFeedback.type === 'warning'
+                                    ? 'background-color: #fffbeb; border: 1px solid #fcd34d; color: #78350f;'
+                                    : 'background-color: #fef2f2; border: 1px solid #fca5a5; color: #7f1d1d;')"
+                             class="px-3 py-2 rounded-md text-xs font-bold flex items-center gap-2">
                             <i class="fas"
                                :class="{
-                                  'fa-check-circle text-emerald-600': qrImportFeedback.type === 'success',
-                                  'fa-exclamation-triangle text-amber-600': qrImportFeedback.type === 'warning',
-                                  'fa-times-circle text-red-600': qrImportFeedback.type === 'error'
-                               }"></i>
+                                  'fa-check-circle': qrImportFeedback.type === 'success',
+                                  'fa-exclamation-triangle': qrImportFeedback.type === 'warning',
+                                  'fa-times-circle': qrImportFeedback.type === 'error'
+                               }"
+                               :style="qrImportFeedback.type === 'success' ? 'color: #059669;' : (qrImportFeedback.type === 'warning' ? 'color: #d97706;' : 'color: #dc2626;')"></i>
                             <span x-text="qrImportFeedback.message"></span>
                         </div>
                     </div>
 
-                    <div class="bg-gray-50 px-4 py-3 flex justify-end border-t border-gray-200">
+                    <div class="px-4 py-3 flex justify-end" style="background-color: #f9fafb; border-top: 1px solid #e5e7eb;">
                         <button type="button" @click="closeQrCameraModal()"
-                                class="px-4 py-2 text-xs font-bold text-gray-800 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg shadow-sm transition">
+                                style="background-color: #ffffff; color: #111827; border: 1.5px solid #9ca3af;"
+                                class="px-4 py-2 text-xs font-bold rounded-lg shadow-sm transition">
                             Fechar Leitor
                         </button>
                     </div>
@@ -1099,6 +1109,15 @@ function evaluationForm(config) {
             }
         },
 
+        isTacoBalaioSelected() {
+            if (this.tipoCompra !== 'parceria') return false;
+            if (String(this.parceiroId) === '2') return true;
+            const p = this.parceiros.find(x => x.id == this.parceiroId);
+            const nome = (this.parceiroPreConfiguredNome || (p ? p.nome : '') || '').toLowerCase();
+            const slug = (p && p.slug ? p.slug : '').toLowerCase();
+            return nome.includes('taco balaio') || slug.includes('taco-balaio');
+        },
+
         onUserSelected(detail) {
             this.fornecedorId = detail.id;
             this.tipoCliente = detail.tipo_cliente || 'fora_clube';
@@ -1122,6 +1141,9 @@ function evaluationForm(config) {
                 }
             }
             this.recalculateAll();
+            if (this.isTacoBalaioSelected()) {
+                this.$nextTick(() => document.getElementById('qr-import-input')?.focus());
+            }
         },
 
         canAddItem() {
