@@ -165,6 +165,7 @@ class AdminSacolinhaController extends Controller
                 's.item_id',
                 's.live_id',
                 's.price',
+                's.preco_manual',
                 's.add_at',
                 's.status as sacolinha_status',
                 's.obs',
@@ -179,8 +180,11 @@ class AdminSacolinhaController extends Controller
             ])
             ->get();
 
-        // Sincronizar preços atualizados dos itens com as sacolinhas abertas
+        // Preencher preço automaticamente apenas para itens sem preço (<= 0) que não tenham preço manual definido
         foreach ($itens as $it) {
+            if (!empty($it->preco_manual) || (float) $it->price > 0) {
+                continue;
+            }
             $itemDb = DB::table('items')->where('id', $it->item_id)->first();
             if ($itemDb && (float)$itemDb->preco > 0) {
                 $liveRow = $it->live_id ? DB::table('lives')->where('id', $it->live_id)->first() : null;
@@ -287,6 +291,7 @@ class AdminSacolinhaController extends Controller
                 [
                     'live_id' => $liveId,
                     'price' => $validated['price'],
+                    'preco_manual' => true,
                     'add_at' => now(),
                     'obs' => $validated['obs'] ?? null,
                     'quantity' => 1,
@@ -363,8 +368,11 @@ class AdminSacolinhaController extends Controller
                     ->where('user_id', $userId)
                     ->get();
 
-                // Sincronizar preços atualizados dos itens com as sacolinhas antes de fechar o pedido
+                // Preencher preço automaticamente apenas para itens sem preço (<= 0) que não tenham preço manual definido
                 foreach ($itensSacolinha as $sacola) {
+                    if (!empty($sacola->preco_manual) || (float) $sacola->price > 0) {
+                        continue;
+                    }
                     $itemDb = DB::table('items')->where('id', $sacola->item_id)->first();
                     if ($itemDb && (float)$itemDb->preco > 0) {
                         $liveRow = $sacola->live_id ? DB::table('lives')->where('id', $sacola->live_id)->first() : null;
@@ -626,6 +634,7 @@ class AdminSacolinhaController extends Controller
                 's.item_id',
                 's.live_id',
                 's.price',
+                's.preco_manual',
                 's.add_at',
                 's.status as sacolinha_status',
                 'i.codigo',
@@ -635,8 +644,11 @@ class AdminSacolinhaController extends Controller
             ])
             ->get();
 
-        // Sincronizar preços atualizados dos itens no PDF
+        // Preencher preço automaticamente apenas para itens sem preço (<= 0) que não tenham preço manual definido
         foreach ($itens as $it) {
+            if (!empty($it->preco_manual) || (float) $it->price > 0) {
+                continue;
+            }
             $itemDb = DB::table('items')->where('id', $it->item_id)->first();
             if ($itemDb && (float)$itemDb->preco > 0) {
                 $liveRow = $it->live_id ? DB::table('lives')->where('id', $it->live_id)->first() : null;
@@ -682,7 +694,10 @@ class AdminSacolinhaController extends Controller
         ]);
 
         $sacolinha = Sacolinhas::findOrFail($validated['sacolinha_id']);
-        $sacolinha->update(['price' => $validated['price']]);
+        $sacolinha->update([
+            'price' => $validated['price'],
+            'preco_manual' => true,
+        ]);
 
         return response()->json(['success' => true, 'message' => 'Preço atualizado com sucesso!']);
     }

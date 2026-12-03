@@ -889,10 +889,13 @@ class LiveChatController extends Controller
             $sacolinhaPrice = round($newPrice * 0.5, 2);
         }
 
-        // Atualiza em todas as sacolinhas ativas que contenham esta peça
+        // Atualiza em todas as sacolinhas ativas (sem preço manual) que contenham esta peça
         $sacolinhasAfetadas = Sacolinhas::withoutGlobalScopes()
             ->where('item_id', $item->id)
             ->where('status', '!=', 'pedido')
+            ->where(function ($q) {
+                $q->where('preco_manual', false)->orWhereNull('preco_manual');
+            })
             ->update([
                 'price' => $sacolinhaPrice,
                 'updated_at' => now()
@@ -4327,15 +4330,19 @@ class LiveChatController extends Controller
 
             $item->save();
 
-            // Atualiza preço em sacolinhas ativas da peça
+            // Atualiza preço em sacolinhas ativas (sem preço manual) da peça
             if ($newPrice >= 0) {
                 $sacolinhaPrice = $newPrice;
                 if ($live && $live->tipo_live === 'precinho') {
-                    $sacolinhaPrice = $newPrice * 0.5;
+                    $sacolinhaPrice = round($newPrice * 0.5, 2);
                 }
 
                 Sacolinhas::withoutGlobalScopes()
                     ->where('item_id', $item->id)
+                    ->where('status', '!=', 'pedido')
+                    ->where(function ($q) {
+                        $q->where('preco_manual', false)->orWhereNull('preco_manual');
+                    })
                     ->update([
                         'price' => $sacolinhaPrice,
                         'updated_at' => now()

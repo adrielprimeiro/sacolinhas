@@ -50,8 +50,11 @@ class CheckoutController extends Controller
                     ], 400);
                 }
 
-                // Sincronizar preços atualizados dos itens com as sacolinhas antes de fechar o checkout
+                // Preencher preço automaticamente apenas para itens sem preço (<= 0) que não tenham preço manual definido
                 foreach ($itensSacolinha as $sacola) {
+                    if (!empty($sacola->preco_manual) || (float) $sacola->price > 0) {
+                        continue;
+                    }
                     $itemDb = DB::table('items')->where('id', $sacola->item_id)->first();
                     if ($itemDb && (float)$itemDb->preco > 0) {
                         $liveRow = $sacola->live_id ? DB::table('lives')->where('id', $sacola->live_id)->first() : null;

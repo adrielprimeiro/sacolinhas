@@ -20,6 +20,7 @@ class Sacolinhas extends Model
         'live_id',
         'quantity',
         'price',
+        'preco_manual',
         'add_at',
         'tray',
         'status',
@@ -29,6 +30,7 @@ class Sacolinhas extends Model
     protected $casts = [
         'add_at' => 'datetime',
         'price' => 'decimal:2',
+        'preco_manual' => 'boolean',
         'quantity' => 'integer'
     ];
 

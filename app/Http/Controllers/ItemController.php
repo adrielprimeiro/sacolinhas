@@ -381,14 +381,18 @@ class ItemController extends Controller
 			$validated['image'] = $request->file('image')->store('items', 'public');
 		}
 
+		$precoAnterior = (float) $item->preco;
 		$item->update($validated);
 
-        // Se o preço do item foi alterado, sincroniza todas as sacolinhas ativas (não fechadas)
-        if (isset($validated['preco'])) {
+        // Se o preço do item foi efetivamente alterado, sincroniza sacolinhas ativas sem preço manual
+        if (isset($validated['preco']) && abs((float) $validated['preco'] - $precoAnterior) > 0.001) {
             $novoPreco = (float) $validated['preco'];
             $sacolinhasAbertas = DB::table('sacolinhas')
                 ->where('item_id', $item->id)
                 ->where('status', '!=', 'pedido')
+                ->where(function ($q) {
+                    $q->where('preco_manual', false)->orWhereNull('preco_manual');
+                })
                 ->get(['id', 'live_id', 'price']);
 
             foreach ($sacolinhasAbertas as $sacAberto) {
