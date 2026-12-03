@@ -293,13 +293,85 @@
 
             {{-- Grid de Itens --}}
             <div class="bg-white border border-gray-200 rounded-lg p-4 mb-4 shadow-sm">
-                <div class="flex justify-between items-center mb-4">
-                    <div>
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4 pb-3 border-b border-gray-100">
+                    <div class="flex items-center gap-2.5">
                         <h2 class="text-xl font-semibold text-gray-800 flex items-center gap-2">
                             <i class="fas fa-tshirt text-blue-500"></i> Peças para Avaliação
                         </h2>
+                        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200"
+                              x-text="items.filter(i => i.nome && i.nome.trim()).length + ' peça(s)'"></span>
                     </div>
+
+                    @if(!auth()->check() || !auth()->user()->isBrechoParceiro())
+                    {{-- Campo Leitor de QR Code para Importação Rápida de Peças (Ex: Taco Balaio) --}}
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-indigo-50/80 border border-indigo-200 rounded-lg p-2">
+                        <div class="relative flex-1 sm:w-72">
+                            <div class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
+                                <i class="fas fa-qrcode text-indigo-600 text-sm"></i>
+                            </div>
+                            <input type="text"
+                                   id="qr-import-input"
+                                   x-model="qrImportCode"
+                                   @keydown.enter.prevent="importByQrCode()"
+                                   placeholder="Ler QR Code / código da peça..."
+                                   autocomplete="off"
+                                   class="block w-full pl-8 pr-8 py-1.5 text-xs font-semibold text-gray-900 bg-white border border-indigo-300 rounded-md shadow-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500">
+                            <button type="button"
+                                    x-show="qrImportCode && !isImportingQr"
+                                    x-cloak
+                                    @click="qrImportCode = ''; $nextTick(() => document.getElementById('qr-import-input')?.focus())"
+                                    class="absolute inset-y-0 right-0 pr-2 flex items-center text-gray-400 hover:text-gray-700"
+                                    title="Limpar campo">
+                                <i class="fas fa-times text-xs"></i>
+                            </button>
+                            <div x-show="isImportingQr" x-cloak class="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-indigo-600">
+                                <i class="fas fa-spinner fa-spin text-xs"></i>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                            <button type="button"
+                                    @click="importByQrCode()"
+                                    :disabled="isImportingQr || !qrImportCode.trim()"
+                                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-md shadow-sm transition whitespace-nowrap">
+                                <i class="fas fa-file-import"></i>
+                                <span>Importar</span>
+                            </button>
+                            <button type="button"
+                                    @click="openQrCameraModal()"
+                                    title="Abrir câmera para ler QR Code da etiqueta"
+                                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-slate-800 hover:bg-slate-900 rounded-md shadow-sm transition whitespace-nowrap">
+                                <i class="fas fa-camera"></i>
+                                <span>Câmera</span>
+                            </button>
+                        </div>
+                    </div>
+                    @endif
                 </div>
+
+                @if(!auth()->check() || !auth()->user()->isBrechoParceiro())
+                {{-- Feedback Visual da Importação por QR Code --}}
+                <div x-show="qrImportFeedback.message" x-cloak
+                     :class="{
+                        'bg-emerald-50 border-emerald-300 text-emerald-900': qrImportFeedback.type === 'success',
+                        'bg-amber-50 border-amber-300 text-amber-900': qrImportFeedback.type === 'warning',
+                        'bg-red-50 border-red-300 text-red-900': qrImportFeedback.type === 'error'
+                     }"
+                     class="mb-3 px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 shadow-sm">
+                    <div class="flex items-center gap-2">
+                        <i class="fas"
+                           :class="{
+                              'fa-check-circle text-emerald-600': qrImportFeedback.type === 'success',
+                              'fa-exclamation-triangle text-amber-600': qrImportFeedback.type === 'warning',
+                              'fa-times-circle text-red-600': qrImportFeedback.type === 'error'
+                           }"></i>
+                        <span x-text="qrImportFeedback.message"></span>
+                    </div>
+                    <button type="button" @click="qrImportFeedback.message = ''" class="text-current opacity-60 hover:opacity-100 px-1">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                @endif
 
                 <div class="overflow-x-auto pb-36">
                     <table class="min-w-full table-fixed divide-y divide-gray-200 text-sm">
@@ -372,6 +444,13 @@
                                                 @keydown.enter.prevent="document.getElementById('item-brand-search-' + index)?.focus()"
                                                 @blur="item.nome = capitalizeWords(item.nome)"
                                                 class="block w-full border border-gray-300 rounded-md shadow-sm py-1.5 px-2.5 focus:outline-none focus:ring-blue-500 focus:border-blue-500 text-xs">
+                                         <div x-show="item.source_codigo" x-cloak class="mt-1 flex items-center gap-1.5 text-[10px]">
+                                             <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono font-bold">
+                                                 <i class="fas fa-qrcode text-[9px] text-indigo-600"></i>
+                                                 <span x-text="item.source_codigo"></span>
+                                             </span>
+                                             <span class="text-gray-500 truncate" x-show="item.source_brecho_nome" x-text="item.source_brecho_nome"></span>
+                                         </div>
                                      </td>
 
                                      {{-- Marca --}}
@@ -637,6 +716,70 @@
             </div>
         </div>
 
+        <!-- Modal Leitor de QR Code (Câmera) -->
+        @if(!auth()->check() || !auth()->user()->isBrechoParceiro())
+        <div x-show="showQrCameraModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" style="z-index: 99999;">
+            <div class="flex items-center justify-center min-h-screen px-4 py-6 text-center">
+                <div x-show="showQrCameraModal" x-transition.opacity class="fixed inset-0 bg-slate-900/75 transition-opacity" @click="closeQrCameraModal()"></div>
+
+                <div x-show="showQrCameraModal" x-transition.scale class="relative inline-block w-full max-w-md bg-white rounded-xl text-left overflow-hidden shadow-2xl border border-gray-200 transform transition-all">
+                    <div class="bg-slate-900 px-4 py-3 flex items-center justify-between">
+                        <div class="flex items-center gap-2 text-white">
+                            <i class="fas fa-qrcode text-indigo-400"></i>
+                            <h3 class="text-sm font-bold text-white">Leitor de QR Code — Importar Peças</h3>
+                        </div>
+                        <button type="button" @click="closeQrCameraModal()" class="text-slate-300 hover:text-white p-1">
+                            <i class="fas fa-times"></i>
+                        </button>
+                    </div>
+
+                    <div class="p-4 bg-white space-y-3">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                            <label class="inline-flex items-center gap-2 text-gray-800 font-semibold cursor-pointer select-none">
+                                <input type="checkbox" x-model="qrContinuousMode" class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                                <span>Leitura contínua (várias peças seguidas)</span>
+                            </label>
+                            <span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-bold text-[11px]"
+                                  x-text="qrSessionImportedCount + ' importada(s)'"></span>
+                        </div>
+
+                        <div class="relative w-full bg-black rounded-lg overflow-hidden border border-gray-300" style="min-height: 260px;">
+                            <div id="avaliacao-qr-reader" class="w-full"></div>
+                        </div>
+
+                        <div x-show="qrCameraStatus" x-cloak class="text-xs text-gray-700 bg-gray-100 border border-gray-200 rounded-md px-3 py-2 font-medium flex items-center gap-2">
+                            <i class="fas fa-info-circle text-indigo-600"></i>
+                            <span x-text="qrCameraStatus"></span>
+                        </div>
+
+                        <div x-show="qrImportFeedback.message" x-cloak
+                             :class="{
+                                'bg-emerald-50 border-emerald-300 text-emerald-900': qrImportFeedback.type === 'success',
+                                'bg-amber-50 border-amber-300 text-amber-900': qrImportFeedback.type === 'warning',
+                                'bg-red-50 border-red-300 text-red-900': qrImportFeedback.type === 'error'
+                             }"
+                             class="px-3 py-2 rounded-md border text-xs font-bold flex items-center gap-2">
+                            <i class="fas"
+                               :class="{
+                                  'fa-check-circle text-emerald-600': qrImportFeedback.type === 'success',
+                                  'fa-exclamation-triangle text-amber-600': qrImportFeedback.type === 'warning',
+                                  'fa-times-circle text-red-600': qrImportFeedback.type === 'error'
+                               }"></i>
+                            <span x-text="qrImportFeedback.message"></span>
+                        </div>
+                    </div>
+
+                    <div class="bg-gray-50 px-4 py-3 flex justify-end border-t border-gray-200">
+                        <button type="button" @click="closeQrCameraModal()"
+                                class="px-4 py-2 text-xs font-bold text-gray-800 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg shadow-sm transition">
+                            Fechar Leitor
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        @endif
+
         </form>
     </div>
 </div>
@@ -670,9 +813,20 @@ function evaluationForm(config) {
         marcaTargetItem: null,
         marcaTargetIndex: null,
         isSavingSilently: false,
+        pendingSilentSave: false,
         isSubmitting: false,
         lastSavedAt: null,
         hasRestoredLocalDraft: false,
+        qrImportCode: '',
+        isImportingQr: false,
+        qrImportFeedback: { type: '', message: '' },
+        showQrCameraModal: false,
+        qrContinuousMode: true,
+        qrSessionImportedCount: 0,
+        qrCameraStatus: '',
+        qrScannerInstance: null,
+        qrLastScannedCode: '',
+        qrLastScannedAt: 0,
 
         mapLoadedItem(item) {
             let matchedMarcaId = item.marca_id;
@@ -683,29 +837,33 @@ function evaluationForm(config) {
                     matchedMarcaId = matchedBrand.id;
                 }
             }
-            if (!matchedMarcaId) {
+            if (!matchedMarcaId && !item.marca) {
                 const semMarca = this.marcas.find(m => m.nome.toLowerCase() === 'sem marca' || m.nome.toLowerCase() === 'sem_marca');
                 matchedMarcaId = semMarca ? semMarca.id : (this.marcas[0] ? this.marcas[0].id : '');
             }
 
             const catObj = this.categorias.find(c => c.id == item.categoria_id);
-            const brandObj = this.marcas.find(b => b.id == matchedMarcaId);
+            const brandObj = matchedMarcaId ? this.marcas.find(b => b.id == matchedMarcaId) : null;
 
             const isSemMarca = brandObj && (brandObj.nome.toLowerCase() === 'sem marca' || brandObj.nome.toLowerCase() === 'sem_marca');
             const precoBase = parseFloat(item.preco_base || 0);
 
             return {
                 id: item.id || null,
+                source_item_id: item.source_item_id || null,
+                source_codigo: item.source_codigo || '',
+                source_brecho_id: item.source_brecho_id || null,
+                source_brecho_nome: item.source_brecho_nome || '',
                 categoria_id: item.categoria_id || '',
-                catSearch: item.catSearch || (catObj ? (catObj.path || catObj.formatted_name || catObj.name) : ''),
+                catSearch: item.catSearch || (catObj ? (catObj.path || catObj.formatted_name || catObj.name) : (item.categoria && item.categoria.name ? item.categoria.name : '')),
                 showCatDropdown: false,
                 activeCatIndex: 0,
-                marca_id: matchedMarcaId,
-                brandSearch: item.brandSearch || ((brandObj && !isSemMarca) ? (brandObj.nome + ' (' + parseInt(brandObj.porcentagem_valor) + '%)') : ''),
+                marca_id: matchedMarcaId || '',
+                brandSearch: item.brandSearch || ((brandObj && !isSemMarca) ? (brandObj.nome + ' (' + parseInt(brandObj.porcentagem_valor) + '%)') : (item.marca || '')),
                 showBrandDropdown: false,
                 activeBrandIndex: 0,
                 nome: item.nome || '',
-                marca: isSemMarca ? '' : (item.marca || (brandObj ? brandObj.nome : '')),
+                marca: isSemMarca ? (item.marca || 'Sem Marca') : (item.marca || (brandObj ? brandObj.nome : '')),
                 estado: item.estado || 'Seminovo',
                 nota_curadoria: item.nota_curadoria || 10,
                 motivo_curadoria: item.motivo_curadoria || 'Cadastro',
@@ -1023,9 +1181,294 @@ function evaluationForm(config) {
             if (duplicate.id) {
                 delete duplicate.id;
             }
+            duplicate.source_item_id = null;
+            duplicate.source_codigo = '';
+            duplicate.source_brecho_id = null;
+            duplicate.source_brecho_nome = '';
             this.items.splice(index + 1, 0, duplicate);
             this.recalculateAll();
             this.saveSilently();
+        },
+
+        playQrBeep(type = 'success') {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+
+                if (type === 'success') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(880, ctx.currentTime);
+                    osc.frequency.setValueAtTime(1320, ctx.currentTime + 0.07);
+                    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.18);
+                } else {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(260, ctx.currentTime);
+                    gain.gain.setValueAtTime(0.14, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.25);
+                }
+            } catch (e) {}
+        },
+
+        async importByQrCode(overrideCode = null, fromCamera = false) {
+            const rawCode = (overrideCode !== null ? String(overrideCode) : String(this.qrImportCode || '')).trim();
+            if (!rawCode || this.isImportingQr) return;
+
+            this.isImportingQr = true;
+            try {
+                const params = new URLSearchParams({ code: rawCode });
+                if (this.parceiroId) {
+                    params.append('parceiro_id', this.parceiroId);
+                }
+
+                const res = await fetch('{{ route("admin.avaliacoes.import-item-qr") }}?' + params.toString(), {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                });
+
+                const data = await res.json();
+
+                if (!res.ok || !data.success || !data.item) {
+                    this.playQrBeep('error');
+                    this.qrImportFeedback = {
+                        type: 'error',
+                        message: data.message || `Peça "${rawCode}" não encontrada.`
+                    };
+                    if (!fromCamera) {
+                        this.qrImportCode = '';
+                        this.$nextTick(() => document.getElementById('qr-import-input')?.focus());
+                    }
+                    return;
+                }
+
+                const imp = data.item;
+
+                // Se nenhum fornecedor foi selecionado ainda e a peça veio de um brechó parceiro (ex: Taco Balaio), auto-seleciona o parceiro
+                if (!this.fornecedorId && data.parceiro && data.parceiro.fornecedor_id) {
+                    this.fornecedorId = data.parceiro.fornecedor_id;
+                    this.tipoCliente = data.parceiro.tipo_cliente || 'fora_clube';
+                    this.tipoCompra = 'parceria';
+                    this.parceiroId = data.parceiro.id;
+                    this.prefixoCodigo = data.parceiro.prefixo_codigo || 'PAR';
+                    this.taxaCadastroPeca = parseFloat(data.parceiro.taxa_cadastro_peca ?? 1.80);
+                    this.taxaCadastroPecaRaw = this.taxaCadastroPeca.toFixed(2).replace('.', ',');
+                    this.comissaoParceiroPorcentagem = parseFloat(data.parceiro.comissao_porcentagem ?? 20.00);
+                    this.isParceiroPreConfigured = true;
+                    this.parceiroPreConfiguredNome = data.parceiro.nome;
+
+                    const userSearchEl = document.getElementById('user_search');
+                    const hiddenEl = document.getElementById('fornecedor_id_hidden');
+                    if (userSearchEl) userSearchEl.value = data.parceiro.fornecedor_text || data.parceiro.nome;
+                    if (hiddenEl) hiddenEl.value = data.parceiro.fornecedor_id;
+                }
+
+                // Evita duplicar a mesma etiqueta bipada duas vezes no mesmo lote
+                const alreadyExists = this.items.some(it =>
+                    (it.source_item_id && it.source_item_id == imp.source_item_id) ||
+                    (it.source_codigo && imp.source_codigo &&
+                     it.source_codigo.toUpperCase() === imp.source_codigo.toUpperCase() &&
+                     it.source_brecho_id == imp.source_brecho_id)
+                );
+
+                if (alreadyExists) {
+                    this.playQrBeep('warning');
+                    this.qrImportFeedback = {
+                        type: 'warning',
+                        message: `A peça #${imp.source_codigo} (${imp.nome}) já foi importada neste lote.`
+                    };
+                    if (!fromCamera) {
+                        this.qrImportCode = '';
+                        this.$nextTick(() => document.getElementById('qr-import-input')?.focus());
+                    }
+                    return;
+                }
+
+                // Monta os campos da linha importada
+                const catObj = imp.categoria_id ? this.categorias.find(c => c.id == imp.categoria_id) : null;
+                const catSearchText = catObj ? (catObj.path || catObj.name) : (imp.categoria_nome || '');
+
+                let brandSearchText = '';
+                let marcaText = imp.marca || 'Sem Marca';
+                if (imp.marca_id) {
+                    const brandObj = this.marcas.find(b => b.id == imp.marca_id);
+                    const pct = brandObj ? parseInt(brandObj.porcentagem_valor) : parseInt(imp.marca_porcentagem || 100);
+                    brandSearchText = (imp.marca || (brandObj ? brandObj.nome : 'Sem Marca')) + ' (' + pct + '%)';
+                    marcaText = imp.marca || (brandObj ? brandObj.nome : 'Sem Marca');
+                } else if (imp.marca) {
+                    brandSearchText = imp.marca;
+                    marcaText = imp.marca;
+                }
+
+                const precoNum = parseFloat(imp.preco || 0);
+                const isFixed = (this.tipoCompra !== 'parceria');
+
+                const importedRow = {
+                    id: null,
+                    source_item_id: imp.source_item_id,
+                    source_codigo: imp.source_codigo,
+                    source_brecho_id: imp.source_brecho_id,
+                    source_brecho_nome: imp.source_brecho_nome || '',
+                    categoria_id: imp.categoria_id || '',
+                    catSearch: catSearchText,
+                    showCatDropdown: false,
+                    activeCatIndex: 0,
+                    nome: imp.nome || '',
+                    marca_id: imp.marca_id || '',
+                    brandSearch: brandSearchText,
+                    showBrandDropdown: false,
+                    activeBrandIndex: 0,
+                    marca: marcaText,
+                    estado: imp.estado || 'Seminovo',
+                    nota_curadoria: 10,
+                    motivo_curadoria: 'Cadastro',
+                    cor: imp.cor || '',
+                    tamanho: imp.tamanho || '',
+                    preco_base: precoNum,
+                    preco_base_raw: (isFixed ? '*' : '') + precoNum.toFixed(2).replace('.', ','),
+                    is_fixed_price: isFixed,
+                    preco_venda: precoNum,
+                    venda_editada: false,
+                    taxa_curadoria: 0.00,
+                    payout_credito: 0.00,
+                    payout_dinheiro: 0.00
+                };
+
+                // Se a última linha (ou única linha) estiver totalmente em branco, substitui em vez de deixar linha vazia
+                const lastIdx = this.items.length - 1;
+                const lastRow = lastIdx >= 0 ? this.items[lastIdx] : null;
+                const isLastRowBlank = lastRow &&
+                    (!lastRow.nome || !lastRow.nome.trim()) &&
+                    !lastRow.categoria_id &&
+                    parseFloat(lastRow.preco_base || 0) === 0;
+
+                if (isLastRowBlank) {
+                    this.items.splice(lastIdx, 1, importedRow);
+                } else {
+                    this.items.push(importedRow);
+                }
+
+                this.recalculateAll();
+                this.persistToLocalStorage();
+                this.$nextTick(() => this.saveSilently());
+                this.playQrBeep('success');
+
+                const notes = [];
+                if (imp.source_status && !['disponivel', 'estoque'].includes(String(imp.source_status).toLowerCase())) {
+                    notes.push(`status no parceiro: ${imp.source_status}`);
+                }
+                if (!imp.categoria_id) {
+                    notes.push('selecione a categoria manualmente');
+                }
+                const extraNote = notes.length > 0 ? ` (Obs: ${notes.join(' | ')})` : '';
+                const precoFmt = precoNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+                this.qrImportFeedback = {
+                    type: 'success',
+                    message: `Peça #${imp.source_codigo} — ${imp.nome} (R$ ${precoFmt}) importada de ${imp.source_brecho_nome}!${extraNote}`
+                };
+
+                if (fromCamera) {
+                    this.qrSessionImportedCount++;
+                    if (!this.qrContinuousMode) {
+                        this.closeQrCameraModal();
+                    }
+                } else {
+                    this.qrImportCode = '';
+                    this.$nextTick(() => {
+                        document.getElementById('qr-import-input')?.focus();
+                    });
+                }
+            } catch (e) {
+                console.error('Erro ao importar item por QR Code:', e);
+                this.playQrBeep('error');
+                this.qrImportFeedback = {
+                    type: 'error',
+                    message: 'Erro de comunicação ao buscar a peça pelo QR Code.'
+                };
+            } finally {
+                this.isImportingQr = false;
+            }
+        },
+
+        loadHtml5QrcodeLib() {
+            return new Promise((resolve, reject) => {
+                if (window.Html5Qrcode) {
+                    resolve();
+                    return;
+                }
+                const script = document.createElement('script');
+                script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js';
+                script.onload = () => resolve();
+                script.onerror = () => {
+                    const fallback = document.createElement('script');
+                    fallback.src = 'https://unpkg.com/html5-qrcode';
+                    fallback.onload = () => resolve();
+                    fallback.onerror = () => reject(new Error('Falha ao carregar biblioteca de leitor QR Code.'));
+                    document.head.appendChild(fallback);
+                };
+                document.head.appendChild(script);
+            });
+        },
+
+        async openQrCameraModal() {
+            this.showQrCameraModal = true;
+            this.qrSessionImportedCount = 0;
+            this.qrCameraStatus = 'Iniciando câmera...';
+
+            try {
+                await this.loadHtml5QrcodeLib();
+                await this.$nextTick();
+
+                if (this.qrScannerInstance) {
+                    try { await this.qrScannerInstance.stop(); } catch (e) {}
+                    try { this.qrScannerInstance.clear(); } catch (e) {}
+                    this.qrScannerInstance = null;
+                }
+
+                this.qrScannerInstance = new Html5Qrcode('avaliacao-qr-reader');
+                await this.qrScannerInstance.start(
+                    { facingMode: 'environment' },
+                    { fps: 10, qrbox: { width: 220, height: 220 } },
+                    (decodedText) => {
+                        const cleaned = String(decodedText || '').trim();
+                        if (!cleaned) return;
+                        const now = Date.now();
+                        if (cleaned === this.qrLastScannedCode && (now - this.qrLastScannedAt) < 2500) {
+                            return;
+                        }
+                        this.qrLastScannedCode = cleaned;
+                        this.qrLastScannedAt = now;
+                        this.importByQrCode(cleaned, true);
+                    }
+                );
+                this.qrCameraStatus = 'Aponte a câmera para o QR Code da etiqueta.';
+            } catch (err) {
+                console.error('Erro ao iniciar câmera QR:', err);
+                this.qrCameraStatus = 'Não foi possível acessar a câmera. Verifique as permissões do navegador ou use o leitor USB / digitação no campo ao lado.';
+            }
+        },
+
+        async closeQrCameraModal() {
+            if (this.qrScannerInstance) {
+                try { await this.qrScannerInstance.stop(); } catch (e) {}
+                try { this.qrScannerInstance.clear(); } catch (e) {}
+                this.qrScannerInstance = null;
+            }
+            this.showQrCameraModal = false;
+            this.qrCameraStatus = '';
+            this.$nextTick(() => document.getElementById('qr-import-input')?.focus());
         },
 
         openNovaMarcaModal(item, index) {
@@ -1076,6 +1519,11 @@ function evaluationForm(config) {
             if (!this.fornecedorId) return;
             const validItems = this.items.filter(i => i.nome && i.nome.trim() !== '');
             if (validItems.length === 0) return;
+
+            if (this.isSavingSilently) {
+                this.pendingSilentSave = true;
+                return;
+            }
             
             const form = document.getElementById('evaluation-form');
             if (!form) return;
@@ -1092,9 +1540,19 @@ function evaluationForm(config) {
                     const copy = Object.assign({}, item);
                     if (!copy.marca_id) {
                         const searchTxt = (copy.brandSearch || copy.marca || '').trim().toLowerCase();
-                        const matched = searchTxt ? this.marcas.find(m => m.nome.toLowerCase() === searchTxt) : null;
-                        copy.marca_id = matched ? matched.id : defaultMarcaId;
-                        copy.marca = matched ? matched.nome : (copy.marca || 'Sem Marca');
+                        if (searchTxt) {
+                            const matched = this.marcas.find(m => m.nome.toLowerCase() === searchTxt);
+                            if (matched) {
+                                copy.marca_id = matched.id;
+                                copy.marca = matched.nome;
+                            } else {
+                                copy.marca_id = '';
+                                copy.marca = copy.marca || copy.brandSearch;
+                            }
+                        } else {
+                            copy.marca_id = defaultMarcaId;
+                            copy.marca = defaultSemMarca ? defaultSemMarca.nome : 'Sem Marca';
+                        }
                     }
                     return copy;
                 });
@@ -1137,6 +1595,10 @@ function evaluationForm(config) {
                 console.error('Auto-save falhou na requisição', e);
             } finally {
                 this.isSavingSilently = false;
+                if (this.pendingSilentSave) {
+                    this.pendingSilentSave = false;
+                    this.saveSilently();
+                }
             }
         },
 

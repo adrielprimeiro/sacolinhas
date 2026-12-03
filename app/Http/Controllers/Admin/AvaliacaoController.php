@@ -356,7 +356,7 @@ class AvaliacaoController extends Controller
         $categorias = $this->getTreeCategoriesList();
         $marcas = \App\Models\Marca::orderBy('total_registros', 'desc')->orderBy('nome')->get();
         $parceiros = \App\Models\Brecho::where('id', '!=', 1)->where('ativo', true)->orderBy('nome')->get();
-        $avaliacao->load(['items', 'parceiro']);
+        $avaliacao->load(['items.categoria', 'parceiro']);
 
         return view('admin.avaliacoes.form', compact('avaliacao', 'clientes', 'categorias', 'marcas', 'parceiros'));
     }
@@ -1220,5 +1220,373 @@ class AvaliacaoController extends Controller
         });
 
         return redirect()->back()->with('success', "Baixa realizada com sucesso! {$totalDevolvido} peças não vendidas (R$ " . number_format($valorTotal, 2, ',', '.') . ") foram marcadas como Devolvidas ao parceiro {$parceiroNome} e retiradas do estoque.");
+    }
+
+    /**
+     * Importa uma peça existente pelo código/QR Code da etiqueta (ex: peças do Taco Balaio
+     * que já possuem cadastro e etiqueta própria) para preencher automaticamente a avaliação.
+     * Funcionalidade exclusiva da Matriz (Minha Mania).
+     */
+    public function importItemByQrCode(Request $request)
+    {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Funcionalidade exclusiva da Matriz.');
+
+        $rawCode = trim((string) $request->get('code', ''));
+        $parceiroId = $request->filled('parceiro_id') ? (int) $request->get('parceiro_id') : null;
+
+        if ($rawCode === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Informe ou leia o QR Code / código da peça.'
+            ], 422);
+        }
+
+        // Extrai o código caso o QR Code contenha uma URL completa
+        $cleanCode = $rawCode;
+        if (filter_var($cleanCode, FILTER_VALIDATE_URL)) {
+            $path = parse_url($cleanCode, PHP_URL_PATH);
+            $parts = array_values(array_filter(explode('/', (string) $path)));
+            if (!empty($parts)) {
+                $cleanCode = end($parts);
+            }
+        }
+        $cleanCode = trim(ltrim($cleanCode, '#'));
+
+        if ($cleanCode === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Código do QR Code inválido.'
+            ], 422);
+        }
+
+        $codeVariants = array_values(array_unique([
+            $rawCode,
+            $cleanCode,
+            mb_strtoupper($cleanCode, 'UTF-8'),
+            mb_strtolower($cleanCode, 'UTF-8'),
+        ]));
+
+        $item = null;
+        $sourceBrecho = null;
+
+        if ($parceiroId && $parceiroId > 1) {
+            // Busca estritamente no cadastro do brechó parceiro selecionado (evita colisão de códigos com a Matriz)
+            $sourceBrecho = \App\Models\Brecho::find($parceiroId);
+            $item = Item::withoutGlobalScopes()
+                ->where('brecho_id', $parceiroId)
+                ->where(function ($q) use ($codeVariants, $cleanCode) {
+                    $q->whereIn('codigo', $codeVariants);
+                    if (ctype_digit($cleanCode)) {
+                        $q->orWhere('id', (int) $cleanCode);
+                    }
+                })
+                ->orderByRaw("CASE WHEN status IN ('disponivel', 'estoque') THEN 0 ELSE 1 END")
+                ->orderByDesc('id')
+                ->first();
+
+            if (!$item) {
+                $nomeParceiro = $sourceBrecho ? $sourceBrecho->nome : 'brechó parceiro selecionado';
+                return response()->json([
+                    'success' => false,
+                    'message' => "Peça com código '{$cleanCode}' não encontrada no cadastro de {$nomeParceiro}."
+                ], 404);
+            }
+        } else {
+            // Sem parceiro selecionado ainda: prioriza busca nos brechós parceiros (brecho_id > 1)
+            $partnerMatches = Item::withoutGlobalScopes()
+                ->where('brecho_id', '>', 1)
+                ->where(function ($q) use ($codeVariants, $cleanCode) {
+                    $q->whereIn('codigo', $codeVariants);
+                    if (ctype_digit($cleanCode)) {
+                        $q->orWhere('id', (int) $cleanCode);
+                    }
+                })
+                ->orderByRaw("CASE WHEN status IN ('disponivel', 'estoque') THEN 0 ELSE 1 END")
+                ->orderByDesc('id')
+                ->get();
+
+            $distinctPartnerIds = $partnerMatches->pluck('brecho_id')->unique()->values();
+            if ($distinctPartnerIds->count() > 1) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "O código '{$cleanCode}' existe em mais de um brechó parceiro. Selecione primeiro o Fornecedor / Brechó Parceiro acima."
+                ], 422);
+            }
+
+            if ($partnerMatches->isNotEmpty()) {
+                $item = $partnerMatches->first();
+                $sourceBrecho = \App\Models\Brecho::find($item->brecho_id);
+            } else {
+                // Fallback para catálogo da própria Matriz (brecho_id = 1)
+                $item = Item::withoutGlobalScopes()
+                    ->where(function ($q) {
+                        $q->where('brecho_id', 1)->orWhereNull('brecho_id');
+                    })
+                    ->where(function ($q) use ($codeVariants, $cleanCode) {
+                        $q->whereIn('codigo', $codeVariants);
+                        if (ctype_digit($cleanCode)) {
+                            $q->orWhere('id', (int) $cleanCode);
+                        }
+                    })
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($item) {
+                    $sourceBrecho = \App\Models\Brecho::find($item->brecho_id ?: 1);
+                }
+            }
+        }
+
+        if (!$item) {
+            return response()->json([
+                'success' => false,
+                'message' => "Nenhuma peça encontrada com o código '{$cleanCode}'."
+            ], 404);
+        }
+
+        // Resolve categoria equivalente na árvore da Minha Mania
+        [$resolvedCatId, $resolvedCatName] = $this->resolveManiaCategoriaForImportedItem($item, $sourceBrecho);
+
+        // Resolve marca na tabela marcas
+        $rawMarca = trim((string) ($item->marca ?? ''));
+        $resolvedMarcaId = '';
+        $resolvedMarcaNome = '';
+        $resolvedMarcaPct = 100;
+        $isSemMarca = false;
+
+        $semMarcaObj = \App\Models\Marca::whereRaw('LOWER(nome) IN (?, ?)', ['sem marca', 'sem_marca'])->first();
+        if ($rawMarca === '' || in_array(mb_strtolower($rawMarca, 'UTF-8'), ['sem marca', 'sem_marca'], true)) {
+            $isSemMarca = true;
+            $resolvedMarcaId = $semMarcaObj ? $semMarcaObj->id : 1;
+            $resolvedMarcaNome = $semMarcaObj ? $semMarcaObj->nome : 'Sem Marca';
+            $resolvedMarcaPct = $semMarcaObj ? (float) $semMarcaObj->porcentagem_valor : 100;
+        } else {
+            $marcaMatch = \App\Models\Marca::whereRaw('LOWER(nome) = ?', [mb_strtolower($rawMarca, 'UTF-8')])->first();
+            if ($marcaMatch) {
+                $resolvedMarcaId = $marcaMatch->id;
+                $resolvedMarcaNome = $marcaMatch->nome;
+                $resolvedMarcaPct = (float) $marcaMatch->porcentagem_valor;
+            } else {
+                // Marca ainda não existe em marcas — será criada automaticamente ao salvar o lote
+                $resolvedMarcaId = '';
+                $resolvedMarcaNome = $rawMarca;
+                $resolvedMarcaPct = 100;
+            }
+        }
+
+        // Normaliza estado de conservação
+        $rawEstado = trim((string) ($item->estado ?? 'Seminovo'));
+        $estadoMap = [
+            'novo' => 'Novo',
+            'seminovo' => 'Seminovo',
+            'usado' => 'Usado',
+        ];
+        $estadoNormalizado = $estadoMap[mb_strtolower($rawEstado, 'UTF-8')] ?? 'Seminovo';
+
+        // Informações do brechó parceiro de origem (para auto-selecionar caso o operador ainda não tenha escolhido)
+        $parceiroPayload = null;
+        if ($sourceBrecho && (int) $sourceBrecho->id > 1) {
+            $fornecedorText = $sourceBrecho->fornecedor_nome ?: $sourceBrecho->nome;
+            $tipoClienteFornecedor = 'fora_clube';
+            if ($sourceBrecho->fornecedor_id) {
+                if (str_starts_with($sourceBrecho->fornecedor_id, 'user_')) {
+                    $uId = (int) str_replace('user_', '', $sourceBrecho->fornecedor_id);
+                    $uObj = User::find($uId);
+                    if ($uObj) {
+                        $fornecedorText = $uObj->name . ($uObj->apelido ? " ({$uObj->apelido})" : '') . " ✦ Brechó Parceiro: {$sourceBrecho->nome}";
+                        $hasClube = DB::table('clube_assinaturas')->where('user_id', $uObj->id)->where('status', 'ativa')->exists();
+                        $tipoClienteFornecedor = $hasClube ? 'clube' : 'fora_clube';
+                    }
+                } elseif (str_starts_with($sourceBrecho->fornecedor_id, 'pessoa_')) {
+                    $pId = (int) str_replace('pessoa_', '', $sourceBrecho->fornecedor_id);
+                    $pObj = Pessoa::find($pId);
+                    if ($pObj) {
+                        $fornecedorText = $pObj->nome . " (Fornecedor) ✦ Brechó Parceiro: {$sourceBrecho->nome}";
+                    }
+                }
+            }
+
+            $parceiroPayload = [
+                'id' => $sourceBrecho->id,
+                'nome' => $sourceBrecho->nome,
+                'prefixo_codigo' => $sourceBrecho->prefixo_codigo ?: 'PAR',
+                'taxa_cadastro_peca' => (float) ($sourceBrecho->taxa_cadastro_peca ?? 1.80),
+                'comissao_porcentagem' => (float) ($sourceBrecho->comissao_porcentagem ?? 20.00),
+                'fornecedor_id' => $sourceBrecho->fornecedor_id,
+                'fornecedor_text' => $fornecedorText,
+                'tipo_cliente' => $tipoClienteFornecedor,
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'item' => [
+                'source_item_id' => $item->id,
+                'source_codigo' => $item->codigo,
+                'source_brecho_id' => (int) ($item->brecho_id ?: 1),
+                'source_brecho_nome' => $sourceBrecho ? $sourceBrecho->nome : 'Minha Mania (Matriz)',
+                'source_status' => $item->status,
+                'nome' => trim((string) ($item->nome_do_produto ?: $item->descricao ?: '')),
+                'categoria_id' => $resolvedCatId,
+                'categoria_nome' => $resolvedCatName,
+                'marca_id' => $resolvedMarcaId,
+                'marca' => $resolvedMarcaNome,
+                'marca_porcentagem' => $resolvedMarcaPct,
+                'is_sem_marca' => $isSemMarca,
+                'estado' => $estadoNormalizado,
+                'cor' => trim((string) ($item->cor ?? '')),
+                'tamanho' => trim((string) ($item->tamanho ?? '')),
+                'preco' => (float) ($item->preco ?? 0),
+            ],
+            'parceiro' => $parceiroPayload,
+        ]);
+    }
+
+    /**
+     * Resolve a categoria correspondente na árvore da Minha Mania ao importar uma peça
+     * de um brechó parceiro (que pode usar categorias próprias daquele brechó).
+     */
+    private function resolveManiaCategoriaForImportedItem(Item $item, ?\App\Models\Brecho $sourceBrecho): array
+    {
+        $rawCatId = is_numeric($item->codigo_da_categoria) ? (int) $item->codigo_da_categoria : null;
+        if (!$rawCatId) {
+            $pivotCatId = DB::table('categoria_item')->where('item_id', $item->id)->value('categoria_id');
+            if ($pivotCatId) {
+                $rawCatId = (int) $pivotCatId;
+            }
+        }
+
+        $sourceCat = $rawCatId ? Categoria::find($rawCatId) : null;
+
+        // Se já for uma categoria padrão/global da Matriz, retorna diretamente
+        if ($sourceCat && (is_null($sourceCat->brecho_id) || (int) $sourceCat->brecho_id === 1)) {
+            return [$sourceCat->id, $sourceCat->name];
+        }
+
+        $maniaCats = $this->getTreeCategoriesList();
+        $normalize = function (?string $text): string {
+            $s = \Illuminate\Support\Str::ascii(mb_strtolower(trim((string) $text), 'UTF-8'));
+            return preg_replace('/\s+/', ' ', $s);
+        };
+
+        $catClean = $sourceCat ? $normalize($sourceCat->name) : '';
+        if ($sourceBrecho && $sourceBrecho->nome) {
+            $brechoAscii = $normalize($sourceBrecho->nome);
+            if ($brechoAscii !== '') {
+                $catClean = trim(str_replace($brechoAscii, '', $catClean));
+            }
+        }
+        $nomeClean = $normalize($item->nome_do_produto ?: '');
+        $combined = trim($catClean . ' ' . $nomeClean);
+
+        $isMasc = (bool) preg_match('/\b(masc|masculin[oa]?|homem)\b/', $combined);
+        $isMenino = (bool) preg_match('/\bmenino\b/', $combined);
+        $isInfantil = (bool) preg_match('/\b(infantil|menina|menino|kids|bebe|crianca)\b/', $combined);
+
+        $preferredRoot = 'feminino';
+        if ($isMenino) {
+            $preferredRoot = 'menino';
+        } elseif ($isInfantil) {
+            $preferredRoot = 'menina';
+        } elseif ($isMasc) {
+            $preferredRoot = 'masculino';
+        }
+
+        $findManiaCat = function (array $namePatterns, ?string $rootPref = null) use ($maniaCats, $normalize) {
+            $candidates = [];
+            foreach ($maniaCats as $cat) {
+                $cName = $normalize($cat['name']);
+                $cPath = $normalize($cat['path']);
+                foreach ($namePatterns as $prio => $pattern) {
+                    if (preg_match($pattern, $cName)) {
+                        $score = 100 - ($prio * 10);
+                        if ($rootPref && str_contains($cPath, $rootPref)) {
+                            $score += 30;
+                        } elseif (str_contains($cPath, 'feminino')) {
+                            $score += 5;
+                        }
+                        $candidates[] = ['cat' => $cat, 'score' => $score];
+                        break;
+                    }
+                }
+            }
+            if (empty($candidates)) {
+                return null;
+            }
+            usort($candidates, fn($a, $b) => $b['score'] <=> $a['score']);
+            return $candidates[0]['cat'];
+        };
+
+        // Regras de mapeamento inteligente (testa nome da categoria do parceiro e depois nome da peça)
+        $rules = [
+            ['/\bvestido\s+longo\b/', ['/^vestido\s+longo$/']],
+            ['/\bvestido\s+curto\b/', ['/^vestido\s+curto$/']],
+            ['/\bvestido\s+(midi|medio|retro)\b/', ['/^vestido\s+medio$/', '/^vestido/']],
+            ['/\bvestido\b/', ['/^vestido\s+curto$/', '/^vestido\s+medio$/', '/^vestido/']],
+            ['/\bmacaquinho\b/', ['/^macaquinho/']],
+            ['/\bmacacao\b/', ['/^macaco/']],
+            ['/\b(bermuda|bermudao|short|shorts)\b/', $isMasc ? ['/^bermudas$/', '/bermuda|short/'] : ['/shorts\/bermudas/', '/bermuda/']],
+            ['/\bcalca\b/', ['/^calcas$/', '/^calca$/']],
+            ['/\bpolo\b/', ['/^polos$/']],
+            ['/\b(camiseta|t-?shirt)\b/', ['/^camisetas?$/']],
+            ['/\bcamisa\b/', ['/^camisas?$/']],
+            ['/\b(blusa.*manga\s*longa|manga\s*longa)\b/', ['/^blusas?\s+manga\s+longa$/']],
+            ['/\bcropped\b/', ['/^cropped$/']],
+            ['/\bregata\b/', ['/^regatas$/']],
+            ['/\bblusa\b/', ['/^blusas?\s+manga\s+curta$/', '/^blusas$/']],
+            ['/\b(mini\s*saia|saia)\b/', ['/^saias$/']],
+            ['/\bjaqueta\b/', ['/^jaqueta$/']],
+            ['/\bblazer\b/', ['/^blazer$/']],
+            ['/\b(casaco|sueter|trico|cardiga|moletom|sobretudo)\b/', ['/^casacos$/']],
+            ['/\bcolete\b/', ['/^colete$/']],
+            ['/\b(kimono|quimon)/', ['/^kimono$/']],
+            ['/\b(xale|lenco|echarpe|cachecol)\b/', ['/^lencos$/']],
+            ['/\btenis\b/', ['/^tenis$/']],
+            ['/\bsandalia\b/', ['/^sandalias?$/']],
+            ['/\bbota\b/', ['/^botas$/']],
+            ['/\bscarpin\b/', ['/^scarpins$/']],
+            ['/\bsapatilha\b/', ['/^sapatilhas$/']],
+            ['/\bchinelo\b/', ['/^chinelo$/']],
+            ['/\b(calcado|calcados|sapato)\b/', ['/^sapato$/', '/^calcados$/']],
+            ['/\bmochila\b/', ['/^mochilas$/']],
+            ['/\bclutch\b/', ['/^clutches$/']],
+            ['/\bbolsa\b/', ['/^bolsas$/']],
+            ['/\b(bijuteria|brinco|colar|pulseira|anel)\b/', ['/^bijuterias$/']],
+            ['/\bcinto\b/', ['/^cintos$/']],
+            ['/\boculos\b/', ['/^oculos/']],
+            ['/\brelogio\b/', ['/^relogios?$/']],
+            ['/\bacessorio/', ['/^acessorios$/']],
+            ['/\blivro/', ['/^livros$/']],
+            ['/\bbrinquedo/', ['/^brinquedos$/']],
+            ['/\bpijama/', ['/^pijamas$/']],
+            ['/\bbody\b/', ['/^body$/']],
+            ['/\bconjunto\b/', ['/^conjuntos?$/']],
+            ['/\btop\b/', ['/^top$/']],
+        ];
+
+        // 1. Tenta primeiro pelo nome do produto (mais específico para categorias genéricas como "Freelancer Taco Balaio")
+        //    e pela categoria do parceiro
+        $searchTexts = array_values(array_filter([
+            ($catClean !== '' && !str_contains($catClean, 'freelancer')) ? $catClean : null,
+            $nomeClean,
+        ]));
+
+        foreach ($searchTexts as $txt) {
+            foreach ($rules as [$textRegex, $catRegexes]) {
+                if (preg_match($textRegex, $txt)) {
+                    $matched = $findManiaCat($catRegexes, $preferredRoot);
+                    if ($matched) {
+                        return [$matched['id'], $matched['path'] ?? $matched['name']];
+                    }
+                }
+            }
+        }
+
+        // 2. Se ainda não casou, mantém a categoria original do item caso exista no banco
+        if ($sourceCat) {
+            return [$sourceCat->id, $sourceCat->name];
+        }
+
+        return ['', ''];
     }
 }

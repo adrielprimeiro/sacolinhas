@@ -79,7 +79,8 @@ Route::post('/login', [LoginController::class, 'login']);
 Route::post('/logout', [LoginController::class, 'logout'])->name('logout');
 
 Route::get('/register', [\App\Http\Controllers\StoreQuickAuthController::class, 'showRegisterForm'])->name('register');
-Route::post('/register', [\App\Http\Controllers\StoreQuickAuthController::class, 'registerClient']);
+Route::post('/register', [\App\Http\Controllers\StoreQuickAuthController::class, 'registerClient'])
+    ->middleware('throttle:10,10');
 
 // Acesso rápido por WhatsApp (OTP) e login AJAX para a Loja Online
 Route::post('/loja/auth/solicitar-codigo', [\App\Http\Controllers\StoreQuickAuthController::class, 'requestWhatsAppCode'])
@@ -454,6 +455,7 @@ Route::middleware('auth')->group(function () {
 
         // ===== ADMIN AVALIAÇÕES (ENTRADA DE MERCADORIA) =====
         Route::get('avaliacoes/search-fornecedor-cliente', [\App\Http\Controllers\Admin\AvaliacaoController::class, 'searchFornecedorCliente'])->name('admin.avaliacoes.search-fornecedor-cliente');
+        Route::get('avaliacoes/import-item-qr', [\App\Http\Controllers\Admin\AvaliacaoController::class, 'importItemByQrCode'])->name('admin.avaliacoes.import-item-qr');
         Route::resource('avaliacoes', \App\Http\Controllers\Admin\AvaliacaoController::class)->parameters([
             'avaliacoes' => 'avaliacao'
         ])->names([
@@ -676,7 +678,8 @@ Route::get('admin/sacolinhas', [LiveController::class, 'showLiveBagsOverview'])-
 
 
 Route::get('/users/search', [App\Http\Controllers\LiveController::class, 'search']);
-Route::post('/users/quick-create', [App\Http\Controllers\LiveController::class, 'quickCreate']);
+Route::post('/users/quick-create', [App\Http\Controllers\LiveController::class, 'quickCreate'])
+    ->middleware(['auth', 'check.admin']);
 
 Route::post('admin/clientes/check-email', [ClienteController::class, 'checkEmail'])
     ->name('admin.clientes.check-email')
