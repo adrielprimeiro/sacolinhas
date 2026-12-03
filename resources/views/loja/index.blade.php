@@ -521,13 +521,13 @@
                         @endphp
 
                         <article class="group overflow-hidden rounded-2xl border bg-white shadow-xs hover:shadow-lg transition flex flex-col {{ $hasPromotion ? 'border-pink-300 ring-1 ring-pink-200' : 'border-zinc-200' }}">
-                            <a href="{{ route('loja.show', $item) }}" class="block relative aspect-[4/5] w-full overflow-hidden bg-zinc-100">
+                            <a href="{{ route('loja.show', $item) }}" class="block relative aspect-[2/3] w-full overflow-hidden bg-zinc-100">
                                 @if($publicUrl)
                                     <img src="{{ $publicUrl }}" alt="{{ $alt }}" loading="lazy"
-                                         class="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+                                         class="h-full w-full object-cover object-center transition duration-300 group-hover:scale-105" />
                                 @elseif($videoUrl)
-                                    <div class="relative w-full h-full bg-zinc-900 flex items-center justify-center">
-                                        <video src="{{ $videoUrl }}" class="h-full w-full object-cover" preload="metadata" muted playsinline></video>
+                                    <div class="relative w-full h-full bg-zinc-950 flex items-center justify-center">
+                                        <video src="{{ $videoUrl }}" class="h-full w-full object-contain" preload="metadata" muted playsinline></video>
                                         <div class="absolute inset-0 bg-black/25 flex items-center justify-center pointer-events-none">
                                             <div class="w-11 h-11 rounded-full bg-white/95 flex items-center justify-center shadow-lg">
                                                 <i class="fas fa-play text-zinc-900 text-sm ml-0.5"></i>

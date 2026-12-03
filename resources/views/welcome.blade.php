@@ -192,7 +192,7 @@
                             $hasVideo = $prod->medias && $prod->medias->contains('media_type', 'video');
                         @endphp
                         <article class="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-xs hover:shadow-lg transition flex flex-col group">
-                            <a href="{{ route('loja.show', $prod) }}" class="block relative w-full aspect-[4/5] bg-gray-100 overflow-hidden">
+                            <a href="{{ route('loja.show', $prod) }}" class="block relative w-full aspect-[2/3] bg-gray-100 overflow-hidden">
                                 @if($prodImg)
                                     <img src="{{ $prodImg }}" alt="{{ $prod->nome_do_produto }}" loading="lazy"
                                          class="w-full h-full object-cover group-hover:scale-105 transition duration-300">

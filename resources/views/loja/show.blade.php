@@ -160,33 +160,54 @@
                         $firstIsVideo = ($first?->media_type === 'video');
                         $firstAlt = $first?->alt_text ?? $item->nome_do_produto;
                     }
+                    $firstPosterRaw = ($firstIsVideo ? ($first?->thumbnail_url ?: $item->image) : $firstFull) ?: $item->image;
+                    $firstPosterUrl = $firstPosterRaw
+                        ? (str_starts_with($firstPosterRaw, 'http') ? $firstPosterRaw : \Illuminate\Support\Facades\Storage::url($firstPosterRaw))
+                        : '';
                     $catNames = $item->categorias->pluck('name')->filter()->implode(' • ');
                 @endphp
 
-                <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                    <!-- Galeria -->
-                    <section class="lg:col-span-7">
+                <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+                    <!-- Galeria (Formato otimizado para vídeo vertical 9:16 sem cortes e fotos completas) -->
+                    <section class="lg:col-span-6">
                         <div class="overflow-hidden rounded-3xl border border-zinc-200 bg-white shadow-sm">
-                            <div id="mainImageWrap" class="relative aspect-[4/5] w-full bg-zinc-900 flex items-center justify-center overflow-hidden">
+                            <div id="mainImageWrap"
+                                 class="relative w-full bg-zinc-950 flex items-center justify-center overflow-hidden {{ $firstIsVideo ? 'aspect-[9/16] max-h-[82vh] sm:aspect-auto sm:h-[min(82vh,760px)]' : 'aspect-[2/3] max-h-[80vh] sm:aspect-auto sm:h-[min(80vh,720px)]' }}">
+
+                                <!-- Fundo ambiente desfocado (elimina barras pretas duras em telas largas mantendo 100% do vídeo/foto visível) -->
+                                <img id="mediaAmbientBg"
+                                     src="{{ $firstPosterUrl }}"
+                                     alt=""
+                                     aria-hidden="true"
+                                     class="absolute inset-0 h-full w-full object-cover blur-2xl scale-110 opacity-40 pointer-events-none select-none {{ $firstPosterUrl ? '' : 'hidden' }}" />
+
                                 <img id="mainImage"
                                      src="{{ !$firstIsVideo && $firstFull ? $firstFull : '' }}"
                                      alt="{{ $firstAlt }}"
-                                     class="h-full w-full object-cover cursor-pointer select-none {{ $firstIsVideo || !$firstFull ? 'hidden' : '' }}" />
+                                     class="relative z-10 h-full w-full object-contain cursor-pointer select-none {{ $firstIsVideo || !$firstFull ? 'hidden' : '' }}" />
 
                                 <video id="mainVideo"
                                        src="{{ $firstIsVideo && $firstFull ? $firstFull : '' }}"
+                                       @if($firstIsVideo && $firstPosterUrl) poster="{{ $firstPosterUrl }}" @endif
                                        controls autoplay muted loop playsinline preload="metadata"
-                                       class="h-full w-full object-cover bg-zinc-900 {{ $firstIsVideo ? '' : 'hidden' }}"></video>
+                                       class="relative z-10 h-full w-full object-contain bg-transparent {{ $firstIsVideo ? '' : 'hidden' }}"></video>
+
+                                <!-- Botão rápido de som (topo esquerdo — longe das legendas na parte inferior) -->
+                                <button type="button" id="toggleVideoSoundBtn"
+                                        class="absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/75 hover:bg-black/90 border border-white/20 px-3 py-1.5 text-xs font-extrabold text-white backdrop-blur-sm shadow-lg transition cursor-pointer {{ $firstIsVideo ? '' : 'hidden' }}">
+                                    <i id="toggleVideoSoundIcon" class="fas fa-volume-mute text-pink-400"></i>
+                                    <span id="toggleVideoSoundLabel">Ativar som</span>
+                                </button>
 
                                 @if(!$firstFull)
-                                    <div class="flex h-full w-full items-center justify-center text-sm text-zinc-500 bg-zinc-100">
+                                    <div class="relative z-10 flex h-full w-full items-center justify-center text-sm text-zinc-500 bg-zinc-100">
                                         Sem imagem
                                     </div>
                                 @endif
 
                                 @if($hasPromotion)
                                     @php $percent = round(100 - ($item->final_price / $item->preco * 100)); @endphp
-                                    <span class="absolute right-4 bottom-4 z-10 rounded-full bg-red-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-lg">
+                                    <span class="absolute right-3 top-3 z-20 rounded-full bg-red-600 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-lg">
                                         -{{ $percent }}% OFF
                                     </span>
                                 @endif
@@ -200,20 +221,26 @@
                                                 $isVideo = ($m->media_type === 'video');
                                                 $rawUrl = $m->url;
                                                 $fullUrl = $rawUrl ? (str_starts_with($rawUrl, 'http') ? $rawUrl : \Illuminate\Support\Facades\Storage::url($rawUrl)) : null;
-                                                $thumbRaw = $m->thumbnail_url ?: ($isVideo ? null : $m->url);
+                                                $thumbRaw = $m->thumbnail_url ?: ($isVideo ? $item->image : $m->url);
                                                 $thumbUrl = $thumbRaw ? (str_starts_with($thumbRaw, 'http') ? $thumbRaw : \Illuminate\Support\Facades\Storage::url($thumbRaw)) : null;
                                             @endphp
                                             <button type="button"
                                                     class="thumb-btn relative overflow-hidden rounded-xl border border-zinc-200 bg-white hover:border-pink-400 transition {{ $index === 0 ? 'ring-2 ring-pink-600' : '' }}"
                                                     data-full="{{ $fullUrl }}"
+                                                    data-poster="{{ $thumbUrl ?: '' }}"
                                                     data-type="{{ $isVideo ? 'video' : 'image' }}"
                                                     data-index="{{ $index }}"
                                                     aria-label="{{ $isVideo ? 'Ver vídeo' : 'Ver foto' }}">
-                                                <div class="aspect-square w-full bg-zinc-100 relative flex items-center justify-center">
+                                                <div class="aspect-[3/4] w-full bg-zinc-900 relative flex items-center justify-center overflow-hidden">
                                                     @if($isVideo)
-                                                        <div class="w-full h-full bg-zinc-900 flex flex-col items-center justify-center text-white">
-                                                            <i class="fas fa-play text-pink-400 text-sm"></i>
-                                                            <span class="text-[9px] font-bold uppercase mt-1">Vídeo</span>
+                                                        @if($thumbUrl)
+                                                            <img src="{{ $thumbUrl }}" alt="Vídeo da peça" class="h-full w-full object-cover opacity-80" loading="lazy">
+                                                        @endif
+                                                        <div class="absolute inset-0 bg-black/35 flex flex-col items-center justify-center text-white">
+                                                            <span class="w-7 h-7 rounded-full bg-pink-600/95 flex items-center justify-center shadow">
+                                                                <i class="fas fa-play text-white text-[10px] ml-0.5"></i>
+                                                            </span>
+                                                            <span class="text-[9px] font-extrabold uppercase mt-1 drop-shadow">Vídeo</span>
                                                         </div>
                                                     @elseif($thumbUrl)
                                                         <img src="{{ $thumbUrl }}" alt="{{ $m->alt_text ?? 'Miniatura' }}" class="h-full w-full object-cover" loading="lazy">
@@ -230,7 +257,7 @@
                     </section>
 
                     <!-- Informações e Compra -->
-                    <aside class="lg:col-span-5">
+                    <aside class="lg:col-span-6">
                         <div class="rounded-3xl border border-zinc-200 bg-white p-5 sm:p-6 shadow-sm sticky top-20">
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-extrabold text-emerald-800">
@@ -382,7 +409,7 @@
                             @endphp
                             <a href="{{ route('loja.show', $rel) }}"
                                class="group overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs hover:shadow-md transition flex flex-col">
-                                <div class="relative aspect-[4/5] w-full bg-zinc-100 overflow-hidden">
+                                <div class="relative aspect-[2/3] w-full bg-zinc-100 overflow-hidden">
                                     @if($rUrl)
                                         <img src="{{ $rUrl }}" alt="{{ $rel->nome_do_produto }}" loading="lazy"
                                              class="h-full w-full object-cover group-hover:scale-105 transition duration-300">
@@ -550,13 +577,55 @@ document.addEventListener('DOMContentLoaded', () => {
     const mainImage = document.getElementById('mainImage');
     const mainVideo = document.getElementById('mainVideo');
     const mainWrap = document.getElementById('mainImageWrap');
+    const mediaAmbientBg = document.getElementById('mediaAmbientBg');
+    const soundBtn = document.getElementById('toggleVideoSoundBtn');
+    const soundIcon = document.getElementById('toggleVideoSoundIcon');
+    const soundLabel = document.getElementById('toggleVideoSoundLabel');
     const thumbButtons = Array.from(document.querySelectorAll('.thumb-btn'));
     const mediaList = thumbButtons.map((btn) => ({
         url: btn.getAttribute('data-full'),
+        poster: btn.getAttribute('data-poster') || '',
         type: btn.getAttribute('data-type') || 'image'
     })).filter(m => !!m.url);
 
     let currentMediaIndex = 0;
+
+    function syncVideoSoundUI() {
+        if (!soundBtn || !mainVideo) return;
+        const isMuted = mainVideo.muted || mainVideo.volume === 0;
+        if (soundIcon) {
+            soundIcon.className = isMuted ? 'fas fa-volume-mute text-pink-400' : 'fas fa-volume-up text-emerald-400';
+        }
+        if (soundLabel) {
+            soundLabel.textContent = isMuted ? 'Ativar som' : 'Som ligado';
+        }
+    }
+
+    function applyStageAspect(isVideo, isLandscape = false) {
+        if (!mainWrap) return;
+        mainWrap.classList.remove(
+            'aspect-[9/16]', 'aspect-[2/3]', 'aspect-video',
+            'max-h-[82vh]', 'max-h-[80vh]',
+            'sm:aspect-auto', 'sm:h-[min(82vh,760px)]', 'sm:h-[min(80vh,720px)]'
+        );
+        if (isVideo && isLandscape) {
+            mainWrap.classList.add('aspect-video');
+        } else if (isVideo) {
+            mainWrap.classList.add('aspect-[9/16]', 'max-h-[82vh]', 'sm:aspect-auto', 'sm:h-[min(82vh,760px)]');
+        } else {
+            mainWrap.classList.add('aspect-[2/3]', 'max-h-[80vh]', 'sm:aspect-auto', 'sm:h-[min(80vh,720px)]');
+        }
+    }
+
+    function updateAmbientBackdrop(srcUrl) {
+        if (!mediaAmbientBg) return;
+        if (srcUrl) {
+            mediaAmbientBg.setAttribute('src', srcUrl);
+            mediaAmbientBg.classList.remove('hidden');
+        } else {
+            mediaAmbientBg.classList.add('hidden');
+        }
+    }
 
     function getCsrfToken() {
         return document.querySelector('meta[name="csrf-token"]')?.content || '';
@@ -584,13 +653,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (media.type === 'video') {
             if (mainImage) mainImage.classList.add('hidden');
+            if (soundBtn) soundBtn.classList.remove('hidden');
+            updateAmbientBackdrop(media.poster || '');
+            applyStageAspect(true, false);
             if (mainVideo) {
                 mainVideo.classList.remove('hidden');
+                if (media.poster) mainVideo.setAttribute('poster', media.poster);
                 if (mainVideo.getAttribute('src') !== media.url) {
                     mainVideo.setAttribute('src', media.url);
                     mainVideo.load();
                 }
                 mainVideo.muted = true;
+                syncVideoSoundUI();
                 mainVideo.play().catch(() => {});
             }
         } else {
@@ -598,6 +672,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 mainVideo.pause();
                 mainVideo.classList.add('hidden');
             }
+            if (soundBtn) soundBtn.classList.add('hidden');
+            updateAmbientBackdrop(media.url);
+            applyStageAspect(false, false);
             if (mainImage) {
                 mainImage.classList.remove('hidden');
                 mainImage.setAttribute('src', media.url);
@@ -617,6 +694,20 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    if (soundBtn && mainVideo) {
+        soundBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            mainVideo.muted = !mainVideo.muted;
+            if (!mainVideo.muted && mainVideo.volume === 0) {
+                mainVideo.volume = 1;
+            }
+            if (mainVideo.paused) {
+                mainVideo.play().catch(() => {});
+            }
+            syncVideoSoundUI();
+        });
+    }
+
     if (mainWrap && mediaList.length > 1) {
         let touchStartX = 0;
         mainWrap.addEventListener('touchstart', (e) => { touchStartX = e.changedTouches[0].clientX; }, { passive: true });
@@ -631,16 +722,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (mainVideo) {
         mainVideo.addEventListener('loadedmetadata', () => {
-            if (mainVideo.videoWidth > mainVideo.videoHeight) {
-                mainVideo.classList.remove('object-cover');
-                mainVideo.classList.add('object-contain');
-            } else {
-                mainVideo.classList.remove('object-contain');
-                mainVideo.classList.add('object-cover');
-            }
+            // Sempre object-contain para nunca cortar topo nem legendas na base; adapta o palco ao formato real do vídeo
+            mainVideo.classList.remove('object-cover');
+            mainVideo.classList.add('object-contain');
+            const isLandscape = mainVideo.videoWidth > mainVideo.videoHeight;
+            applyStageAspect(true, isLandscape);
         });
+        mainVideo.addEventListener('volumechange', syncVideoSoundUI);
         if (!mainVideo.classList.contains('hidden')) {
             mainVideo.muted = true;
+            syncVideoSoundUI();
             mainVideo.play().catch(() => {});
         }
     }

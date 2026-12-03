@@ -2892,7 +2892,7 @@ PROMPT;
                             $escapedSrt = str_replace(':', '\\:', $escapedSrt);
                             $subbedPath = $outputDir . '/subbed_' . time() . '_' . uniqid() . '.mp4';
                             $subtitleFilter = sprintf(
-                                "-vf \"subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=26,Alignment=2'\"",
+                                "-vf \"subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=42,Alignment=2'\"",
                                 $escapedSrt
                             );
                             $cmdSub = sprintf(
@@ -2947,7 +2947,7 @@ PROMPT;
                     $escapedSrt = str_replace('\\', '/', $srtFile);
                     $escapedSrt = str_replace(':', '\\:', $escapedSrt);
                     $filterComplex = sprintf(
-                        "-filter_complex \"[0:v][2:v]overlay=0:0[v1];[v1]subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=26,Alignment=2'[v]\" -map \"[v]\" -map 1:a",
+                        "-filter_complex \"[0:v][2:v]overlay=0:0[v1];[v1]subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=42,Alignment=2'[v]\" -map \"[v]\" -map 1:a",
                         $escapedSrt
                     );
                     $cmd = sprintf(
@@ -2984,7 +2984,7 @@ PROMPT;
                     $escapedSrt = str_replace('\\', '/', $srtFile);
                     $escapedSrt = str_replace(':', '\\:', $escapedSrt);
                     $subtitleFilter = sprintf(
-                        "-vf \"subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=26,Alignment=2'\"",
+                        "-vf \"subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=42,Alignment=2'\"",
                         $escapedSrt
                     );
                     $cmd = sprintf(
@@ -3027,7 +3027,7 @@ PROMPT;
                     $escapedSrt = str_replace('\\', '/', $srtFile);
                     $escapedSrt = str_replace(':', '\\:', $escapedSrt);
                     $filterComplex = sprintf(
-                        "-filter_complex \"[0:v][1:v]overlay=0:0[v1];[v1]subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=26,Alignment=2'[v]\" -map \"[v]\" -map 0:a?",
+                        "-filter_complex \"[0:v][1:v]overlay=0:0[v1];[v1]subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=42,Alignment=2'[v]\" -map \"[v]\" -map 0:a?",
                         $escapedSrt
                     );
                     $cmd = sprintf(
@@ -3058,7 +3058,7 @@ PROMPT;
                     $escapedSrt = str_replace('\\', '/', $srtFile);
                     $escapedSrt = str_replace(':', '\\:', $escapedSrt);
                     $subtitleFilter = sprintf(
-                        "-vf \"subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=26,Alignment=2'\"",
+                        "-vf \"subtitles='%s':force_style='FontName=Arial,FontSize=12,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.2,Shadow=1.0,MarginV=42,Alignment=2'\"",
                         $escapedSrt
                     );
                     $cmd = sprintf(
