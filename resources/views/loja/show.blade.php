@@ -167,30 +167,26 @@
                     $catNames = $item->categorias->pluck('name')->filter()->implode(' • ');
                 @endphp
 
-                <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-                    <!-- Galeria (Formato otimizado para vídeo vertical 9:16 sem cortes e fotos completas) -->
-                    <section class="lg:col-span-6">
-                        <div class="overflow-hidden rounded-3xl border border-zinc-200 bg-white shadow-sm">
+                <div class="mx-auto max-w-5xl grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+                    <!-- Galeria (Card se ajusta exatamente à proporção real do vídeo/foto — sem faixas pretas e sem cortes!) -->
+                    <section class="lg:col-span-5 flex justify-center">
+                        <div id="galleryCard"
+                             class="w-full overflow-hidden rounded-3xl border border-zinc-200 bg-white shadow-sm transition-[max-width] duration-200"
+                             style="max-width: min(100%, calc(min(82vh, 760px) * {{ $firstIsVideo ? '0.5625' : '0.75' }}));">
                             <div id="mainImageWrap"
-                                 class="relative w-full bg-zinc-950 flex items-center justify-center overflow-hidden {{ $firstIsVideo ? 'aspect-[9/16] max-h-[82vh] sm:aspect-auto sm:h-[min(82vh,760px)]' : 'aspect-[2/3] max-h-[80vh] sm:aspect-auto sm:h-[min(80vh,720px)]' }}">
-
-                                <!-- Fundo ambiente desfocado (elimina barras pretas duras em telas largas mantendo 100% do vídeo/foto visível) -->
-                                <img id="mediaAmbientBg"
-                                     src="{{ $firstPosterUrl }}"
-                                     alt=""
-                                     aria-hidden="true"
-                                     class="absolute inset-0 h-full w-full object-cover blur-2xl scale-110 opacity-40 pointer-events-none select-none {{ $firstPosterUrl ? '' : 'hidden' }}" />
+                                 class="relative w-full bg-zinc-950 flex items-center justify-center overflow-hidden"
+                                 style="aspect-ratio: {{ $firstIsVideo ? '9 / 16' : '3 / 4' }};">
 
                                 <img id="mainImage"
                                      src="{{ !$firstIsVideo && $firstFull ? $firstFull : '' }}"
                                      alt="{{ $firstAlt }}"
-                                     class="relative z-10 h-full w-full object-contain cursor-pointer select-none {{ $firstIsVideo || !$firstFull ? 'hidden' : '' }}" />
+                                     class="h-full w-full object-contain cursor-pointer select-none {{ $firstIsVideo || !$firstFull ? 'hidden' : '' }}" />
 
                                 <video id="mainVideo"
                                        src="{{ $firstIsVideo && $firstFull ? $firstFull : '' }}"
                                        @if($firstIsVideo && $firstPosterUrl) poster="{{ $firstPosterUrl }}" @endif
                                        controls autoplay muted loop playsinline preload="metadata"
-                                       class="relative z-10 h-full w-full object-contain bg-transparent {{ $firstIsVideo ? '' : 'hidden' }}"></video>
+                                       class="h-full w-full object-contain bg-black {{ $firstIsVideo ? '' : 'hidden' }}"></video>
 
                                 <!-- Botão rápido de som (topo esquerdo — longe das legendas na parte inferior) -->
                                 <button type="button" id="toggleVideoSoundBtn"
@@ -214,8 +210,8 @@
                             </div>
 
                             @if($medias->count() > 1)
-                                <div class="border-t border-zinc-100 p-3.5">
-                                    <div class="grid grid-cols-5 gap-2.5 sm:grid-cols-6">
+                                <div class="border-t border-zinc-100 p-3">
+                                    <div class="grid grid-cols-5 gap-2">
                                         @foreach($medias as $index => $m)
                                             @php
                                                 $isVideo = ($m->media_type === 'video');
@@ -257,7 +253,7 @@
                     </section>
 
                     <!-- Informações e Compra -->
-                    <aside class="lg:col-span-6">
+                    <aside class="lg:col-span-7">
                         <div class="rounded-3xl border border-zinc-200 bg-white p-5 sm:p-6 shadow-sm sticky top-20">
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-extrabold text-emerald-800">
@@ -577,7 +573,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const mainImage = document.getElementById('mainImage');
     const mainVideo = document.getElementById('mainVideo');
     const mainWrap = document.getElementById('mainImageWrap');
-    const mediaAmbientBg = document.getElementById('mediaAmbientBg');
+    const galleryCard = document.getElementById('galleryCard');
     const soundBtn = document.getElementById('toggleVideoSoundBtn');
     const soundIcon = document.getElementById('toggleVideoSoundIcon');
     const soundLabel = document.getElementById('toggleVideoSoundLabel');
@@ -601,30 +597,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function applyStageAspect(isVideo, isLandscape = false) {
-        if (!mainWrap) return;
-        mainWrap.classList.remove(
-            'aspect-[9/16]', 'aspect-[2/3]', 'aspect-video',
-            'max-h-[82vh]', 'max-h-[80vh]',
-            'sm:aspect-auto', 'sm:h-[min(82vh,760px)]', 'sm:h-[min(80vh,720px)]'
-        );
-        if (isVideo && isLandscape) {
-            mainWrap.classList.add('aspect-video');
-        } else if (isVideo) {
-            mainWrap.classList.add('aspect-[9/16]', 'max-h-[82vh]', 'sm:aspect-auto', 'sm:h-[min(82vh,760px)]');
-        } else {
-            mainWrap.classList.add('aspect-[2/3]', 'max-h-[80vh]', 'sm:aspect-auto', 'sm:h-[min(80vh,720px)]');
-        }
-    }
-
-    function updateAmbientBackdrop(srcUrl) {
-        if (!mediaAmbientBg) return;
-        if (srcUrl) {
-            mediaAmbientBg.setAttribute('src', srcUrl);
-            mediaAmbientBg.classList.remove('hidden');
-        } else {
-            mediaAmbientBg.classList.add('hidden');
-        }
+    function fitCardToRatio(w, h) {
+        if (!galleryCard || !mainWrap || !w || !h) return;
+        const ratio = Math.max(0.45, Math.min(2.2, w / h));
+        mainWrap.style.aspectRatio = `${w} / ${h}`;
+        galleryCard.style.maxWidth = `min(100%, calc(min(82vh, 760px) * ${ratio.toFixed(4)}))`;
     }
 
     function getCsrfToken() {
@@ -654,14 +631,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (media.type === 'video') {
             if (mainImage) mainImage.classList.add('hidden');
             if (soundBtn) soundBtn.classList.remove('hidden');
-            updateAmbientBackdrop(media.poster || '');
-            applyStageAspect(true, false);
+            fitCardToRatio(9, 16);
             if (mainVideo) {
                 mainVideo.classList.remove('hidden');
                 if (media.poster) mainVideo.setAttribute('poster', media.poster);
                 if (mainVideo.getAttribute('src') !== media.url) {
                     mainVideo.setAttribute('src', media.url);
                     mainVideo.load();
+                } else if (mainVideo.videoWidth && mainVideo.videoHeight) {
+                    fitCardToRatio(mainVideo.videoWidth, mainVideo.videoHeight);
                 }
                 mainVideo.muted = true;
                 syncVideoSoundUI();
@@ -673,11 +651,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 mainVideo.classList.add('hidden');
             }
             if (soundBtn) soundBtn.classList.add('hidden');
-            updateAmbientBackdrop(media.url);
-            applyStageAspect(false, false);
             if (mainImage) {
                 mainImage.classList.remove('hidden');
                 mainImage.setAttribute('src', media.url);
+                if (mainImage.complete && mainImage.naturalWidth && mainImage.naturalHeight) {
+                    fitCardToRatio(mainImage.naturalWidth, mainImage.naturalHeight);
+                } else {
+                    fitCardToRatio(3, 4);
+                }
             }
         }
 
@@ -689,6 +670,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     thumbButtons.forEach((btn, idx) => btn.addEventListener('click', () => setMainMediaByIndex(idx)));
     if (mainImage) {
+        mainImage.addEventListener('load', () => {
+            if (!mainImage.classList.contains('hidden') && mainImage.naturalWidth && mainImage.naturalHeight) {
+                fitCardToRatio(mainImage.naturalWidth, mainImage.naturalHeight);
+            }
+        });
+        if (!mainImage.classList.contains('hidden') && mainImage.complete && mainImage.naturalWidth && mainImage.naturalHeight) {
+            fitCardToRatio(mainImage.naturalWidth, mainImage.naturalHeight);
+        }
         mainImage.addEventListener('click', () => {
             if (mediaList.length > 1) setMainMediaByIndex((currentMediaIndex + 1) % mediaList.length);
         });
@@ -722,16 +711,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (mainVideo) {
         mainVideo.addEventListener('loadedmetadata', () => {
-            // Sempre object-contain para nunca cortar topo nem legendas na base; adapta o palco ao formato real do vídeo
-            mainVideo.classList.remove('object-cover');
-            mainVideo.classList.add('object-contain');
-            const isLandscape = mainVideo.videoWidth > mainVideo.videoHeight;
-            applyStageAspect(true, isLandscape);
+            if (mainVideo.videoWidth && mainVideo.videoHeight) {
+                fitCardToRatio(mainVideo.videoWidth, mainVideo.videoHeight);
+            }
         });
         mainVideo.addEventListener('volumechange', syncVideoSoundUI);
         if (!mainVideo.classList.contains('hidden')) {
             mainVideo.muted = true;
             syncVideoSoundUI();
+            if (mainVideo.readyState >= 1 && mainVideo.videoWidth && mainVideo.videoHeight) {
+                fitCardToRatio(mainVideo.videoWidth, mainVideo.videoHeight);
+            }
             mainVideo.play().catch(() => {});
         }
     }
