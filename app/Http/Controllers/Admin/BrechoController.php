@@ -289,15 +289,15 @@ class BrechoController extends Controller
             return in_array($i->status, ['disponivel', 'estoque']) && !in_array($i->id, $itemIdsEmSacolinha);
         })->count();
 
+        $comissaoPct = !is_null($brecho->comissao_porcentagem) ? (float) $brecho->comissao_porcentagem : 20.00;
+        $taxaPecaUnit = !is_null($brecho->taxa_cadastro_peca) ? (float) $brecho->taxa_cadastro_peca : 0.00;
+
         $valorBrutoTotal = (float) $allItems->sum('preco');
         $itensVendidos = $allItems->where('status', 'vendido');
         $valorBrutoVendido = (float) $itensVendidos->sum('preco');
-        $valorRepasseVendido = (float) $itensVendidos->sum('custo');
-        $comissaoManiaVendido = max(0, $valorBrutoVendido - $valorRepasseVendido);
-
-        // Taxa de cadastro retida
-        $taxaPecaUnit = (float) ($brecho->taxa_cadastro_peca ?: 1.80);
-        $taxaCadastroTotal = $totalPecas * $taxaPecaUnit;
+        $comissaoManiaVendido = round($valorBrutoVendido * ($comissaoPct / 100.00), 2);
+        $taxaCadastroTotal = round($totalPecas * $taxaPecaUnit, 2);
+        $valorRepasseVendido = round($valorBrutoVendido - $comissaoManiaVendido - $taxaCadastroTotal, 2);
 
         // 4. Extrato da Carteira do Parceiro (Conta Corrente)
         $carteiraMovimentacoes = collect();
@@ -472,14 +472,15 @@ class BrechoController extends Controller
             return in_array($i->status, ['disponivel', 'estoque']) && !in_array($i->id, $itemIdsEmSacolinha);
         })->count();
 
+        $comissaoPct = !is_null($brecho->comissao_porcentagem) ? (float) $brecho->comissao_porcentagem : 20.00;
+        $taxaPecaUnit = !is_null($brecho->taxa_cadastro_peca) ? (float) $brecho->taxa_cadastro_peca : 0.00;
+
         $valorBrutoTotal = (float) $allItems->sum('preco');
         $itensVendidos = $allItems->where('status', 'vendido');
         $valorBrutoVendido = (float) $itensVendidos->sum('preco');
-        $valorRepasseVendido = (float) $itensVendidos->sum('custo');
-        $comissaoManiaVendido = max(0, $valorBrutoVendido - $valorRepasseVendido);
-
-        $taxaPecaUnit = (float) ($brecho->taxa_cadastro_peca ?: 1.80);
-        $taxaCadastroTotal = $totalPecas * $taxaPecaUnit;
+        $comissaoManiaVendido = round($valorBrutoVendido * ($comissaoPct / 100.00), 2);
+        $taxaCadastroTotal = round($totalPecas * $taxaPecaUnit, 2);
+        $valorRepasseVendido = round($valorBrutoVendido - $comissaoManiaVendido - $taxaCadastroTotal, 2);
 
         // 4. Extrato da Carteira do Parceiro
         $carteiraMovimentacoes = collect();
@@ -746,7 +747,7 @@ class BrechoController extends Controller
             if (!empty($brecho->prefixo_codigo)) {
                 $q->orWhere('codigo', 'like', $brecho->prefixo_codigo . '-%');
             }
-        })->get(['id', 'codigo', 'nome_do_produto', 'preco', 'custo', 'status', 'localizacao', 'observacao']);
+        })->get(['id', 'codigo', 'nome_do_produto', 'preco', 'custo', 'status', 'localizacao']);
 
         $itemIdsEmSacolinha = DB::table('sacolinhas')
             ->whereIn('item_id', $allItems->pluck('id'))

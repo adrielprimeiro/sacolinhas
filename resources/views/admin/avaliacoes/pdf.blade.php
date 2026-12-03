@@ -326,9 +326,9 @@
                 return $it->item && $it->item->status === 'devolvido';
             })->count();
             $qtdEstoque = max(0, $qtdTotal - $qtdVendidas - $qtdDevolvidas);
-            $comissaoManiaVendas = $totalVendaSacolinhas * ($comissaoPct / 100.00);
-            $taxaCadTotal = (float) ($avaliacao->taxa_cadastro_peca ?: 0.00) * $qtdTotal;
-            $repasseFinalVendas = max(0, $totalVendaSacolinhas - $comissaoManiaVendas);
+            $comissaoManiaVendas = round($totalVendaSacolinhas * ($comissaoPct / 100.00), 2);
+            $taxaCadTotal = round((float) ($avaliacao->taxa_cadastro_peca ?: 0.00) * $qtdTotal, 2);
+            $repasseFinalVendas = round($totalVendaSacolinhas - $comissaoManiaVendas - $taxaCadTotal, 2);
         @endphp
         <table style="width: 100%; margin-top: 15px; margin-bottom: 20px; border-collapse: collapse;">
             <tr>
@@ -377,7 +377,7 @@
                             </tr>
                             <tr>
                                 <th style="padding: 2px 4px;">Taxa Cadastro ({{ $qtdTotal }} peças):</th>
-                                <td style="color: #dc2626; padding: 2px 4px;">R$ {{ number_format($taxaCadTotal, 2, ',', '.') }}</td>
+                                <td style="color: {{ $taxaCadTotal > 0 ? '#dc2626' : '#6b7280' }}; padding: 2px 4px;">{{ $taxaCadTotal > 0 ? '- ' : '' }}R$ {{ number_format($taxaCadTotal, 2, ',', '.') }}</td>
                             </tr>
                             <tr>
                                 <th style="padding: 2px 4px;">Comissão Mania ({{ number_format($comissaoPct, 1, ',', '.') }}%):</th>
@@ -385,7 +385,7 @@
                             </tr>
                             <tr class="grand-total">
                                 <th style="font-size: 12px; font-weight: bold; color: #1e1b4b; padding-top: 5px;">Valor do Repasse (Vendas):</th>
-                                <td style="color: #047857; font-size: 14px; font-weight: 800; padding-top: 5px;">R$ {{ number_format($repasseFinalVendas, 2, ',', '.') }}</td>
+                                <td style="color: {{ $repasseFinalVendas < 0 ? '#dc2626' : '#047857' }}; font-size: 14px; font-weight: 800; padding-top: 5px;">{{ $repasseFinalVendas < 0 ? '- ' : '' }}R$ {{ number_format(abs($repasseFinalVendas), 2, ',', '.') }}</td>
                             </tr>
                             <tr>
                                 <td colspan="2" style="font-size: 8px; color: #6b7280; text-align: right; padding-top: 3px;">

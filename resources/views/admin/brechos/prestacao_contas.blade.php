@@ -122,7 +122,7 @@
             <div>
                 <span class="text-gray-500 block">Taxa de Cadastro / Peça:</span>
                 <span class="font-bold text-gray-900 mt-0.5 block">
-                    R$ {{ number_format((float)($brecho->taxa_cadastro_peca ?: 1.80), 2, ',', '.') }}
+                    R$ {{ number_format(!is_null($brecho->taxa_cadastro_peca) ? (float)$brecho->taxa_cadastro_peca : 0.00, 2, ',', '.') }}
                 </span>
             </div>
         </div>
@@ -179,12 +179,20 @@
             <div class="text-xs uppercase font-bold text-gray-500 tracking-wider flex items-center gap-1.5 mb-1">
                 <i class="fas fa-coins text-amber-600"></i> Repasse Líquido Gerado
             </div>
-            <div class="text-2xl font-black text-emerald-700 mt-1">
-                R$ {{ number_format($valorRepasseVendido, 2, ',', '.') }}
+            <div class="text-2xl font-black {{ $valorRepasseVendido < 0 ? 'text-red-700' : 'text-emerald-700' }} mt-1">
+                {{ $valorRepasseVendido < 0 ? '- ' : '' }}R$ {{ number_format(abs($valorRepasseVendido), 2, ',', '.') }}
             </div>
-            <div class="mt-2 text-xs text-gray-500 flex items-center gap-1">
-                <span>Comissão retida Mania:</span>
-                <strong class="text-gray-800">R$ {{ number_format($comissaoManiaVendido, 2, ',', '.') }}</strong>
+            <div class="mt-2 text-xs text-gray-500 space-y-0.5">
+                <div class="flex items-center justify-between gap-1">
+                    <span>Comissão retida Mania:</span>
+                    <strong class="text-red-700">- R$ {{ number_format($comissaoManiaVendido, 2, ',', '.') }}</strong>
+                </div>
+                @if (($taxaCadastroTotal ?? 0) > 0)
+                <div class="flex items-center justify-between gap-1">
+                    <span>Taxa Cadastro ({{ $totalPecas }} pcs):</span>
+                    <strong class="text-red-700">- R$ {{ number_format($taxaCadastroTotal, 2, ',', '.') }}</strong>
+                </div>
+                @endif
             </div>
         </div>
 

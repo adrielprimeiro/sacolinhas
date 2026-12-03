@@ -214,7 +214,7 @@
                     <h3>Condições Comerciais & Saldo</h3>
                     <strong>Prefixo SKU:</strong> {{ $brecho->prefixo_codigo ?: 'PAR' }}<br>
                     <strong>Comissão da Mania:</strong> {{ number_format((float)($brecho->comissao_porcentagem ?: 20), 1, ',', '.') }}% sobre a venda<br>
-                    <strong>Taxa Cadastro / Peça:</strong> R$ {{ number_format((float)($brecho->taxa_cadastro_peca ?: 1.80), 2, ',', '.') }}<br>
+                    <strong>Taxa Cadastro / Peça:</strong> R$ {{ number_format(!is_null($brecho->taxa_cadastro_peca) ? (float)$brecho->taxa_cadastro_peca : 0.00, 2, ',', '.') }}<br>
                     <strong>Saldo Atual na Carteira:</strong> <span style="font-weight: bold; color: {{ $saldoCarteira > 0 ? '#047857' : ($saldoCarteira < 0 ? '#dc2626' : '#111827') }};">R$ {{ number_format($saldoCarteira, 2, ',', '.') }}</span><br>
                     <strong>Total Já Repassado (Pix):</strong> R$ {{ number_format($totalRepassadoPago, 2, ',', '.') }}
                 </div>
@@ -250,10 +250,10 @@
                 </div>
             </td>
             <td style="padding-right: 0;">
-                <div class="kpi-card" style="border-top: 3px solid #047857;">
+                <div class="kpi-card" style="border-top: 3px solid {{ $valorRepasseVendido < 0 ? '#dc2626' : '#047857' }};">
                     <div class="kpi-title">Repasse pelas Vendas</div>
-                    <div class="kpi-value" style="color: #047857;">
-                        R$ {{ number_format($valorRepasseVendido, 2, ',', '.') }}
+                    <div class="kpi-value" style="color: {{ $valorRepasseVendido < 0 ? '#dc2626' : '#047857' }};">
+                        {{ $valorRepasseVendido < 0 ? '- ' : '' }}R$ {{ number_format(abs($valorRepasseVendido), 2, ',', '.') }}
                     </div>
                 </div>
             </td>
@@ -346,12 +346,12 @@
             @if ($taxaCadastroTotal > 0)
             <tr>
                 <th>Taxa Cadastro ({{ $totalPecas }} peças):</th>
-                <td style="color: #6b7280;">R$ {{ number_format($taxaCadastroTotal, 2, ',', '.') }}</td>
+                <td style="color: #dc2626;">- R$ {{ number_format($taxaCadastroTotal, 2, ',', '.') }}</td>
             </tr>
             @endif
             <tr>
                 <th>Repasse Líquido pelas Vendas:</th>
-                <td style="color: #047857;">R$ {{ number_format($valorRepasseVendido, 2, ',', '.') }}</td>
+                <td style="color: {{ $valorRepasseVendido < 0 ? '#dc2626' : '#047857' }};">{{ $valorRepasseVendido < 0 ? '- ' : '' }}R$ {{ number_format(abs($valorRepasseVendido), 2, ',', '.') }}</td>
             </tr>
             <tr>
                 <th>Repasses Já Pagos (Pix):</th>
