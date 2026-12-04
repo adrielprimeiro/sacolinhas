@@ -68,10 +68,23 @@ class CancelarPedidosPortalExpiradosCommand extends Command
                 foreach ($itensPedido as $ip) {
                     $itemIds[] = $ip->item_id;
 
+                    // Se já existe um registro aberto na sacolinha para este item, não duplicar
+                    $jaAberta = DB::table('sacolinhas')
+                        ->where('user_id', $pedido->user_id)
+                        ->where('item_id', $ip->item_id)
+                        ->where('status', '!=', 'pedido')
+                        ->exists();
+
+                    if ($jaAberta) {
+                        continue;
+                    }
+
                     // Tenta encontrar registro da sacolinha vinculado
                     $sacola = DB::table('sacolinhas')
                         ->where('user_id', $pedido->user_id)
                         ->where('item_id', $ip->item_id)
+                        ->where('status', 'pedido')
+                        ->orderByRaw('CASE WHEN obs = ? THEN 0 ELSE 1 END', ['Pedido ' . $pedido->numero_pedido])
                         ->orderByDesc('id')
                         ->first();
 
@@ -86,6 +99,7 @@ class CancelarPedidosPortalExpiradosCommand extends Command
                     } else {
                         DB::table('sacolinhas')->insert([
                             'user_id'    => $pedido->user_id,
+                            'brecho_id'  => $pedido->brecho_id ?? 1,
                             'item_id'    => $ip->item_id,
                             'quantity'   => $ip->quantidade ?? 1,
                             'price'      => $ip->preco_unitario,

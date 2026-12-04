@@ -37,10 +37,12 @@ class CheckoutController extends Controller
             return DB::transaction(function () use ($request) {
                 $user = auth()->user();
 
-                // 1. Obter itens da sacolinha e validar brechó de origem
+                // 1. Obter itens da sacolinha e validar brechó de origem (lockForUpdate evita duplo clique)
                 $itensSacolinha = DB::table('sacolinhas')
                     ->whereIn('id', $request->itens)
                     ->where('user_id', $user->id)
+                    ->where('status', '!=', 'pedido')
+                    ->lockForUpdate()
                     ->get();
 
                 if ($itensSacolinha->isEmpty()) {
@@ -127,6 +129,14 @@ class CheckoutController extends Controller
                         'obs' => 'Pedido ' . $pedido->numero_pedido,
                         'updated_at' => now()
                     ]);
+
+                    // Remover eventuais registros duplicados abertos do mesmo item na sacolinha do cliente
+                    DB::table('sacolinhas')
+                        ->where('user_id', $user->id)
+                        ->where('item_id', $sacola->item_id)
+                        ->where('id', '!=', $sacola->id)
+                        ->where('status', '!=', 'pedido')
+                        ->delete();
                 }
 
                 // Recarregar o pedido do banco para obter o valor_total atualizado pelo trigger e disparar o PedidoObserver com os dados finais corretos
@@ -251,6 +261,7 @@ class CheckoutController extends Controller
                 $pedido = DB::table('pedidos')
                     ->where('id', $pedidoId)
                     ->where('user_id', auth()->id())
+                    ->lockForUpdate()
                     ->first();
 
                 if (!$pedido || $pedido->status_pedido !== 'pendente') {
@@ -260,12 +271,23 @@ class CheckoutController extends Controller
                 $itensPedido = DB::table('items_pedido')->where('pedido_id', $pedidoId)->get();
 
                 foreach ($itensPedido as $itemPedido) {
-                    // Tenta encontrar o registro de sacolinha correspondente com status 'pedido'
-                    // e reverter o status para 'pendente' ou 'live'
+                    // Se o item já estiver aberto na sacolinha do usuário, não duplicar
+                    $alreadyOpen = DB::table('sacolinhas')
+                        ->where('user_id', auth()->id())
+                        ->where('item_id', $itemPedido->item_id)
+                        ->where('status', '!=', 'pedido')
+                        ->exists();
+
+                    if ($alreadyOpen) {
+                        continue;
+                    }
+
+                    // Tenta encontrar o registro de sacolinha vinculado a este pedido primeiro, ou o último com status 'pedido'
                     $existsInSacolinha = DB::table('sacolinhas')
                         ->where('user_id', auth()->id())
                         ->where('item_id', $itemPedido->item_id)
                         ->where('status', 'pedido')
+                        ->orderByRaw('CASE WHEN obs = ? THEN 0 ELSE 1 END', ['Pedido ' . $pedido->numero_pedido])
                         ->orderByDesc('id')
                         ->first();
 
