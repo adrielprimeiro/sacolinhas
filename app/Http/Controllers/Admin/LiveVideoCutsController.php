@@ -665,8 +665,18 @@ class LiveVideoCutsController extends Controller
                         $escapedDest = escapeshellarg($destPath);
                         $escapedLog = escapeshellarg($logPath);
 
-                        // Dispara em background via nohup com --newline para log limpo de progresso
-                        $cmd = "nohup yt-dlp -f \"bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best\" --merge-output-format mp4 --no-warnings --no-playlist --newline -o {$escapedDest} {$escapedUrl} > {$escapedLog} 2>&1 &";
+                        $isYoutubeUrl = (bool) preg_match('/youtube\.com|youtu\.be/i', $path);
+                        // Para YouTube, prioriza H.264 (avc1) até 720p/1280px (rápido para baixar e fatiar no FFmpeg, evitando AV1 pesado)
+                        $formatSpec = $isYoutubeUrl
+                            ? 'bestvideo[vcodec^=avc1][width<=1280][height<=1280][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best'
+                            : 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
+
+                        // Dispara em background via nohup escrevendo marcador __YTDLP_DONE__ somente após merge 100% concluído
+                        $cmd = sprintf(
+                            'nohup sh -c %s > %s 2>&1 &',
+                            escapeshellarg("yt-dlp -f \"{$formatSpec}\" --merge-output-format mp4 --retries 5 --fragment-retries 5 --no-warnings --no-playlist --newline -o {$escapedDest} {$escapedUrl} && echo \"__YTDLP_DONE__\""),
+                            $escapedLog
+                        );
                         exec($cmd);
 
                         return response()->json([
@@ -764,10 +774,13 @@ class LiveVideoCutsController extends Controller
             }
         }
 
-        // Verificar se arquivo final existe e foi mesclado
+        // Verificar se o download e a junção (merge) concluíram 100%
         if ($destPath && file_exists($destPath) && filesize($destPath) > 500000) {
             $logContent = file_exists($logPath) ? file_get_contents($logPath) : '';
-            if (str_contains($logContent, '[Merger] Merging formats into') || str_contains($logContent, 'Deleting original file')) {
+            $isDone = str_contains($logContent, '__YTDLP_DONE__')
+                || str_contains($logContent, 'Deleting original file')
+                || (str_contains($logContent, '[download] 100%') && !str_contains($logContent, '[Merger]'));
+            if ($isDone) {
                 $live = Live::find($liveId);
                 if ($live) {
                     $live->recording_path = $relPath;

@@ -1212,14 +1212,14 @@
                         onblur="this.value = sanitizeInstagramUrl(this.value)"
                         onpaste="setTimeout(() => this.value = sanitizeInstagramUrl(this.value), 20)"
                         onkeydown="if(event.key === 'Enter') { event.preventDefault(); startFullPipelineFromStep1(); }"
-                        placeholder="Ex: https://www.instagram.com/p/DfYZ6hOkTWy/" 
+                        placeholder="Ex: https://www.youtube.com/watch?v=... ou https://www.instagram.com/p/..." 
                         class="w-full pl-3.5 pr-10 py-2.5 text-xs bg-white text-gray-900 rounded-xl border-2 border-indigo-400 focus:border-indigo-600 font-medium outline-none transition shadow-xs"
                     >
-                    <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-pink-600">
-                        <i class="fab fa-instagram text-base"></i>
+                    <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-indigo-600">
+                        <i class="fas fa-link text-sm"></i>
                     </div>
                 </div>
-                <p class="text-[11px] text-gray-600 mt-1 font-medium">Cole a URL pública do post/vídeo postado no Instagram para processar.</p>
+                <p class="text-[11px] text-gray-600 mt-1 font-medium">Cole a URL pública ou não listada do vídeo no <strong>YouTube</strong>, <strong>Instagram</strong> ou <strong>TikTok</strong> para baixar e processar.</p>
 
                 <div class="mt-2.5 pt-2 border-t border-indigo-100 flex items-center gap-2">
                     <input type="checkbox" id="force-reprocess-check-step1" name="force_step1" class="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer" checked>
