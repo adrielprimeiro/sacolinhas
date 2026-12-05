@@ -2095,7 +2095,7 @@
                     <i class="fas fa-magic text-indigo-600"></i> Fluxo 100% Automático:
                 </p>
                 <div class="mt-1.5 text-indigo-900 space-y-1 text-[11px] leading-relaxed">
-                    <div><i class="fas fa-check-circle text-indigo-600 mr-1"></i> Baixa o vídeo do Instagram (ou usa o vídeo já carregado)</div>
+                    <div><i class="fas fa-check-circle text-indigo-600 mr-1"></i> Baixa o vídeo do YouTube ou Instagram (ou usa o vídeo já carregado)</div>
                     <div><i class="fas fa-check-circle text-indigo-600 mr-1"></i> Extrai o áudio e transcreve com IA Whisper</div>
                     <div><i class="fas fa-check-circle text-indigo-600 mr-1"></i> Detecta minutagens e códigos com Severino IA</div>
                     <div><i class="fas fa-check-circle text-indigo-600 mr-1"></i> Gera os cortes (.mp4) e capas para todos os itens</div>
@@ -2104,7 +2104,7 @@
 
             <div>
                 <label for="auto-process-url-input" class="block text-xs font-bold text-gray-900 mb-1.5 flex items-center justify-between">
-                    <span>Link da Publicação / Reel no Instagram:</span>
+                    <span>Link da Live (YouTube ou Instagram):</span>
                     <button type="button" onclick="pasteClipboardToUrlInput()" class="text-[11px] text-indigo-600 hover:text-indigo-800 font-extrabold flex items-center gap-1 cursor-pointer">
                         <i class="fas fa-paste"></i> Colar do Teclado
                     </button>
@@ -2115,11 +2115,11 @@
                     name="url" 
                     onblur="this.value = sanitizeInstagramUrl(this.value)"
                     onpaste="setTimeout(() => this.value = sanitizeInstagramUrl(this.value), 20)"
-                    placeholder="Ex: https://www.instagram.com/reel/C... ou https://www.instagram.com/p/..." 
+                    placeholder="Ex: https://youtube.com/live/... ou https://www.instagram.com/reel/..." 
                     class="w-full px-3.5 py-2.5 text-xs bg-white text-gray-900 rounded-xl border border-gray-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 font-medium placeholder-gray-400 outline-none transition"
                 >
                 <p class="text-[11px] text-gray-600 mt-1.5">
-                    Cole o link do Reel/Live postado no Instagram. Se o vídeo já estiver carregado nesta página, pode deixar em branco.
+                    Cole o link público ou não listado da live no <strong>YouTube</strong> ou <strong>Instagram</strong>. Se o vídeo já estiver carregado, pode deixar em branco.
                 </p>
 
                 <div class="mt-3 pt-2.5 border-t border-gray-100 flex items-center gap-2">

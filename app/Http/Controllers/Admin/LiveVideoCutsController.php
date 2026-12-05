@@ -858,17 +858,23 @@ class LiveVideoCutsController extends Controller
             ]);
         }
 
-        // Se já está processando em segundo plano, retorna status sem disparar novos processos concorrentes
+        // Se já está processando em segundo plano, verifica se o processo está realmente vivo antes de bloquear
         $currentStatus = \Illuminate\Support\Facades\Cache::get($statusKey);
         if ($currentStatus && ($currentStatus['status'] ?? '') === 'processing') {
-            return response()->json([
-                'success' => true,
-                'is_async' => true,
-                'in_progress' => true,
-                'message' => 'O processamento desta live já está em andamento (' . ($currentStatus['progress'] ?? 0) . '%: ' . ($currentStatus['message'] ?? '') . ').',
-                'status_url' => route('admin.lives.cortes.transcribe-status', ['liveId' => $liveId]),
-                'summary' => $summary
-            ]);
+            $isStillRunning = trim((string) shell_exec("pgrep -f 'auto-process-live-video.*--live_id={$liveId}' 2>/dev/null")) !== '';
+            if ($isStillRunning) {
+                $extraNotice = ($force && $url)
+                    ? ' Aguarde terminar antes de iniciar a substituição pelo novo link.'
+                    : '';
+                return response()->json([
+                    'success' => true,
+                    'is_async' => true,
+                    'in_progress' => true,
+                    'message' => '⏳ Já existe um processamento desta live em andamento (' . ($currentStatus['progress'] ?? 0) . '%: ' . ($currentStatus['message'] ?? '') . ').' . $extraNotice,
+                    'status_url' => route('admin.lives.cortes.transcribe-status', ['liveId' => $liveId]),
+                    'summary' => $summary
+                ]);
+            }
         }
 
         $initialPct = 5;
