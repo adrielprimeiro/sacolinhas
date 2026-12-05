@@ -199,9 +199,17 @@ class InstagramService
             $requestedType = 'REELS';
         }
 
-        // 1. Validar existência do arquivo local de vídeo
+        // 1. Validar existência do arquivo local de vídeo (permite override exclusivo, ex: cópia com selo para Stories)
         $videoPath = null;
-        if (!empty($liveItem->video_cut_path)) {
+        if (!empty($options['video_path_override'])) {
+            $override = (string) $options['video_path_override'];
+            $candidate = file_exists($override) ? $override : Storage::disk('public')->path(ltrim($override, '/'));
+            if ($candidate && file_exists($candidate)) {
+                $videoPath = $candidate;
+            }
+        }
+
+        if (!$videoPath && !empty($liveItem->video_cut_path)) {
             $videoPath = Storage::disk('public')->path($liveItem->video_cut_path);
             if (!file_exists($videoPath)) {
                 $videoPath = $liveItem->video_cut_path;

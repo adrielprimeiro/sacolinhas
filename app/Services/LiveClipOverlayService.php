@@ -274,7 +274,8 @@ class LiveClipOverlayService
         $item, 
         int $cardW, 
         int $cardH, 
-        string $outputPath
+        string $outputPath,
+        ?string $liveCode = null
     ): bool {
         if (!extension_loaded('gd')) return false;
 
@@ -291,12 +292,12 @@ class LiveClipOverlayService
 
         self::drawRoundedRectangle($img, 2, 2, $cardW - 2, $cardH - 2, $radius, $bgGlass, $borderGlass);
 
-        // Header: Ponto verde + Nome da Marca
+        // Header: Ponto verde + Nome da Marca (+ badge #código à direita quando informado)
         $brandName = trim($item?->marca ?? '');
-        if (empty($brandName)) {
-            $brandName = 'Minha Mania';
+        if (empty($brandName) || in_array(mb_strtolower($brandName), ['outros', 'outro', 'sem marca'], true)) {
+            $brandName = trim((string) ($item?->nome_do_produto ?? '')) ?: 'Minha Mania';
         }
-        $brandNameUpper = mb_strtoupper($brandName);
+        $brandNameUpper = mb_strtoupper(mb_substr($brandName, 0, $liveCode ? 17 : 22));
 
         // Ponto verde esmeralda
         $dotGreen = imagecolorallocate($img, 16, 185, 129);
@@ -308,10 +309,31 @@ class LiveClipOverlayService
         $divider = imagecolorallocatealpha($img, 255, 255, 255, 105);
 
         if (file_exists($fontBold)) {
-            $brandFontSize = strlen($brandNameUpper) > 16 ? 12 : 14;
+            $brandFontSize = mb_strlen($brandNameUpper) > 15 ? 11 : 13;
             imagettftext($img, $brandFontSize, 0, 38, 31, $textWhite, $fontBold, $brandNameUpper);
         } else {
             imagestring($img, 4, 38, 18, $brandNameUpper, $textWhite);
+        }
+
+        // Badge opcional com código da peça no topo direito do card (muito útil para Stories!)
+        $cleanCode = trim((string) ($liveCode ?? ''));
+        if ($cleanCode !== '') {
+            $codeLabel = '#' . ltrim($cleanCode, '#');
+            $bgCode = imagecolorallocatealpha($img, 236, 72, 153, 18); // pink-500 translúcido
+            $borderCode = imagecolorallocate($img, 244, 114, 182);
+            $codeW = max(54, min(92, (mb_strlen($codeLabel) * 11) + 20));
+            $codeX1 = $cardW - $codeW - 14;
+            $codeY1 = 11;
+            $codeY2 = 37;
+            self::drawRoundedRectangle($img, $codeX1, $codeY1, $codeX1 + $codeW, $codeY2, 9, $bgCode, $borderCode);
+            if (file_exists($fontBold)) {
+                $bboxC = @imagettfbbox(11, 0, $fontBold, $codeLabel);
+                $cw = $bboxC ? abs($bboxC[4] - $bboxC[0]) : 36;
+                $cx = $codeX1 + intval(($codeW - $cw) / 2);
+                imagettftext($img, 11, 0, $cx, 29, $textWhite, $fontBold, $codeLabel);
+            } else {
+                imagestring($img, 3, $codeX1 + 8, 17, $codeLabel, $textWhite);
+            }
         }
 
         // Linha divisória fina
@@ -391,6 +413,179 @@ class LiveClipOverlayService
         $res = imagepng($img, $outputPath);
         imagedestroy($img);
         return $res;
+    }
+
+    /**
+     * Renderiza uma CÓPIA separada do vídeo já com Selo de Estado (Novo/Seminovo/Usado) + Card de Dados do Produto
+     * (Marca/Produto, Código, Tamanho e Preço), preservando 100% intacto o vídeo original limpo usado na Loja Online.
+     *
+     * Ideal para publicação nos Stories do Instagram pelo Severino Cliper.
+     */
+    public static function renderEditedVideoCopy(
+        string $sourceVideoPath,
+        $productItem,
+        string $outputPath,
+        string $editionStyle = 'fullscreen',
+        ?string $liveCode = null
+    ): bool {
+        if (!file_exists($sourceVideoPath) || filesize($sourceVideoPath) < 5000) {
+            return false;
+        }
+
+        // Se existir backup _raw.mp4 do corte limpo, usa o limpo para nunca duplicar selos
+        $rawBackupPath = preg_replace('/\.mp4$/i', '_raw.mp4', $sourceVideoPath);
+        $inputPath = ($rawBackupPath && $rawBackupPath !== $sourceVideoPath && file_exists($rawBackupPath) && filesize($rawBackupPath) >= 5000)
+            ? $rawBackupPath
+            : $sourceVideoPath;
+
+        $outputDir = dirname($outputPath);
+        if (!file_exists($outputDir)) {
+            @mkdir($outputDir, 0775, true);
+        }
+
+        $tempFiles = [];
+
+        $motionStampPath = self::getMotionStampPath($productItem?->estado ?? null);
+        $staticStampPath = self::getStampPath($productItem?->estado ?? null);
+        $stampPath = ($motionStampPath && file_exists($motionStampPath)) ? $motionStampPath : $staticStampPath;
+        $stampFileExists = !empty($stampPath) && file_exists($stampPath);
+        $isMotion = ($stampFileExists && $stampPath === $motionStampPath);
+
+        $style = in_array($editionStyle, ['fullscreen', 'reel_canvas'], true) ? $editionStyle : 'fullscreen';
+
+        if ($style === 'fullscreen') {
+            $vidW = 720;
+            $vidH = 1280;
+            $probeCmd = sprintf(
+                'ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 %s 2>&1',
+                escapeshellarg($inputPath)
+            );
+            $probeOut = trim((string) shell_exec($probeCmd));
+            if (preg_match('/^(\d+)x(\d+)$/', $probeOut, $m)) {
+                $vidW = max(360, (int) $m[1]);
+                $vidH = max(640, (int) $m[2]);
+            }
+
+            // Posições pensadas na zona segura dos Stories do Instagram:
+            // - Selo abaixo do topo (@usuario / barra de progresso / botão X)
+            // - Card de dados acima das legendas e da caixa "Enviar mensagem"
+            $cardW = (int) round($vidW * 0.56);
+            $cardH = (int) round($cardW * 0.31);
+            $cardY = (int) round($vidH * 0.71);
+            $stampW = (int) round($vidW * 0.30);
+            $stampX = (int) round($vidW - $stampW - ($vidW * 0.04));
+            $stampY = (int) round($vidH * 0.125);
+
+            $cardPath = $outputDir . '/story_card_' . uniqid() . '.png';
+            $tempFiles[] = $cardPath;
+            self::generateGlassmorphicCard($productItem, $cardW, $cardH, $cardPath, $liveCode);
+
+            if ($stampFileExists) {
+                $stampInputArg = $isMotion ? ('-stream_loop -1 -i ' . escapeshellarg($stampPath)) : ('-i ' . escapeshellarg($stampPath));
+                $shortestArg = $isMotion ? ':shortest=1' : '';
+                $filterComplex = sprintf(
+                    '[1:v]format=rgba[card]; [2:v]scale=%d:-1,format=rgba[stamp]; [0:v][card]overlay=x=\'if(lt(t,0.8), -450, if(lt(t,1.2), -450 + 478*(1 - pow(1 - (t - 0.8)/0.4, 3)), 28))\':y=%d[v1]; [v1][stamp]overlay=x=%d:y=%d%s[v]',
+                    $stampW,
+                    $cardY,
+                    $stampX,
+                    $stampY,
+                    $shortestArg
+                );
+                $cmd = sprintf(
+                    'ffmpeg -i %s -i %s %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    escapeshellarg($inputPath),
+                    escapeshellarg($cardPath),
+                    $stampInputArg,
+                    escapeshellarg($filterComplex),
+                    escapeshellarg($outputPath)
+                );
+            } else {
+                $filterComplex = sprintf(
+                    '[1:v]format=rgba[card]; [0:v][card]overlay=x=\'if(lt(t,0.8), -450, if(lt(t,1.2), -450 + 478*(1 - pow(1 - (t - 0.8)/0.4, 3)), 28))\':y=%d[v]',
+                    $cardY
+                );
+                $cmd = sprintf(
+                    'ffmpeg -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    escapeshellarg($inputPath),
+                    escapeshellarg($cardPath),
+                    escapeshellarg($filterComplex),
+                    escapeshellarg($outputPath)
+                );
+            }
+        } else {
+            // Estilo Reel Canvas 2027 (moldura grafite + card dock + carimbo)
+            $canvasW = 720;
+            $canvasH = 1280;
+            $frameW = 580;
+            $frameH = 940;
+
+            $canvasBgPath = $outputDir . '/story_canvas_' . uniqid() . '.png';
+            $tempFiles[] = $canvasBgPath;
+            self::generateCanvasBackground($canvasW, $canvasH, $frameW, $frameH, $canvasBgPath);
+
+            $cardPath = $outputDir . '/story_dock_' . uniqid() . '.png';
+            $tempFiles[] = $cardPath;
+            self::generateGlassmorphicCard($productItem, $frameW, 126, $cardPath, $liveCode);
+
+            $maskPath = self::getRoundedMaskPath($frameW, $frameH, 28);
+
+            if ($stampFileExists) {
+                $stampInputArg = $isMotion ? ('-stream_loop -1 -i ' . escapeshellarg($stampPath)) : ('-i ' . escapeshellarg($stampPath));
+                $shortestArg = $isMotion ? ':shortest=1' : '';
+                $filterComplex = sprintf(
+                    '[0:v]scale=%d:%d,format=rgba[scaled_v]; [scaled_v][4:v]alphamerge[rounded_v]; [2:v]scale=215:-1,format=rgba[stamp]; [1:v][rounded_v]overlay=x=70:y=145[v1]; [v1][3:v]overlay=x=\'if(lt(t,0.7), -600, if(lt(t,1.1), -600 + 670*(1 - pow(1 - (t - 0.7)/0.4, 3)), 70))\':y=1085[v2]; [v2][stamp]overlay=x=420:y=165%s[v]',
+                    $frameW,
+                    $frameH,
+                    $shortestArg
+                );
+                $cmd = sprintf(
+                    'ffmpeg -i %s -i %s %s -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    escapeshellarg($inputPath),
+                    escapeshellarg($canvasBgPath),
+                    $stampInputArg,
+                    escapeshellarg($cardPath),
+                    escapeshellarg($maskPath),
+                    escapeshellarg($filterComplex),
+                    escapeshellarg($outputPath)
+                );
+            } else {
+                $filterComplex = sprintf(
+                    '[0:v]scale=%d:%d,format=rgba[scaled_v]; [scaled_v][3:v]alphamerge[rounded_v]; [1:v][rounded_v]overlay=x=70:y=145[v1]; [v1][2:v]overlay=x=\'if(lt(t,0.7), -600, if(lt(t,1.1), -600 + 670*(1 - pow(1 - (t - 0.7)/0.4, 3)), 70))\':y=1085[v]',
+                    $frameW,
+                    $frameH
+                );
+                $cmd = sprintf(
+                    'ffmpeg -i %s -i %s -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    escapeshellarg($inputPath),
+                    escapeshellarg($canvasBgPath),
+                    escapeshellarg($cardPath),
+                    escapeshellarg($maskPath),
+                    escapeshellarg($filterComplex),
+                    escapeshellarg($outputPath)
+                );
+            }
+        }
+
+        $output = [];
+        $returnCode = 1;
+        exec($cmd, $output, $returnCode);
+
+        foreach ($tempFiles as $tf) {
+            if (file_exists($tf)) {
+                @unlink($tf);
+            }
+        }
+
+        if ($returnCode === 0 && file_exists($outputPath) && filesize($outputPath) >= 5000) {
+            return true;
+        }
+
+        if (file_exists($outputPath)) {
+            @unlink($outputPath);
+        }
+
+        Log::warning('[LiveClipOverlayService] Falha ao renderizar cópia com selo para Stories: ' . implode("\n", array_slice($output, -8)));
+        return false;
     }
 
     /**
