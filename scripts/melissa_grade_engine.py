@@ -419,7 +419,9 @@ def match_embeddings(
 
     # Combined weighted similarity (calibrated on real F11 prints vs versao-03 studio renders)
     combined = 0.40 * sim_deep + 0.20 * sim_color + 0.40 * sim_spatial
-    mem_boost = np.where(idx["is_memory"], 0.03, 0.0).astype(np.float32)
+    # Only apply a tiny tie-breaker boost to memory entries when real similarity is already >= 94%
+    # so a weak memory match (~89%) never overrides a stronger catalog match (~92%+)!
+    mem_boost = np.where(idx["is_memory"][None, :] & (combined >= 0.94), 0.015, 0.0).astype(np.float32)
     kids_mask = np.array([is_kids_catalog_entry(m) for m in idx["meta"]], dtype=bool)
 
     results = []
@@ -431,7 +433,7 @@ def match_embeddings(
         elif aud == "kids":
             aud_penalty[~kids_mask] = -0.35
 
-        ranked_score = combined[qi] + mem_boost + aud_penalty
+        ranked_score = combined[qi] + mem_boost[qi] + aud_penalty
         order = np.argsort(-ranked_score)
         top_list = []
         seen_signatures = set()
