@@ -46,6 +46,7 @@ class CheckAdmin
                 $request->is('admin/equipe*') || 
                 $request->is('admin/brechos*') || 
                 $request->is('admin/knowledge-base*') || 
+                $request->is('admin/melissa-grade*') || 
                 $request->is('classificacao_financeira*')) {
                 abort(403, 'Acesso restrito à administração da Matriz.');
             }

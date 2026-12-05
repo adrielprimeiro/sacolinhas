@@ -227,9 +227,9 @@
 
                 {{-- 4. Produtos & Estoque --}}
                 @if($canProdutos)
-                <div x-data="{ open: {{ request()->routeIs('items.*', 'admin.categorias.*', 'admin.marcas.*', 'inventario*', 'upload.batch.form', 'image-groups.*') ? 'true' : 'false' }} }">
+                <div x-data="{ open: {{ request()->routeIs('items.*', 'admin.categorias.*', 'admin.marcas.*', 'admin.melissa-grade.*', 'inventario*', 'upload.batch.form', 'image-groups.*') ? 'true' : 'false' }} }">
                     <button type="button" @click="open = !open"
-                            class="w-full flex items-center justify-between px-3 py-2 rounded-lg transition duration-150 hover:bg-gray-100 {{ request()->routeIs('items.*', 'admin.categorias.*', 'admin.marcas.*', 'inventario*', 'upload.batch.form', 'image-groups.*') ? 'bg-gray-100 font-bold text-gray-900' : 'text-gray-700' }}">
+                            class="w-full flex items-center justify-between px-3 py-2 rounded-lg transition duration-150 hover:bg-gray-100 {{ request()->routeIs('items.*', 'admin.categorias.*', 'admin.marcas.*', 'admin.melissa-grade.*', 'inventario*', 'upload.batch.form', 'image-groups.*') ? 'bg-gray-100 font-bold text-gray-900' : 'text-gray-700' }}">
                         <div class="flex items-center gap-3">
                             <i class="fas fa-box w-5 text-center text-indigo-500"></i>
                             <span>Produtos & Estoque</span>
@@ -258,6 +258,10 @@
                         </a>
                         <a href="{{ route('image-groups.index') }}" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-indigo-600 hover:bg-white {{ request()->routeIs('image-groups.index') ? 'font-bold text-indigo-600 bg-white shadow-xs' : '' }}">
                             <i class="fas fa-image mr-1.5 text-indigo-400"></i> Vincular Fotos a Itens
+                        </a>
+                        <a href="{{ route('admin.melissa-grade.index') }}" class="flex items-center justify-between py-1 px-2 rounded text-xs text-gray-600 hover:text-indigo-600 hover:bg-white {{ request()->routeIs('admin.melissa-grade.*') ? 'font-bold text-indigo-600 bg-white shadow-xs' : '' }}">
+                            <span><i class="fas fa-table-list mr-1.5 text-pink-500"></i> Grade Melissa (Continente)</span>
+                            <span class="px-1 py-0.2 rounded text-[9px] font-bold uppercase bg-indigo-100 text-indigo-700 border border-indigo-200">IA</span>
                         </a>
 						@endif
                     </div>

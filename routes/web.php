@@ -306,6 +306,22 @@ Route::middleware('auth')->group(function () {
     // Admin Items
     Route::prefix('admin')->group(function () {
 
+        // ===== IMPORTADOR HÍBRIDO DE GRADE MELISSA (EXCLUSIVO MATRIZ) =====
+        Route::prefix('melissa-grade')->name('admin.melissa-grade.')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'index'])->name('index');
+            Route::post('/sync-catalog', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'syncCatalog'])->name('sync-catalog');
+            Route::post('/upload', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'uploadBatch'])->name('upload');
+            Route::get('/catalog/search', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'searchCatalog'])->name('catalog.search');
+            Route::get('/lote/{batch}', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'show'])->name('show');
+            Route::delete('/lote/{batch}', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'destroyBatch'])->name('destroy');
+            Route::post('/lote/{batch}/memorize', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'memorizeBatch'])->name('memorize');
+            Route::get('/lote/{batch}/export/xlsx', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'exportXlsx'])->name('export.xlsx');
+            Route::get('/lote/{batch}/export/csv', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'exportCsv'])->name('export.csv');
+            Route::post('/lote/{batch}/export/sheets', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'exportGoogleSheets'])->name('export.sheets');
+            Route::patch('/item/{item}', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'updateItem'])->name('item.update');
+            Route::post('/item/{item}/lens', [\App\Http\Controllers\Admin\MelissaGradeController::class, 'searchLens'])->name('item.lens');
+        });
+
         // ===== LIVE CHAT & DASHBOARD =====
         Route::get('live-dashboard', [\App\Http\Controllers\Admin\LiveDashboardController::class, 'index'])->name('admin.lives.dashboard');
         Route::get('live-chat', [\App\Http\Controllers\Admin\LiveChatController::class, 'dashboard'])->name('admin.live-chat.dashboard');

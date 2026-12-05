@@ -470,6 +470,7 @@ class User extends Authenticatable
 			'admin/items*',
 			'admin/categorias*',
 			'admin/marcas*',
+			'admin/melissa-grade*',
 			'inventario*',
 			'alocacao*',
 			'upload-batch*',
