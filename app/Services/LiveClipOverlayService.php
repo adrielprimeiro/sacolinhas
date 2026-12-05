@@ -492,7 +492,7 @@ class LiveClipOverlayService
                     $shortestArg
                 );
                 $cmd = sprintf(
-                    'ffmpeg -i %s -i %s %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    'ffmpeg -i %s -i %s %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset superfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
                     escapeshellarg($inputPath),
                     escapeshellarg($cardPath),
                     $stampInputArg,
@@ -505,7 +505,7 @@ class LiveClipOverlayService
                     $cardY
                 );
                 $cmd = sprintf(
-                    'ffmpeg -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    'ffmpeg -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset superfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
                     escapeshellarg($inputPath),
                     escapeshellarg($cardPath),
                     escapeshellarg($filterComplex),
@@ -539,7 +539,7 @@ class LiveClipOverlayService
                     $shortestArg
                 );
                 $cmd = sprintf(
-                    'ffmpeg -i %s -i %s %s -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    'ffmpeg -i %s -i %s %s -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset superfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
                     escapeshellarg($inputPath),
                     escapeshellarg($canvasBgPath),
                     $stampInputArg,
@@ -555,7 +555,7 @@ class LiveClipOverlayService
                     $frameH
                 );
                 $cmd = sprintf(
-                    'ffmpeg -i %s -i %s -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
+                    'ffmpeg -i %s -i %s -i %s -i %s -filter_complex %s -map "[v]" -map 0:a? -c:v libx264 -preset superfast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y %s 2>&1',
                     escapeshellarg($inputPath),
                     escapeshellarg($canvasBgPath),
                     escapeshellarg($cardPath),
