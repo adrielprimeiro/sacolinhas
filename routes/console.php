@@ -35,6 +35,19 @@ Schedule::command('lives:clean-old-recordings --days=15 --clean-duplicate-cuts -
     ->dailyAt('04:00')
     ->withoutOverlapping();
 
+// Sincronizacao automatica de extratos para conciliacao (antes ficava em app/Console/Kernel.php, ignorado no Laravel 12)
+Schedule::command('inter:sync --days=14')
+    ->hourly()
+    ->withoutOverlapping();
+
+Schedule::command('mp:sync --days=14')
+    ->hourly()
+    ->withoutOverlapping();
+
+Schedule::command('me:sync')
+    ->everyThreeHours()
+    ->withoutOverlapping();
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
