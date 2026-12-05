@@ -5,9 +5,14 @@
 @section('content')
 @php
     $itemsPayload = $batch->items->map(function ($it) use ($sizeCols) {
+        $rawGrade = [];
+        foreach (($it->grade_json ?? []) as $k => $v) {
+            $rawGrade[trim((string) $k)] = (int) $v;
+        }
         $grade = [];
         foreach ($sizeCols as $sz) {
-            $grade[$sz] = (int) (($it->grade_json[$sz] ?? 0));
+            $szKey = (string) $sz;
+            $grade[$szKey] = (int) ($rawGrade[$szKey] ?? 0);
         }
         return [
             'id'                    => $it->id,
@@ -57,22 +62,26 @@
 
         <div class="flex flex-wrap items-center gap-2">
             <button type="button" @click="memorizeAll()" :disabled="memorizing"
+                    style="background-color:#4f46e5;color:#ffffff;"
                     class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition disabled:opacity-60">
                 <i class="fas" :class="memorizing ? 'fa-spinner fa-spin' : 'fa-brain'"></i>
                 <span x-text="memorizing ? 'Memorizando...' : 'Confirmar & Memorizar na Base'"></span>
             </button>
 
             <a href="{{ route('admin.melissa-grade.export.xlsx', $batch) }}"
-               class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs">
+               style="background-color:#059669;color:#ffffff;"
+               class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold bg-green-600 hover:bg-green-700 text-white shadow-xs">
                 <i class="fas fa-file-excel"></i> Excel (.xlsx)
             </a>
 
             <a href="{{ route('admin.melissa-grade.export.csv', $batch) }}"
+               style="background-color:#1f2937;color:#ffffff;"
                class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold bg-gray-800 hover:bg-gray-900 text-white shadow-xs">
                 <i class="fas fa-file-csv"></i> CSV
             </a>
 
             <button type="button" @click="showSheetsModal = true"
+                    style="background-color:#15803d;color:#ffffff;"
                     class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold bg-green-700 hover:bg-green-800 text-white shadow-xs">
                 <i class="fas fa-table"></i> Enviar p/ Google Sheets
             </button>
@@ -364,7 +373,7 @@
     <div x-show="showSheetsModal" x-cloak class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
          @click.self="showSheetsModal = false">
         <div class="bg-white rounded-xl max-w-lg w-full overflow-hidden shadow-2xl">
-            <div class="px-5 py-3.5 bg-green-800 text-white flex items-center justify-between">
+            <div class="px-5 py-3.5 bg-green-800 text-white flex items-center justify-between" style="background-color:#166534;color:#ffffff;">
                 <span class="text-sm font-bold"><i class="fas fa-table mr-2"></i>Enviar Lote para Google Sheets</span>
                 <button type="button" @click="showSheetsModal = false" class="text-green-100 hover:text-white"><i class="fas fa-times"></i></button>
             </div>
@@ -381,10 +390,12 @@
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="button" @click="showSheetsModal = false"
+                            style="background-color:#e5e7eb;color:#111827;"
                             class="px-4 py-2 rounded-lg text-sm font-semibold bg-gray-200 hover:bg-gray-300 text-gray-900">
                         Cancelar
                     </button>
                     <button type="button" @click="exportGoogleSheets()" :disabled="exportingSheets"
+                            style="background-color:#15803d;color:#ffffff;"
                             class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold bg-green-700 hover:bg-green-800 text-white disabled:opacity-60">
                         <i class="fas" :class="exportingSheets ? 'fa-spinner fa-spin' : 'fa-paper-plane'"></i>
                         <span x-text="exportingSheets ? 'Enviando...' : 'Gravar na Planilha'"></span>

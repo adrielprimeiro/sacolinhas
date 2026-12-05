@@ -789,7 +789,7 @@ def read_grade_with_gemini(grid_im: Image.Image, retry_upscale: bool = False) ->
 
     base_url = (ENV.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
     primary_model = ENV.get("GEMINI_GRADE_MODEL") or "gemini-2.5-flash"
-    model_chain = [primary_model, "gemini-2.5-flash-lite", "gemini-flash-latest"]
+    model_chain = [primary_model, primary_model, "gemini-3.1-flash-lite", primary_model]
 
     prompt = (
         "Extraia exatamente a tabela 'Tamanho' e 'Quantidade' e o valor do campo 'Total' desta captura de tela "
@@ -886,7 +886,7 @@ def read_grades_chunk_gemini(chunk_items: List[Tuple[int, Image.Image]]) -> Dict
 
     base_url = (ENV.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
     primary_model = ENV.get("GEMINI_GRADE_MODEL") or "gemini-2.5-flash"
-    model_chain = [primary_model, "gemini-2.5-flash-lite", "gemini-flash-latest"]
+    model_chain = [primary_model, primary_model, "gemini-3.1-flash-lite", primary_model]
 
     parts: List[Dict[str, Any]] = [
         {

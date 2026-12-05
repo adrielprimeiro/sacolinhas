@@ -26,6 +26,7 @@
             <button type="button"
                     @click="syncCatalog(false)"
                     :disabled="syncing"
+                    style="background-color:#111827;color:#ffffff;"
                     class="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold bg-gray-900 hover:bg-gray-800 text-white shadow-sm transition disabled:opacity-60">
                 <i class="fas" :class="syncing ? 'fa-spinner fa-spin' : 'fa-rotate'"></i>
                 <span x-text="syncing ? 'Sincronizando Catálogo...' : 'Sincronizar Catálogo Melissa'"></span>
@@ -185,6 +186,7 @@
 
                 <button type="submit"
                         :disabled="submitting || fileCount === 0"
+                        style="background-color:#4f46e5;color:#ffffff;"
                         class="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition disabled:opacity-50">
                     <i class="fas" :class="submitting ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"></i>
                     <span x-text="submitting ? 'Processando prints e identificando modelos...' : 'Processar Lote Agora'"></span>
@@ -256,11 +258,13 @@
                                 </td>
                                 <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
                                     <a href="{{ route('admin.melissa-grade.show', $b) }}"
+                                       style="background-color:#4f46e5;color:#ffffff;"
                                        class="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white">
                                         <i class="fas fa-eye"></i> Conferir
                                     </a>
                                     <a href="{{ route('admin.melissa-grade.export.xlsx', $b) }}"
-                                       class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                                       style="background-color:#059669;color:#ffffff;"
+                                       class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-green-600 hover:bg-green-700 text-white"
                                        title="Baixar Excel">
                                         <i class="fas fa-file-excel"></i>
                                     </a>

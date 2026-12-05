@@ -578,12 +578,16 @@ class MelissaGradeService
         $extra = [];
         foreach ($items as $it) {
             foreach (array_keys($it->grade_json ?? []) as $sz) {
-                if (!in_array($sz, self::STANDARD_SIZES, true) && !in_array($sz, $extra, true)) {
-                    $extra[] = $sz;
+                $szStr = trim((string) $sz);
+                if ($szStr === '') {
+                    continue;
+                }
+                if (!in_array($szStr, self::STANDARD_SIZES, true) && !in_array($szStr, $extra, true)) {
+                    $extra[] = $szStr;
                 }
             }
         }
-        return array_merge(self::STANDARD_SIZES, $extra);
+        return array_values(array_unique(array_merge(self::STANDARD_SIZES, $extra)));
     }
 
     protected function colLetter(int $colNum): string
