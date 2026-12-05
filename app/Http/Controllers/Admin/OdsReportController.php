@@ -82,6 +82,7 @@ class OdsReportController extends Controller
                 'phone',
                 'instagram',
                 'tiktok',
+                'youtube',
                 'cidade',
                 'estado',
                 DB::raw('COALESCE(data_cadastro, created_at) as data_entrada')

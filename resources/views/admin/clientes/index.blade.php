@@ -63,7 +63,10 @@
                         .then(res => {
                             if (res.success) {
                                 this.users = res.data.map(u => {
-                                    let extraInfo = [u.email, u.instagram, u.tiktok, u.apelido].filter(Boolean).join(' • ');
+                                    const igs = Array.isArray(u.instagrams) && u.instagrams.length ? u.instagrams.map(h => '@' + h) : (u.instagram ? ['@' + u.instagram] : []);
+                                    const yts = Array.isArray(u.youtubes) && u.youtubes.length ? u.youtubes.map(h => 'YT:@' + h) : (u.youtube ? ['YT:@' + u.youtube] : []);
+                                    const tts = Array.isArray(u.tiktoks) && u.tiktoks.length ? u.tiktoks.map(h => 'TT:@' + h) : (u.tiktok ? ['TT:@' + u.tiktok] : []);
+                                    let extraInfo = [u.email, ...igs, ...yts, ...tts, u.apelido].filter(Boolean).join(' • ');
                                     return { id: String(u.id), name: u.name, info: extraInfo };
                                 });
                                 this.focusedIndex = this.users.length > 0 ? 0 : -1;
@@ -194,6 +197,9 @@
             <select name="rede_social" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
                 <option value="">Todos</option>
                 <option value="instagram" {{ request('rede_social') === 'instagram' ? 'selected' : '' }}>Com Instagram</option>
+                @if(empty($isParceiro))
+                    <option value="youtube" {{ request('rede_social') === 'youtube' ? 'selected' : '' }}>Com YouTube</option>
+                @endif
                 <option value="whatsapp" {{ request('rede_social') === 'whatsapp' ? 'selected' : '' }}>Com WhatsApp</option>
                 <option value="tiktok" {{ request('rede_social') === 'tiktok' ? 'selected' : '' }}>Com TikTok</option>
             </select>
@@ -272,19 +278,49 @@
                                     @if($cliente->cpf)
                                         <p class="flex items-center gap-1.5"><i class="fas fa-id-card text-gray-400 w-3.5"></i> {{ $cliente->cpf_formatado }}</p>
                                     @endif
-                                    <div class="flex items-center gap-2 mt-1">
-                                        @if($cliente->instagram)
-                                            <a href="{{ $cliente->instagram_url }}" target="_blank" class="text-pink-500 hover:text-pink-600 transition" title="Instagram">
+                                    @php
+                                        $handlesRow = empty($isParceiro) ? $cliente->getHandlesByPlatform() : [
+                                            'instagram' => $cliente->instagram ? [$cliente->instagram] : [],
+                                            'youtube' => [],
+                                            'tiktok' => $cliente->tiktok ? [$cliente->tiktok] : [],
+                                        ];
+                                        $igCount = count($handlesRow['instagram']);
+                                        $ytCount = count($handlesRow['youtube']);
+                                        $ttCount = count($handlesRow['tiktok']);
+                                    @endphp
+                                    <div class="flex items-center gap-2 mt-1 flex-wrap">
+                                        @if($igCount > 0)
+                                            <a href="{{ \App\Models\UserSocialHandle::buildProfileUrl('instagram', $handlesRow['instagram'][0]) }}" target="_blank"
+                                               class="text-pink-600 hover:text-pink-700 transition inline-flex items-center gap-0.5 font-bold"
+                                               title="Instagram: {{ implode(', ', array_map(fn($h) => '@' . $h, $handlesRow['instagram'])) }}">
                                                 <i class="fab fa-instagram text-sm"></i>
+                                                @if($igCount > 1)
+                                                    <span class="text-[10px] bg-pink-100 text-pink-800 px-1 rounded font-black">{{ $igCount }}</span>
+                                                @endif
                                             </a>
                                         @endif
-                                        @if($cliente->tiktok)
-                                            <a href="{{ $cliente->tiktok_url }}" target="_blank" class="text-gray-800 hover:text-black transition" title="TikTok">
+                                        @if(empty($isParceiro) && $ytCount > 0)
+                                            <a href="{{ \App\Models\UserSocialHandle::buildProfileUrl('youtube', $handlesRow['youtube'][0]) }}" target="_blank"
+                                               class="text-red-600 hover:text-red-700 transition inline-flex items-center gap-0.5 font-bold"
+                                               title="YouTube: {{ implode(', ', array_map(fn($h) => '@' . $h, $handlesRow['youtube'])) }}">
+                                                <i class="fab fa-youtube text-sm"></i>
+                                                @if($ytCount > 1)
+                                                    <span class="text-[10px] bg-red-100 text-red-800 px-1 rounded font-black">{{ $ytCount }}</span>
+                                                @endif
+                                            </a>
+                                        @endif
+                                        @if($ttCount > 0)
+                                            <a href="{{ \App\Models\UserSocialHandle::buildProfileUrl('tiktok', $handlesRow['tiktok'][0]) }}" target="_blank"
+                                               class="text-gray-800 hover:text-black transition inline-flex items-center gap-0.5 font-bold"
+                                               title="TikTok: {{ implode(', ', array_map(fn($h) => '@' . $h, $handlesRow['tiktok'])) }}">
                                                 <i class="fab fa-tiktok text-sm"></i>
+                                                @if($ttCount > 1)
+                                                    <span class="text-[10px] bg-gray-200 text-gray-800 px-1 rounded font-black">{{ $ttCount }}</span>
+                                                @endif
                                             </a>
                                         @endif
                                         @if($cliente->whatsapp)
-                                            <a href="{{ $cliente->whatsapp_url }}" target="_blank" class="text-green-500 hover:text-green-600 transition" title="WhatsApp">
+                                            <a href="{{ $cliente->whatsapp_url }}" target="_blank" class="text-green-600 hover:text-green-700 transition" title="WhatsApp">
                                                 <i class="fab fa-whatsapp text-sm"></i>
                                             </a>
                                         @endif

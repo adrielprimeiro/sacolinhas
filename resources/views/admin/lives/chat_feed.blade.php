@@ -90,6 +90,13 @@
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2) !important;
         transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease;
         cursor: pointer;
+        content-visibility: auto;
+        contain-intrinsic-size: auto 104px;
+    }
+
+    .scan-item {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 84px;
     }
 
     .chat-card:hover {
@@ -616,13 +623,37 @@
                     </button>
                 </div>
 
-                <!-- Barra de Contador de Itens Bipados -->
+                <!-- Barra de Contador, Filtros Rápidos e Busca de Itens Bipados -->
                 <div class="px-3 py-2 bg-gray-50 border-b border-gray-100 shrink-0 flex items-center justify-between gap-2 flex-wrap min-h-[46px]">
-                    <div class="flex items-center gap-2 shrink-0">
-                        <span class="text-xs text-gray-700 font-extrabold flex items-center gap-1.5">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-xs text-gray-700 font-extrabold flex items-center gap-1.5 shrink-0">
                             <i class="fas fa-tags text-indigo-500 text-[11px]"></i>
-                            <span>Itens Bipados na Live: <strong id="scan-count" class="text-emerald-700 font-black">0</strong></span>
+                            <span>Itens: <strong id="scan-count" class="text-emerald-700 font-black">0</strong></span>
+                            <span id="scan-visible-count-badge" class="hidden text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800 border border-indigo-200"></span>
                         </span>
+
+                        <!-- Filtros Rápidos de Itens (Performance & Foco Operacional) -->
+                        <div class="flex items-center gap-1 bg-white p-0.5 rounded-xl border border-gray-200 shadow-2xs">
+                            <button type="button" id="scan-filter-btn-all" onclick="setScanItemsFilter('all')" class="px-2 py-0.5 rounded-lg text-[10.5px] font-black transition cursor-pointer" style="background-color: #4f46e5; color: #ffffff;">Todos</button>
+                            <button type="button" id="scan-filter-btn-pending" onclick="setScanItemsFilter('pending')" class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer" style="background-color: transparent; color: #374151;" title="Mostrar apenas peças sem compradora vinculada">Sem sacola</button>
+                            <button type="button" id="scan-filter-btn-queue" onclick="setScanItemsFilter('queue')" class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer" style="background-color: transparent; color: #374151;" title="Mostrar peças com clientes comentando na fila">Com fila</button>
+                            <button type="button" id="scan-filter-btn-recent30" onclick="setScanItemsFilter('recent30')" class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer" style="background-color: transparent; color: #374151;" title="Mostrar apenas os últimos 30 itens bipados">Últimos 30</button>
+                        </div>
+
+                        <!-- Busca Rápida por Código ou Nome da Peça -->
+                        <div class="relative flex items-center">
+                            <i class="fas fa-search absolute left-2 text-gray-400 text-[10px] pointer-events-none"></i>
+                            <input type="text"
+                                   id="scan-items-search-input"
+                                   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true"
+                                   oninput="handleScanItemsSearch(this.value)"
+                                   onkeydown="if(event.key==='Escape'){event.stopPropagation();clearScanItemsSearch();ensureScannerFocus(true);}"
+                                   placeholder="Buscar #cód ou peça..."
+                                   class="w-36 sm:w-44 pl-6 pr-5 py-1 rounded-lg border border-gray-300 bg-white text-[11px] font-bold text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-500">
+                            <button type="button" id="scan-items-search-clear" onclick="clearScanItemsSearch()" class="hidden absolute right-1.5 text-gray-400 hover:text-gray-700 cursor-pointer p-0.5" title="Limpar busca de itens">
+                                <i class="fas fa-times-circle text-[10px]"></i>
+                            </button>
+                        </div>
                     </div>
 
                     <!-- ÁREA DESTACADA À DIREITA: CADASTRO PRÉVIO DO IG (AGUARDANDO TELEFONE) -->
@@ -710,35 +741,54 @@
 
 <!-- MODAL VINCULAR CLIENTE -->
 <div id="link-user-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4" style="z-index: 99999;">
-    <div class="bg-white rounded-2xl shadow-2xl border border-gray-100 max-w-md w-full p-6 mx-auto transform transition-all duration-300">
-        <div class="flex justify-between items-start border-b border-gray-100 pb-3 mb-4">
-            <h3 class="text-base font-extrabold text-gray-900 flex items-center gap-2">
+    <div class="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-md w-full p-6 mx-auto transform transition-all duration-300" style="background-color: #ffffff !important; color: #111827 !important;">
+        <div class="flex justify-between items-start border-b border-gray-100 pb-3 mb-3">
+            <h3 class="text-base font-extrabold text-gray-900 flex items-center gap-2" style="color: #111827 !important;">
                 <i class="fas fa-link text-indigo-600"></i>
                 <span>Vincular Usuário da Live</span>
             </h3>
-            <button onclick="closeLinkModal()" class="text-gray-400 hover:text-gray-600 text-2xl font-bold p-1 leading-none">&times;</button>
+            <button onclick="closeLinkModal()" class="text-gray-500 hover:text-gray-800 text-2xl font-bold p-1 leading-none cursor-pointer">&times;</button>
         </div>
         
-        <p class="text-xs text-gray-500 mb-4 leading-relaxed">
-            Associe o usuário <strong id="modal-display-username" class="text-indigo-600 font-extrabold">@usuario</strong> (<span id="modal-display-platform" class="text-gray-800 font-bold uppercase"></span>) a um cliente cadastrado no sistema para salvar as peças na sacola dele.
+        <p class="text-xs text-gray-700 mb-3 leading-relaxed" style="color: #374151 !important;">
+            Anexe o usuário <strong id="modal-display-username" class="text-indigo-700 font-extrabold">@usuario</strong> (<span id="modal-display-platform" class="text-gray-900 font-extrabold uppercase"></span>) a uma cliente cadastrada.
         </p>
+
+        <!-- Seletor de Plataforma (Instagram / YouTube / TikTok) -->
+        <div class="mb-3">
+            <label class="block text-[11px] font-bold text-gray-700 uppercase mb-1.5" style="color: #374151 !important;">Rede Social deste @:</label>
+            <div class="grid grid-cols-3 gap-2">
+                <button type="button" id="link-plat-btn-instagram" onclick="setLinkModalPlatform('instagram')" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer flex items-center justify-center gap-1.5" style="background-color: #fdf2f8; color: #9d174d; border-color: #f9a8d4;">
+                    <i class="fab fa-instagram"></i> Instagram
+                </button>
+                <button type="button" id="link-plat-btn-youtube" onclick="setLinkModalPlatform('youtube')" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer flex items-center justify-center gap-1.5" style="background-color: #f3f4f6; color: #374151; border-color: #d1d5db;">
+                    <i class="fab fa-youtube"></i> YouTube
+                </button>
+                <button type="button" id="link-plat-btn-tiktok" onclick="setLinkModalPlatform('tiktok')" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer flex items-center justify-center gap-1.5" style="background-color: #f3f4f6; color: #374151; border-color: #d1d5db;">
+                    <i class="fab fa-tiktok"></i> TikTok
+                </button>
+            </div>
+            <p class="text-[10.5px] font-semibold mt-1.5 px-2.5 py-1.5 rounded-lg" style="background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe;">
+                <i class="fas fa-layer-group mr-1"></i> Este @ será <strong>adicionado</strong> ao perfil da cliente sem apagar os outros @s já salvos.
+            </p>
+        </div>
         
         <input type="hidden" id="modal-input-username">
         <input type="hidden" id="modal-input-platform">
 
-        <div class="mb-4">
-            <label class="block text-xs font-bold text-gray-700 mb-1">Buscar Cliente por Nome, Apelido ou Celular:</label>
-            <input type="text" id="modal-search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="searchClients(this.value)" onkeydown="handleLinkUserSearchKeydown(event)" placeholder="Digite o nome da cliente..." class="w-full p-2.5 rounded-xl border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-xs font-semibold bg-gray-50">
+        <div class="mb-3">
+            <label class="block text-xs font-bold text-gray-800 mb-1" style="color: #1f2937 !important;">Buscar Cliente por Nome, @Instagram, @YouTube, Apelido ou Celular:</label>
+            <input type="text" id="modal-search-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" oninput="searchClients(this.value)" onkeydown="handleLinkUserSearchKeydown(event)" placeholder="Digite o nome, @ ou celular da cliente..." class="w-full p-2.5 rounded-xl border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-xs font-semibold bg-gray-50 text-gray-900" style="color: #111827 !important; background-color: #f9fafb !important;">
         </div>
 
-        <div id="modal-search-results" class="max-h-48 overflow-y-auto space-y-2 border border-gray-100 rounded-xl p-2 bg-gray-50">
+        <div id="modal-search-results" class="max-h-52 overflow-y-auto space-y-2 border border-gray-200 rounded-xl p-2 bg-gray-50">
             <!-- Resultados Ajax -->
-            <p class="text-xs text-gray-400 text-center py-4">Comece a digitar para pesquisar clientes.</p>
+            <p class="text-xs text-gray-500 text-center py-4">Comece a digitar para pesquisar clientes.</p>
         </div>
         
-        <div class="mt-5 flex items-center justify-between border-t border-gray-100 pt-4">
-            <span class="text-[11px] text-gray-400">Dica: <kbd class="px-1.5 py-0.5 bg-gray-200 rounded text-[10px] font-mono text-gray-700">↑</kbd> <kbd class="px-1.5 py-0.5 bg-gray-200 rounded text-[10px] font-mono text-gray-700">↓</kbd> navega, <kbd class="px-1.5 py-0.5 bg-gray-200 rounded text-[10px] font-mono text-gray-700">Enter</kbd> vincula</span>
-            <button onclick="closeLinkModal()" class="px-4 py-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition cursor-pointer">Cancelar</button>
+        <div class="mt-4 flex items-center justify-between border-t border-gray-100 pt-3">
+            <span class="text-[11px] text-gray-500">Dica: <kbd class="px-1.5 py-0.5 bg-gray-200 rounded text-[10px] font-mono text-gray-800">↑</kbd> <kbd class="px-1.5 py-0.5 bg-gray-200 rounded text-[10px] font-mono text-gray-800">↓</kbd> navega, <kbd class="px-1.5 py-0.5 bg-gray-200 rounded text-[10px] font-mono text-gray-800">Enter</kbd> vincula</span>
+            <button onclick="closeLinkModal()" class="px-4 py-2 border border-gray-300 rounded-xl text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 transition cursor-pointer">Cancelar</button>
         </div>
     </div>
 </div>
@@ -863,7 +913,7 @@
         <div class="p-4 border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/50">
             <div class="relative">
                 <i class="fas fa-search absolute left-3.5 top-3.5 text-gray-400 text-sm"></i>
-                <input type="text" id="manual-buyer-search-input" placeholder="Buscar por Nome, @Instagram, WhatsApp ou CPF..." class="w-full pl-10 pr-10 py-2.5 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-2xl text-xs sm:text-sm font-semibold text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-xs" autocomplete="off" oninput="handleManualBuyerSearchInput(this.value)" onkeydown="handleManualBuyerSearchKeydown(event)">
+                <input type="text" id="manual-buyer-search-input" placeholder="Buscar por Nome, @Instagram, @YouTube, @TikTok, WhatsApp ou CPF..." class="w-full pl-10 pr-10 py-2.5 bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-700 rounded-2xl text-xs sm:text-sm font-semibold text-gray-800 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition shadow-xs" autocomplete="off" oninput="handleManualBuyerSearchInput(this.value)" onkeydown="handleManualBuyerSearchKeydown(event)">
                 <button type="button" id="manual-buyer-search-clear" onclick="clearManualBuyerSearch()" class="hidden absolute right-3.5 top-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-0.5 cursor-pointer">
                     <i class="fas fa-times-circle text-sm"></i>
                 </button>
@@ -913,29 +963,40 @@
             <div>
                 <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">Nome Completo</label>
                 <input type="text" id="quick-client-name" placeholder="Ex: Maria Eduarda Silva" style="width: 100%; padding: 8px 12px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 10px; outline: none; box-sizing: border-box;">
-                <p style="color: #64748b !important; font-size: 10.5px; margin: 4px 0 0 0;">Se vazio, usará o @ do Instagram/TikTok.</p>
+                <p style="color: #64748b !important; font-size: 10.5px; margin: 4px 0 0 0;">Se vazio, usará o @ do Instagram, YouTube ou TikTok.</p>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
                 <div>
                     <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">
-                        <i class="fab fa-instagram" style="color: #e1306c; margin-right: 2px;"></i> Instagram
+                        <i class="fab fa-instagram" style="color: #e1306c; margin-right: 2px;"></i> Instagram(s)
                     </label>
                     <div style="display: flex;">
                         <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #e2e8f0; border: 1.5px solid #cbd5e1; border-right: none; border-radius: 10px 0 0 10px; color: #475569; font-size: 12px; font-weight: 800;">@</span>
-                        <input type="text" id="quick-client-instagram" placeholder="usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
+                        <input type="text" id="quick-client-instagram" placeholder="ig1, ig2 (opcional)" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
                     </div>
                 </div>
 
                 <div>
                     <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">
-                        <i class="fab fa-tiktok" style="color: #000000; margin-right: 2px;"></i> TikTok
+                        <i class="fab fa-youtube" style="color: #dc2626; margin-right: 2px;"></i> YouTube
                     </label>
                     <div style="display: flex;">
-                        <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #e2e8f0; border: 1.5px solid #cbd5e1; border-right: none; border-radius: 10px 0 0 10px; color: #475569; font-size: 12px; font-weight: 800;">@</span>
-                        <input type="text" id="quick-client-tiktok" placeholder="usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
+                        <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #fee2e2; border: 1.5px solid #fca5a5; border-right: none; border-radius: 10px 0 0 10px; color: #991b1b; font-size: 12px; font-weight: 800;">@</span>
+                        <input type="text" id="quick-client-youtube" placeholder="canal / usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
                     </div>
                 </div>
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">
+                    <i class="fab fa-tiktok" style="color: #000000; margin-right: 2px;"></i> TikTok
+                </label>
+                <div style="display: flex;">
+                    <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #e2e8f0; border: 1.5px solid #cbd5e1; border-right: none; border-radius: 10px 0 0 10px; color: #475569; font-size: 12px; font-weight: 800;">@</span>
+                    <input type="text" id="quick-client-tiktok" placeholder="usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
+                </div>
+                <p style="color: #64748b !important; font-size: 10px; margin: 3px 0 0 0;">Dica: pode separar vários @s da mesma rede por vírgula (ex: ig_pessoal, ig_loja).</p>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
@@ -1387,8 +1448,8 @@
                 <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b; margin-bottom: 6px;">
                     Plataformas Conectadas <span style="color: #dc2626;">*</span>
                 </label>
-                <div class="grid grid-cols-2 gap-3">
-                    <label class="flex items-center gap-3 p-3 rounded-xl border-2 border-indigo-200 bg-indigo-50/50 cursor-pointer hover:bg-indigo-50 transition">
+                <div class="grid grid-cols-3 gap-2.5">
+                    <label class="flex items-center gap-2.5 p-3 rounded-xl border-2 border-indigo-200 bg-indigo-50/50 cursor-pointer hover:bg-indigo-50 transition">
                         <input type="checkbox" value="instagram" class="open-live-platform w-4 h-4 text-indigo-600 rounded border-gray-300" checked>
                         <div>
                             <strong class="text-xs font-black text-slate-900 flex items-center gap-1.5">
@@ -1398,13 +1459,23 @@
                         </div>
                     </label>
 
-                    <label class="flex items-center gap-3 p-3 rounded-xl border-2 border-cyan-200 bg-cyan-50/40 cursor-pointer hover:bg-cyan-50 transition">
+                    <label class="flex items-center gap-2.5 p-3 rounded-xl border-2 border-cyan-200 bg-cyan-50/40 cursor-pointer hover:bg-cyan-50 transition">
                         <input type="checkbox" value="tiktok" class="open-live-platform w-4 h-4 text-indigo-600 rounded border-gray-300" checked>
                         <div>
                             <strong class="text-xs font-black text-slate-900 flex items-center gap-1.5">
                                 <i class="fab fa-tiktok text-slate-900"></i> TikTok
                             </strong>
                             <small class="text-[10px] text-gray-500 block">@_minhamania</small>
+                        </div>
+                    </label>
+
+                    <label class="flex items-center gap-2.5 p-3 rounded-xl border-2 border-red-200 bg-red-50/40 cursor-pointer hover:bg-red-50 transition">
+                        <input type="checkbox" value="youtube" class="open-live-platform w-4 h-4 text-red-600 rounded border-gray-300" checked>
+                        <div>
+                            <strong class="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                                <i class="fab fa-youtube text-red-600"></i> YouTube
+                            </strong>
+                            <small class="text-[10px] text-gray-500 block">Chat ao Vivo</small>
                         </div>
                     </label>
                 </div>
@@ -1415,7 +1486,7 @@
                 <strong style="font-weight: 900; display: flex; align-items: center; gap: 6px; color: #064e3b; margin-bottom: 2px;">
                     <i class="fas fa-magic" style="color: #059669;"></i> Automação Completa:
                 </strong>
-                Ao abrir a live, o sistema ativará automaticamente os canais de captura do Instagram e TikTok e passará a gravar todas as mensagens e sacolinhas em tempo real.
+                Ao abrir a live, o sistema ativará automaticamente os canais de captura (Instagram, TikTok e YouTube) e passará a gravar todas as mensagens e sacolinhas em tempo real.
             </div>
 
             <!-- Botões -->
@@ -2361,9 +2432,32 @@
         clearTimeout(window._scanDupBannerTimeout);
     }
 
-    function renderLiveCodeHtml(item) {
+    function renderLiveAppearancesBadgeHtml(count) {
+        const n = parseInt(count, 10);
+        if (!n || isNaN(n) || n < 1) return '';
+
+        let style = 'background-color: #ecfdf5; color: #065f46; border: 1px solid #6ee7b7;';
+        let title = '1ª vez que esta peça é mostrada em live (novidade)';
+        if (n === 2) {
+            style = 'background-color: #eff6ff; color: #1e40af; border: 1px solid #93c5fd;';
+            title = '2ª live em que esta peça aparece';
+        } else if (n === 3) {
+            style = 'background-color: #fffbeb; color: #92400e; border: 1px solid #fcd34d;';
+            title = '3ª live em que esta peça aparece';
+        } else if (n >= 4) {
+            style = 'background-color: #fef2f2; color: #991b1b; border: 1px solid #fca5a5;';
+            title = `${n}ª live em que esta peça aparece`;
+        }
+
+        return `<span class="inline-flex items-center px-1.5 py-0.5 text-[9.5px] font-black rounded-md leading-none select-none" style="${style}" title="${title}">${n}ª live</span>`;
+    }
+
+    function renderLiveCodeHtml(item, precomputedDup = undefined) {
+        const appearancesBadge = renderLiveAppearancesBadgeHtml(item ? item.liveAppearancesCount : 0);
         if (item && item.liveCode) {
-            const dup = checkLiveCodeDuplicate(item.liveCode, item.id, item.code, item.itemId);
+            const dup = precomputedDup !== undefined
+                ? precomputedDup
+                : checkLiveCodeDuplicate(item.liveCode, item.id, item.code, item.itemId);
             const dupBadge = dup
                 ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] bg-red-100 text-red-700 font-black rounded border border-red-300 ml-1 animate-pulse" title="Código repetido na live! Já usado no item #${escapeHtml(dup.code)}">
                     <i class="fas fa-exclamation-triangle text-[8px] text-red-600"></i> Repetido (Já em #${escapeHtml(dup.code)})
@@ -2373,6 +2467,7 @@
             return `<p class="text-[11px] text-indigo-600 font-extrabold scan-item-live-code flex items-center flex-wrap gap-1">
                 <i class="fas fa-tag text-[9px]"></i> <span>${escapeHtml(item.liveCode)}</span>
                 <button type="button" onclick="editItemLiveCode('${item.id}')" title="Alterar código da live" class="text-gray-400 hover:text-indigo-600 ml-0.5 p-0.5 cursor-pointer"><i class="fas fa-pen text-[8px]"></i></button>
+                ${appearancesBadge}
                 ${dupBadge}
             </p>`;
         } else {
@@ -2380,6 +2475,7 @@
             return `<p class="text-[10px] text-amber-600 font-bold italic scan-item-live-code flex items-center gap-1">
                 <i class="fas fa-clock text-[9px]"></i> Aguardando código da live
                 <button type="button" onclick="editItemLiveCode('${scanId}')" title="Inserir código da live" class="text-amber-500 hover:text-amber-700 ml-1 p-0.5 cursor-pointer"><i class="fas fa-plus-circle text-[9px]"></i></button>
+                ${appearancesBadge}
             </p>`;
         }
     }
@@ -2404,30 +2500,69 @@
         }
 
         item.liveCode = cleanCod;
+        item._lastLiveCodeSig = null;
+        item._lastBuyerSig = null;
         updateItemLiveCodeUI(scanId, cleanCod);
         refreshAllScanItemsLiveCodeUI();
         syncLinkItemToLive(item.itemId || null, item.code, cleanCod);
     }
 
-    function updateItemLiveCodeUI(scanId, liveCode) {
-        let itemEl = document.querySelector(`[data-scan-id="${scanId}"]`);
-        if (!itemEl) {
-            const it = bgScanItems.find(x => x.id === scanId);
-            if (it && it.code) itemEl = document.querySelector(`[data-code="${it.code}"]`);
-        }
+    function updateItemLiveCodeUI(scanId, liveCode, precomputedDup = undefined, skipBuyerRefresh = false) {
+        const it = bgScanItemsById.get(scanId) || bgScanItems.find(x => x.id === scanId);
+        let itemEl = getScanItemElement(scanId, it ? it.code : null);
         if (!itemEl) return;
-        const it = bgScanItems.find(x => x.id === scanId);
-        const wrapper = itemEl.querySelector('.scan-item-live-wrapper');
-        if (wrapper) {
-            wrapper.innerHTML = renderLiveCodeHtml(it || { id: scanId, liveCode: liveCode });
+
+        const effectiveLiveCode = it ? (it.liveCode || '') : (liveCode || '');
+        const dup = precomputedDup !== undefined
+            ? precomputedDup
+            : (effectiveLiveCode ? checkLiveCodeDuplicate(effectiveLiveCode, scanId, it?.code, it?.itemId) : null);
+        const appearancesCount = it && it.liveAppearancesCount ? Number(it.liveAppearancesCount) : 0;
+        const sig = `${effectiveLiveCode}|${dup ? (dup.code || dup.id) : ''}|${appearancesCount}`;
+
+        if (!it || it._lastLiveCodeSig !== sig) {
+            const wrapper = itemEl.querySelector('.scan-item-live-wrapper');
+            if (wrapper) {
+                wrapper.innerHTML = renderLiveCodeHtml(it || { id: scanId, liveCode: liveCode }, dup);
+            }
+            if (it) it._lastLiveCodeSig = sig;
         }
-        updateScanItemBuyerUI(scanId);
+        if (!skipBuyerRefresh) {
+            updateScanItemBuyerUI(scanId);
+        }
     }
 
     function refreshAllScanItemsLiveCodeUI() {
-        bgScanItems.forEach(item => {
-            updateItemLiveCodeUI(item.id, item.liveCode);
-        });
+        // Indexação O(N) para detectar duplicidades sem custo O(N²)
+        const codeGroups = new Map();
+        for (let i = 0; i < bgScanItems.length; i++) {
+            const it = bgScanItems[i];
+            if (!it.liveCode) continue;
+            const norm = String(it.liveCode).trim().toUpperCase();
+            if (!norm) continue;
+            let grp = codeGroups.get(norm);
+            if (!grp) {
+                grp = [];
+                codeGroups.set(norm, grp);
+            }
+            grp.push(it);
+        }
+
+        for (let i = 0; i < bgScanItems.length; i++) {
+            const item = bgScanItems[i];
+            let dup = null;
+            if (item.liveCode) {
+                const norm = String(item.liveCode).trim().toUpperCase();
+                const grp = codeGroups.get(norm);
+                if (grp && grp.length > 1) {
+                    dup = grp.find(other =>
+                        other.id !== item.id &&
+                        other.code !== item.code &&
+                        !(item.itemId && other.itemId && other.itemId === item.itemId)
+                    ) || null;
+                }
+            }
+            updateItemLiveCodeUI(item.id, item.liveCode, dup, true);
+        }
     }
 
     function openEditItemPriceModal(identifier, buttonEl = null) {
@@ -3015,6 +3150,11 @@
                 const found = bgScanItems.find(x => (code && x.code === code) || (itemId && x.itemId === itemId));
                 if (found) {
                     found.itemId = data.data.item_id;
+                    if (data.data.live_appearances_count) {
+                        found.liveAppearancesCount = Number(data.data.live_appearances_count);
+                    }
+                    registerScanItemInMaps(found);
+                    updateItemLiveCodeUI(found.id, found.liveCode, undefined, true);
                 }
                 localStorage.setItem('last_live_item_biped', Date.now());
             }
@@ -3266,13 +3406,187 @@
         return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
-    /**
-     * Procura no chat todos os clientes que comentaram querendo o código da live ou código do item.
-     * Ignora terminantemente mensagens que são telefones/WhatsApp ou comentários genéricos de conversa.
-     */
-    function findAllSpeakersForCode(liveCode, code, itemTimestamp, dismissedUsers = null) {
-        if (!allLiveMessages || allLiveMessages.length === 0) return [];
+    // =========================================================================
+    // MOTOR DE ÍNDICE INVERTIDO O(1) PARA PEDIDOS DE CÓDIGO NO CHAT
+    // =========================================================================
+    const CANCEL_MSG_REGEX = /(?:tira|tirar|cancela|cancelar|cancelo|passo|passa|desisto|desiste|devolve|devolver|remove|remover|errei|enganei|nao\s*[eé]|não\s*[eé]|nao\s*quero|não\s*quero|nao\s*era|não\s*era)/i;
+    const BR_PHONE_REGEX_1 = /(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9\s*)?\d{4}[-\s.]?\d{4}/;
+    const BR_PHONE_REGEX_2 = /\b\d{4,5}[-\s.]\d{4}\b/;
+    const QUESTION_WORDS_REGEX = /(?:tem|ainda|veste|calca|calça|qual|quanto|valor|preco|preço|tamanho|ja\s*foi|já\s*foi|vendeu|mostra)/i;
 
+    const bgScanItemsById = new Map();
+    const bgScanItemsByItemId = new Map();
+    const bgScanItemsByCode = new Map();
+    const scanItemElById = new Map();
+    const allMessagesById = new Map();
+    const indexedMsgIds = new Set();
+    const speakersIndexByToken = new Map();
+    const targetRegexCache = new Map();
+
+    function registerScanItemInMaps(item) {
+        if (!item) return;
+        if (item.id) bgScanItemsById.set(item.id, item);
+        if (item.itemId) bgScanItemsByItemId.set(String(item.itemId), item);
+        if (item.code) bgScanItemsByCode.set(String(item.code).trim().toUpperCase(), item);
+    }
+
+    function unregisterScanItemFromMaps(item) {
+        if (!item) return;
+        if (item.id) {
+            bgScanItemsById.delete(item.id);
+            scanItemElById.delete(item.id);
+        }
+        if (item.itemId) bgScanItemsByItemId.delete(String(item.itemId));
+        if (item.code) bgScanItemsByCode.delete(String(item.code).trim().toUpperCase());
+    }
+
+    function getScanItemElement(scanId, code = null) {
+        let el = scanItemElById.get(scanId);
+        if (el && el.isConnected) return el;
+        el = document.querySelector(`[data-scan-id="${scanId}"]`);
+        if (!el && code) {
+            el = document.querySelector(`[data-code="${code}"]`);
+        }
+        if (el) scanItemElById.set(scanId, el);
+        return el;
+    }
+
+    function getTargetRegexPack(target) {
+        let pack = targetRegexCache.get(target);
+        if (pack) return pack;
+        const esc = escapeRegex(target);
+        pack = {
+            unitRe: new RegExp('(?:^|\\s)' + esc + '(?:\\s*(?:hrs|horas|reais|conto|\\$|cm|kg|%)|(?:h|m|g))(?:\\s|$)', 'i'),
+            priceRe: new RegExp('(?:r\\$|\\$|custa|valor|preço|paguei)\\s*' + esc, 'i'),
+            ageRe: new RegExp('(?:tenho|com)\\s*' + esc + '\\s*(?:anos|ano)', 'i'),
+            buyIntentRe: new RegExp('(?:^|\\b)(?:p|pe[çc]a|c[oó]d(?:igo)?|item|quero|eu|meu|minha|leva|fica|pego|separa|reserva)?\\s*#?' + esc + '\\s*(?:eu|quero|meu|minha|pra\\s*mim|por\\s*favor|p|m|g|gg|k|pfv)?(?:$|\\b)', 'i'),
+            prefixDirectRe: new RegExp('(?:^|\\b)p[-_.]?' + esc + '(?:$|\\b)', 'i'),
+            isolatedRe: new RegExp('(?:^|[^a-z0-9])#?' + esc + '(?:$|[^a-z0-9])', 'i')
+        };
+        targetRegexCache.set(target, pack);
+        return pack;
+    }
+
+    function resetSpeakersIndex() {
+        allMessagesById.clear();
+        indexedMsgIds.clear();
+        speakersIndexByToken.clear();
+    }
+
+    function extractTokensFromMessage(msgText) {
+        const tokens = new Set();
+        const cleanMsgOnly = msgText.replace(/^[#\s]+|[#\s]+$/g, '');
+        const cleanWithoutPrefix = cleanMsgOnly.replace(/^(?:p(?:e[çc]a)?|c[oó]d(?:igo)?|item|#)[\s\-_.]*/i, '');
+
+        if (cleanMsgOnly) tokens.add(cleanMsgOnly);
+        if (cleanWithoutPrefix) tokens.add(cleanWithoutPrefix);
+
+        const alnumMatches = msgText.match(/[a-z0-9]+(?:-[a-z0-9]+)*/gi);
+        if (alnumMatches) {
+            for (let j = 0; j < alnumMatches.length; j++) {
+                const t = alnumMatches[j].toLowerCase();
+                if (!t) continue;
+                tokens.add(t);
+
+                // Prefixo "p" colado ao número (ex: "p101", "p-101")
+                const pMatch = t.match(/^p[-_.]?(\d+)$/i);
+                if (pMatch) {
+                    tokens.add(pMatch[1]);
+                }
+
+                // Versões numéricas normalizadas (com/sem zero à esquerda)
+                if (/^\d+$/.test(t)) {
+                    const num = parseInt(t, 10);
+                    if (!isNaN(num)) {
+                        const rawNum = String(num);
+                        tokens.add(rawNum);
+                        if (rawNum.length === 1) tokens.add('0' + rawNum);
+                    }
+                }
+            }
+        }
+
+        const digitMatches = msgText.match(/\d+/g);
+        if (digitMatches) {
+            for (let j = 0; j < digitMatches.length; j++) {
+                const d = digitMatches[j];
+                tokens.add(d);
+                const num = parseInt(d, 10);
+                if (!isNaN(num)) {
+                    const rawNum = String(num);
+                    tokens.add(rawNum);
+                    if (rawNum.length === 1) tokens.add('0' + rawNum);
+                }
+            }
+        }
+
+        return { tokens, cleanMsgOnly, cleanWithoutPrefix };
+    }
+
+    function indexMessagesForLookup(msgs) {
+        const touchedTokens = new Set();
+        if (!Array.isArray(msgs) || msgs.length === 0) return touchedTokens;
+
+        for (let i = 0; i < msgs.length; i++) {
+            const msg = msgs[i];
+            if (!msg || !msg.id) continue;
+            allMessagesById.set(msg.id, msg);
+
+            if (indexedMsgIds.has(msg.id)) continue;
+            indexedMsgIds.add(msg.id);
+
+            if (!msg.message) continue;
+            const rawMsg = String(msg.message).trim();
+            if (!rawMsg) continue;
+            const msgText = rawMsg.toLowerCase();
+
+            // Filtros globais executados UMA única vez por mensagem na vida da live
+            if (CANCEL_MSG_REGEX.test(msgText)) continue;
+
+            const digitsOnly = msgText.replace(/\D/g, '');
+            if (digitsOnly.length >= 7) continue;
+
+            if (BR_PHONE_REGEX_1.test(msgText) || BR_PHONE_REGEX_2.test(msgText)) continue;
+
+            if (msgText.includes('?') && QUESTION_WORDS_REGEX.test(msgText)) continue;
+
+            const msgTimeMs = msg.created_at ? new Date(msg.created_at).getTime() : 0;
+            let formattedTime = '';
+            try {
+                if (msg.created_at) {
+                    formattedTime = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                }
+            } catch (e) {}
+
+            const { tokens, cleanMsgOnly, cleanWithoutPrefix } = extractTokensFromMessage(msgText);
+            if (tokens.size === 0) continue;
+
+            const entry = {
+                id: msg.id,
+                msg: msg,
+                cleanUser: (msg.username || 'usuario').trim().toLowerCase(),
+                msgText: msgText,
+                cleanMsgOnly: cleanMsgOnly,
+                cleanWithoutPrefix: cleanWithoutPrefix,
+                msgTimeMs: msgTimeMs,
+                formattedTime: formattedTime
+            };
+
+            tokens.forEach(tok => {
+                let bucket = speakersIndexByToken.get(tok);
+                if (!bucket) {
+                    bucket = [];
+                    speakersIndexByToken.set(tok, bucket);
+                }
+                bucket.push(entry);
+                touchedTokens.add(tok);
+            });
+        }
+
+        return touchedTokens;
+    }
+
+    function getItemLookupTargets(liveCode, code) {
         const targets = [];
         const shortLiveCodes = [];
 
@@ -3296,93 +3610,82 @@
             const c = String(code).replace(/^[#\s]+/, '').trim().toLowerCase();
             if (c && !targets.includes(c)) targets.push(c);
         }
+        return { targets, shortLiveCodes };
+    }
+
+    /**
+     * Procura no índice invertido O(1) todos os clientes que comentaram querendo o código da live ou código do item.
+     * Mantém 100% das regras de negócio sem varrer todas as mensagens a cada ciclo.
+     */
+    function findAllSpeakersForCode(liveCode, code, itemTimestamp, dismissedUsers = null) {
+        if (!allLiveMessages || allLiveMessages.length === 0) return [];
+
+        const { targets, shortLiveCodes } = getItemLookupTargets(liveCode, code);
         if (targets.length === 0) return [];
+
+        // Coleta apenas as mensagens candidatas do índice invertido (normalmente 0 a 5 mensagens!)
+        const candidatesMap = new Map();
+        for (let t = 0; t < targets.length; t++) {
+            const bucket = speakersIndexByToken.get(targets[t]);
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+                const entry = bucket[b];
+                if (!candidatesMap.has(entry.id)) {
+                    candidatesMap.set(entry.id, entry);
+                }
+            }
+        }
+
+        if (candidatesMap.size === 0) return [];
+
+        const candidates = Array.from(candidatesMap.values());
+        if (candidates.length > 1) {
+            candidates.sort((a, b) => a.id - b.id);
+        }
 
         const queue = [];
         const seenUsers = new Set();
-
         const itemTimeMs = itemTimestamp ? Number(itemTimestamp) : null;
 
-        for (let i = 0; i < allLiveMessages.length; i++) {
-            const msg = allLiveMessages[i];
-            if (!msg || !msg.message) continue;
+        for (let i = 0; i < candidates.length; i++) {
+            const entry = candidates[i];
+            const msg = allMessagesById.get(entry.id) || entry.msg;
+            const cleanUser = entry.cleanUser;
 
-            const cleanUser = (msg.username || 'usuario').trim().toLowerCase();
             if (seenUsers.has(cleanUser)) continue;
             if (dismissedUsers && (dismissedUsers.has(cleanUser) || dismissedUsers.has('@' + cleanUser))) continue;
 
-            const rawMsg = msg.message.trim();
-            const msgText = rawMsg.toLowerCase();
-
-            // 1. FILTRAR CANCELAMENTOS / DESISTÊNCIAS / NEGAÇÕES:
-            // Ex: "tira 215", "gra tira o 215", "cancela 215", "não é 215", "passo 215", "desisto 215", "tira o"
-            if (/(?:tira|tirar|cancela|cancelar|cancelo|passo|passa|desisto|desiste|devolve|devolver|remove|remover|errei|enganei|nao\s*[eé]|não\s*[eé]|nao\s*quero|não\s*quero|nao\s*era|não\s*era)/i.test(msgText)) {
+            // Ignorar mensagens de mais de 25 min antes do item ser bipado
+            if (itemTimeMs && entry.msgTimeMs && (itemTimeMs - entry.msgTimeMs) > (25 * 60 * 1000)) {
                 continue;
             }
 
-            // 2. FILTRAR TELEFONES: Se a mensagem tiver 7 ou mais dígitos totais, é telefone de cadastro, não pedido!
-            const digitsOnly = msgText.replace(/\D/g, '');
-            if (digitsOnly.length >= 7) continue;
-
-            // 3. FILTRAR PADRÕES TELEFÔNICOS BRASILEIROS (ex: 19 9999-9999, (11) 98888-8888, 9999-8888)
-            if (/(?:\+?55\s*)?(?:\(?\d{2}\)?\s*)?(?:9\s*)?\d{4}[-\s.]?\d{4}/.test(msgText) || /\b\d{4,5}[-\s.]\d{4}\b/.test(msgText)) {
-                continue;
-            }
-
-            // 4. FILTRAR DÚVIDAS / PERGUNTAS: Se tiver '?' e termos interrogativos (ex: "tem 101?", "veste quanto?", "qual valor?", "ainda tem?"), não é arremate
-            if (/\?/.test(msgText) && /(?:tem|ainda|veste|calca|calça|qual|quanto|valor|preco|preço|tamanho|ja\s*foi|já\s*foi|vendeu|mostra)/i.test(msgText)) {
-                continue;
-            }
-
-            // 5. FILTRAR MENSAGENS MUITO ANTIGAS (se o item tiver timestamp, ignorar msgs de mais de 25 min antes)
-            if (itemTimeMs && msg.created_at) {
-                const msgTimeMs = new Date(msg.created_at).getTime();
-                if (msgTimeMs && (itemTimeMs - msgTimeMs) > (25 * 60 * 1000)) {
-                    continue;
-                }
-            }
-
+            const msgText = entry.msgText;
+            const cleanMsgOnly = entry.cleanMsgOnly;
+            const cleanWithoutPrefix = entry.cleanWithoutPrefix;
             let matched = false;
 
-            // 5. Testar correspondência precisa com os alvos
-            for (const target of targets) {
-                // Caso A: Mensagem é EXATAMENTE o código, #código, p-código, peça código (ex: "101", "#101", "p101", "p 101", "peca 101", "0101")
-                const cleanMsgOnly = msgText.replace(/^[#\s]+|[#\s]+$/g, '');
-                const cleanWithoutPrefix = cleanMsgOnly.replace(/^(?:p(?:e[çc]a)?|c[oó]d(?:igo)?|item|#)[\s\-_.]*/i, '');
+            for (let t = 0; t < targets.length; t++) {
+                const target = targets[t];
+                // Caso A: Correspondência exata
                 if (cleanMsgOnly === target || cleanMsgOnly === ('#' + target) || cleanWithoutPrefix === target) {
                     matched = true;
                     break;
                 }
 
-                // Caso B: Se for código de live (ex: "101", "102", "125", "22"), validar intenção de compra ou separação estrita
+                const pack = getTargetRegexPack(target);
+                // Caso B: Código de live curto (validar intenção e excluir preços/horários/medidas)
                 if (shortLiveCodes.includes(target)) {
-                    // Ignora se for parte de preço, horas ou medidas
-                    if (new RegExp('(?:^|\\s)' + escapeRegex(target) + '(?:h|hrs|horas|reais|conto|\\$|cm|kg|m|g|%)(?:\\s|$)', 'i').test(msgText) ||
-                        new RegExp('(?:r\\$|\\$|custa|valor|preço|paguei)\\s*' + escapeRegex(target), 'i').test(msgText) ||
-                        new RegExp('(?:tenho|com)\\s*' + escapeRegex(target) + '\\s*(?:anos|ano)', 'i').test(msgText)) {
+                    if (pack.unitRe.test(msgText) || pack.priceRe.test(msgText) || pack.ageRe.test(msgText)) {
                         continue;
                     }
-
-                    // Padrões claros de pedido: "quero 101", "101 eu", "eu 101", "101 meu", "meu 101", "p101 eu", "101 pra mim", "101 p", "101 m", "101 g", "101 k", "#101", "p 101", "peça 101"
-                    const buyIntentRegex = new RegExp('(?:^|\\b)(?:p|pe[çc]a|c[oó]d(?:igo)?|item|quero|eu|meu|minha|leva|fica|pego|separa|reserva)?\\s*#?' + escapeRegex(target) + '\\s*(?:eu|quero|meu|minha|pra\\s*mim|por\\s*favor|p|m|g|gg|k|pfv)?(?:$|\\b)', 'i');
-                    
-                    // Regex com prefixo colado ao número (ex: "p101", "p-101", "p.101")
-                    const prefixDirectRegex = new RegExp('(?:^|\\b)p[-_.]?' + escapeRegex(target) + '(?:$|\\b)', 'i');
-
-                    // Regex de palavra isolada (delimitada por pontuação ou espaço)
-                    const isolatedRegex = new RegExp('(?:^|[^a-z0-9])#?' + escapeRegex(target) + '(?:$|[^a-z0-9])', 'i');
-
-                    if (buyIntentRegex.test(msgText) || prefixDirectRegex.test(msgText) || isolatedRegex.test(msgText)) {
-                        // Certificar de que não é apenas um texto longo de conversa
-                        if (msgText.length <= 40) {
-                            matched = true;
-                            break;
-                        }
+                    if (msgText.length <= 40 && (pack.buyIntentRe.test(msgText) || pack.prefixDirectRe.test(msgText) || pack.isolatedRe.test(msgText))) {
+                        matched = true;
+                        break;
                     }
                 } else {
-                    // Caso C: SKU de produto mais longo (4 a 6 dígitos, ex: 63586)
-                    const skuRegex = new RegExp('(?:^|[^a-z0-9])#?' + escapeRegex(target) + '(?:$|[^a-z0-9])', 'i');
-                    if (skuRegex.test(msgText)) {
+                    // Caso C: SKU de produto mais longo
+                    if (pack.isolatedRe.test(msgText)) {
                         matched = true;
                         break;
                     }
@@ -3392,13 +3695,6 @@
             if (matched) {
                 seenUsers.add(cleanUser);
                 const displayName = msg.user_name || msg.user_apelido || msg.username || 'usuario';
-                let formattedTime = '';
-                try {
-                    if (msg.created_at) {
-                        formattedTime = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                    }
-                } catch(e) {}
-
                 queue.push({
                     position: queue.length + 1,
                     id: msg.id,
@@ -3408,7 +3704,7 @@
                     whatsapp: msg.user_whatsapp || '',
                     plataforma: msg.plataforma || 'instagram',
                     text: msg.message,
-                    time: formattedTime
+                    time: entry.formattedTime
                 });
             }
         }
@@ -3521,7 +3817,7 @@
         }, reRenderNeeded ? 120 : 30);
     }
 
-    function renderScanItemBuyerHtml(item) {
+    function renderScanItemBuyerHtml(item, precomputedQueue = null) {
         if (!item.buyers) {
             item.buyers = [];
             if (item.buyerUsername) {
@@ -3554,7 +3850,9 @@
         }
 
         if (!item.dismissedUsers) item.dismissedUsers = new Set();
-        const queue = findAllSpeakersForCode(item.liveCode, item.code, item.timestamp, item.dismissedUsers);
+        const queue = precomputedQueue !== null
+            ? precomputedQueue
+            : findAllSpeakersForCode(item.liveCode, item.code, item.timestamp, item.dismissedUsers);
 
         // CASO 1: A peça JÁ TEM 1 OU MAIS COMPRADORES VINCULADOS
         if (item.buyers.length > 0) {
@@ -3591,9 +3889,9 @@
                                                 <span class="font-black truncate max-w-[140px]" style="color: #064e3b;" title="@${escapeHtml(cleanUser)} (Dê 2 cliques para ver no chat)">@${escapeHtml(cleanUser)}</span>
                                             ` : `
                                                 <button type="button" 
-                                                        onclick="event.stopPropagation(); openLinkModal('${escapeHtml(cleanUser)}', 'instagram', '${item.id}')" 
+                                                        onclick="event.stopPropagation(); openLinkModal('${escapeHtml(cleanUser)}', '', '${item.id}')" 
                                                         ondblclick="event.stopPropagation(); locateAndHighlightChatMessage('${item.id}', '${escapeHtml(cleanUser)}', ${b.liveMessageId || 'null'})" 
-                                                        title="IG sem cadastro! Clique para vincular (ou 2 cliques para ver no chat)" 
+                                                        title="Usuário sem cadastro! Clique para vincular (ou 2 cliques para ver no chat)" 
                                                         class="font-black truncate max-w-[120px] cursor-pointer hover:underline text-left border-none bg-transparent p-0 transition" 
                                                         style="color: #991b1b;">
                                                     @${escapeHtml(cleanUser)}
@@ -3610,8 +3908,8 @@
                                 <div class="flex items-center gap-1 shrink-0">
                                     ${!hasPhone ? `
                                         <button type="button" 
-                                                onclick="event.stopPropagation(); openLinkModal('${escapeHtml(cleanUser)}', 'instagram', '${item.id}')" 
-                                                title="Procurar cliente existente e associar este Instagram (@${escapeHtml(cleanUser)})" 
+                                                onclick="event.stopPropagation(); openLinkModal('${escapeHtml(cleanUser)}', '', '${item.id}')" 
+                                                title="Procurar cliente existente e anexar @${escapeHtml(cleanUser)}" 
                                                 class="px-1.5 py-0.5 rounded text-[9.5px] font-black cursor-pointer shadow-2xs transition hover:brightness-95 flex items-center gap-0.5 shrink-0" 
                                                 style="background-color: #fee2e2; color: #991b1b; border: 1px solid #f87171;">
                                             <i class="fas fa-link text-[8.5px]"></i> Vincular
@@ -3864,7 +4162,10 @@
             let html = '';
             if (users.length > 0) {
                 users.forEach(u => {
-                    const username = u.instagram || u.tiktok || u.name || ('cliente_' + u.id);
+                    const instas = Array.isArray(u.instagrams) && u.instagrams.length ? u.instagrams : (u.instagram ? [u.instagram] : []);
+                    const yts = Array.isArray(u.youtubes) && u.youtubes.length ? u.youtubes : (u.youtube ? [u.youtube] : []);
+                    const tts = Array.isArray(u.tiktoks) && u.tiktoks.length ? u.tiktoks : (u.tiktok ? [u.tiktok] : []);
+                    const username = instas[0] || yts[0] || tts[0] || u.name || ('cliente_' + u.id);
                     const displayName = u.name || u.apelido || username;
                     const initials = (u.name || username).slice(0, 2).toUpperCase();
                     const cleanPhone = u.whatsapp || u.phone || u.telefone_principal || '';
@@ -3875,17 +4176,23 @@
                         phone: cleanPhone
                     }));
 
+                    const socialPillsHtml = [
+                        ...instas.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold" style="background-color: #fce7f3; color: #9d174d;"><i class="fab fa-instagram text-[9px]"></i> @${escapeHtml(h)}</span>`),
+                        ...yts.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold" style="background-color: #fee2e2; color: #991b1b;"><i class="fab fa-youtube text-[9px]"></i> @${escapeHtml(h)}</span>`),
+                        ...tts.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold" style="background-color: #e2e8f0; color: #0f172a;"><i class="fab fa-tiktok text-[9px]"></i> @${escapeHtml(h)}</span>`),
+                    ].join('');
+
                     html += `
                         <div onclick="handleSelectManualBuyerClick(this)" data-user="${userPayload}" class="manual-buyer-result-item p-3 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700/60 border border-gray-200 dark:border-gray-700 rounded-2xl flex items-center justify-between cursor-pointer transition shadow-xs group">
                             <div class="flex items-center gap-2.5 min-w-0 pointer-events-none">
                                 <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-sm">
                                     ${escapeHtml(initials)}
                                 </div>
-                                <div class="truncate">
-                                    <div class="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
+                                <div class="min-w-0">
+                                    <div class="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5 flex-wrap">
                                         <span class="truncate">${escapeHtml(displayName)}</span>
-                                        ${u.instagram ? `<span class="text-indigo-600 dark:text-indigo-400 text-[11px] font-semibold">@${escapeHtml(u.instagram)}</span>` : ''}
                                     </div>
+                                    ${socialPillsHtml ? `<div class="flex flex-wrap gap-1 mt-1">${socialPillsHtml}</div>` : ''}
                                     <div class="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-2 mt-0.5">
                                         ${cleanPhone ? `<span><i class="fab fa-whatsapp text-emerald-500"></i> ${escapeHtml(cleanPhone)}</span>` : '<span class="text-red-500 font-bold"><i class="fas fa-exclamation-triangle"></i> Sem telefone</span>'}
                                         ${u.cpf ? `<span>CPF: ${escapeHtml(u.cpf)}</span>` : ''}
@@ -4089,20 +4396,175 @@
         }
     });
 
-    function updateScanItemBuyerUI(scanId) {
-        const itemEl = document.querySelector(`[data-scan-id="${scanId}"]`);
+    // =========================================================================
+    // FILTROS RÁPIDOS & BUSCA NA COLUNA DE ITENS BIPADOS (ZERO REBUILD DE DOM)
+    // =========================================================================
+    let currentScanItemsFilter = 'all'; // 'all' | 'pending' | 'queue' | 'recent30'
+    let currentScanItemsSearch = '';
+
+    function computeBuyerRenderSig(item, queue) {
+        const bSig = Array.isArray(item.buyers)
+            ? item.buyers.map(b => `${b.sacolinhaId || ''}:${b.userId || ''}:${b.username || ''}:${b.displayName || ''}:${b.hasPhone || b.phone ? 1 : 0}:${b.liveMessageId || ''}`).join('|')
+            : '';
+        const qSig = Array.isArray(queue)
+            ? queue.map(q => `${q.id}:${q.username}:${q.userId || ''}:${q.displayName || ''}:${q.whatsapp || ''}`).join('|')
+            : '';
+        return `${item.liveCode || ''}##${bSig}##${qSig}`;
+    }
+
+    function doesScanItemMatchFilter(item, idxInList) {
+        if (currentScanItemsSearch) {
+            const hay = `${item.liveCode || ''} ${item.code || ''} ${item.productName || ''} ${item.productDetails || ''} ${item.buyerUsername || ''} ${item.buyerName || ''}`.toLowerCase();
+            if (!hay.includes(currentScanItemsSearch)) return false;
+        }
+        if (currentScanItemsFilter === 'pending') {
+            return !(Array.isArray(item.buyers) && item.buyers.length > 0);
+        }
+        if (currentScanItemsFilter === 'queue') {
+            return (item._unlinkedQueueCount || 0) > 0;
+        }
+        if (currentScanItemsFilter === 'recent30') {
+            return idxInList < 30;
+        }
+        return true;
+    }
+
+    function setScanItemsFilter(mode) {
+        currentScanItemsFilter = mode || 'all';
+        ['all', 'pending', 'queue', 'recent30'].forEach(k => {
+            const btn = document.getElementById('scan-filter-btn-' + k);
+            if (!btn) return;
+            if (k === currentScanItemsFilter) {
+                btn.style.backgroundColor = '#4f46e5';
+                btn.style.color = '#ffffff';
+                btn.classList.add('font-black');
+                btn.classList.remove('font-bold');
+            } else {
+                btn.style.backgroundColor = 'transparent';
+                btn.style.color = '#374151';
+                btn.classList.remove('font-black');
+                btn.classList.add('font-bold');
+            }
+        });
+        applyScanItemsFilter();
+    }
+
+    function handleScanItemsSearch(val) {
+        currentScanItemsSearch = (val || '').trim().toLowerCase();
+        const clearBtn = document.getElementById('scan-items-search-clear');
+        if (clearBtn) {
+            clearBtn.classList.toggle('hidden', !currentScanItemsSearch);
+        }
+        applyScanItemsFilter();
+    }
+
+    function clearScanItemsSearch() {
+        const input = document.getElementById('scan-items-search-input');
+        if (input) input.value = '';
+        currentScanItemsSearch = '';
+        const clearBtn = document.getElementById('scan-items-search-clear');
+        if (clearBtn) clearBtn.classList.add('hidden');
+        applyScanItemsFilter();
+    }
+
+    function applyScanItemsFilter() {
+        const isFiltered = (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '');
+        let visibleCount = 0;
+        for (let i = 0; i < bgScanItems.length; i++) {
+            const item = bgScanItems[i];
+            const el = getScanItemElement(item.id, item.code);
+            if (!el) continue;
+            const visible = !isFiltered || doesScanItemMatchFilter(item, i);
+            if (visible) {
+                if (el.classList.contains('hidden')) el.classList.remove('hidden');
+                visibleCount++;
+            } else {
+                if (!el.classList.contains('hidden')) el.classList.add('hidden');
+            }
+        }
+        const badge = document.getElementById('scan-visible-count-badge');
+        if (badge) {
+            if (isFiltered) {
+                badge.textContent = `exibindo ${visibleCount}`;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        }
+    }
+
+    function updateScanItemBuyerUI(scanId, force = false) {
+        const item = bgScanItemsById.get(scanId) || bgScanItems.find(x => x.id === scanId);
+        if (!item) return;
+
+        if (!item.dismissedUsers) item.dismissedUsers = new Set();
+        const queue = findAllSpeakersForCode(item.liveCode, item.code, item.timestamp, item.dismissedUsers);
+
+        // Atualiza contadores da fila para o filtro "Com fila"
+        const buyers = Array.isArray(item.buyers) ? item.buyers : [];
+        if (buyers.length > 0) {
+            const linkedSet = new Set(buyers.map(b => String(b.username || '').replace(/^@/, '').toLowerCase()));
+            item._unlinkedQueueCount = queue.filter(q => !linkedSet.has(String(q.username || '').replace(/^@/, '').toLowerCase())).length;
+        } else {
+            item._unlinkedQueueCount = queue.length;
+        }
+
+        const sig = computeBuyerRenderSig(item, queue);
+        if (!force && item._lastBuyerSig === sig) {
+            return; // Nada mudou neste item: 0 operações de DOM!
+        }
+
+        const itemEl = getScanItemElement(scanId, item.code);
         if (!itemEl) return;
         const wrapper = itemEl.querySelector('.scan-item-buyer-wrapper');
         if (!wrapper) return;
-        const item = bgScanItems.find(x => x.id === scanId);
-        if (!item) return;
-        wrapper.innerHTML = renderScanItemBuyerHtml(item);
+
+        wrapper.innerHTML = renderScanItemBuyerHtml(item, queue);
+        item._lastBuyerSig = sig;
+
+        if (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '') {
+            const idx = bgScanItems.indexOf(item);
+            const visible = doesScanItemMatchFilter(item, idx === -1 ? 0 : idx);
+            itemEl.classList.toggle('hidden', !visible);
+        }
     }
 
-    function refreshAllScanItemsBuyerUI() {
-        bgScanItems.forEach(item => {
-            updateScanItemBuyerUI(item.id);
-        });
+    function refreshAllScanItemsBuyerUI(force = false) {
+        for (let i = 0; i < bgScanItems.length; i++) {
+            updateScanItemBuyerUI(bgScanItems[i].id, force);
+        }
+        if (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '') {
+            applyScanItemsFilter();
+        }
+    }
+
+    function refreshScanItemsForTokens(touchedTokens, dirtyScanIds = null) {
+        const hasTokens = touchedTokens && touchedTokens.size > 0;
+        const hasDirty = dirtyScanIds && dirtyScanIds.size > 0;
+        if (!hasTokens && !hasDirty) return;
+
+        let changedVisibility = false;
+        for (let i = 0; i < bgScanItems.length; i++) {
+            const item = bgScanItems[i];
+            let shouldCheck = hasDirty && dirtyScanIds.has(item.id);
+            if (!shouldCheck && hasTokens) {
+                const { targets } = getItemLookupTargets(item.liveCode, item.code);
+                for (let t = 0; t < targets.length; t++) {
+                    if (touchedTokens.has(targets[t])) {
+                        shouldCheck = true;
+                        break;
+                    }
+                }
+            }
+            if (shouldCheck) {
+                const prevSig = item._lastBuyerSig;
+                updateScanItemBuyerUI(item.id, false);
+                if (item._lastBuyerSig !== prevSig) changedVisibility = true;
+            }
+        }
+        if (changedVisibility && (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '')) {
+            applyScanItemsFilter();
+        }
     }
 
     function updateSacolinhasStatsUI(stats) {
@@ -4624,6 +5086,10 @@
                 existingEl = document.querySelector(`[data-code="${existingItem.code}"]`);
             }
             if (existingEl) {
+                if (existingEl.classList.contains('hidden')) {
+                    setScanItemsFilter('all');
+                    clearScanItemsSearch();
+                }
                 existingEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 existingEl.classList.add('ring-4', 'ring-indigo-400');
                 setTimeout(() => {
@@ -4679,13 +5145,19 @@
             productPrice: ''
         };
         bgScanItems.unshift(item);
+        registerScanItemInMaps(item);
 
         const list = document.getElementById('scan-items-list');
         const el = createScanItemElement(item, true);
+        scanItemElById.set(item.id, el);
 
         if (list) {
             list.prepend(el);
             list.scrollTop = 0; // Rola a lista automaticamente para o topo
+        }
+
+        if (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '') {
+            applyScanItemsFilter();
         }
 
         refreshAllScanItemsLiveCodeUI();
@@ -4743,6 +5215,7 @@
         if (bgScanItems.length === 0) showScanEmptyState();
 
         if (itemObj) {
+            unregisterScanItemFromMaps(itemObj);
             refreshAllScanItemsLiveCodeUI();
             unlinkItemFromLive(itemObj.itemId || null, itemObj.code);
         }
@@ -4750,6 +5223,10 @@
 
     function clearScanList() {
         bgScanItems.length = 0;
+        bgScanItemsById.clear();
+        bgScanItemsByItemId.clear();
+        bgScanItemsByCode.clear();
+        scanItemElById.clear();
         const list = document.getElementById('scan-items-list');
         if (list) list.innerHTML = '';
         showScanEmptyState();
@@ -4796,13 +5273,17 @@
             }
 
             bgScanItems.push(item);
+            registerScanItemInMaps(item);
             if (list) {
-                list.appendChild(createScanItemElement(item, false));
+                const el = createScanItemElement(item, false);
+                scanItemElById.set(item.id, el);
+                list.appendChild(el);
             }
         });
         refreshAllScanItemsBuyerUI();
         refreshAllScanItemsLiveCodeUI();
         updateScanCount();
+        applyScanItemsFilter();
     }
 
     function showScanEmptyState() {
@@ -5096,11 +5577,25 @@
     }
 
     // =========================================================================
-    // SINTETIZADOR DE ÁUDIO (FEEDBACK SONORO INSTANTÂNEO VIA WEB AUDIO API)
+    // SINTETIZADOR DE ÁUDIO (REUTILIZA ÚNICO AudioContext SEM VAZAMENTO DE MEMÓRIA)
     // =========================================================================
+    let sharedAudioCtx = null;
+    function getSharedAudioContext() {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+            sharedAudioCtx = new Ctx();
+        }
+        if (sharedAudioCtx.state === 'suspended') {
+            sharedAudioCtx.resume().catch(() => {});
+        }
+        return sharedAudioCtx;
+    }
+
     function playSuccessBeep() {
         try {
-            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const audioCtx = getSharedAudioContext();
+            if (!audioCtx) return;
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
             osc.connect(gain);
@@ -5117,7 +5612,8 @@
 
     function playErrorBeep() {
         try {
-            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const audioCtx = getSharedAudioContext();
+            if (!audioCtx) return;
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
             osc.connect(gain);
@@ -5172,10 +5668,25 @@
     });
 
     // =========================================================================
-    // POLLING EM TEMPO REAL & CONTROLE DE HISTÓRICO (200 vs TODAS)
+    // POLLING EM TEMPO REAL (DELTA SYNC) & CONTROLE DE HISTÓRICO (200 vs TODAS)
     // =========================================================================
     let chatHistoryMode = 'recent'; // 'recent' (200) ou 'all' (todas até 5000)
     let isFetchingChatFeed = false;
+    let lastFetchedMsgId = 0;
+    let lastItemsSig = '';
+    let lastOnlineSig = '';
+    let lastMarkedSig = '';
+    let lastChatRenderModeKey = '';
+    const renderedChatMsgSigs = new Map();
+
+    function invalidateDeltaSync(resetMsgs = false) {
+        lastItemsSig = '';
+        lastOnlineSig = '';
+        lastMarkedSig = '';
+        if (resetMsgs) {
+            lastFetchedMsgId = 0;
+        }
+    }
 
     function toggleChatHistoryMode() {
         chatHistoryMode = (chatHistoryMode === 'recent') ? 'all' : 'recent';
@@ -5193,6 +5704,9 @@
             if (icon) icon.className = "fas fa-history text-indigo-400";
             showToast("Modo 200 mensagens recentes ativado (mais rápido)", "info");
         }
+        invalidateDeltaSync(true);
+        lastChatRenderModeKey = '';
+        lastRenderedHash = '';
         fetchChatFeed(true);
     }
 
@@ -5201,32 +5715,121 @@
         isFetchingChatFeed = true;
 
         const limitQuery = chatHistoryMode === 'all' ? 'all' : '200';
-        fetch(`/admin/lives/${liveId}/chat-data?limit=${limitQuery}`)
+        const useIncremental = (!force && lastFetchedMsgId > 0);
+        const params = new URLSearchParams({
+            mode: 'delta',
+            limit: limitQuery,
+            since_msg_id: useIncremental ? String(lastFetchedMsgId) : '0',
+            items_sig: force ? '' : lastItemsSig,
+            online_sig: useIncremental ? lastOnlineSig : '',
+            marked_sig: useIncremental ? lastMarkedSig : '',
+            skip_code_requests: '1'
+        });
+
+        fetch(`/admin/lives/${liveId}/chat-data?${params.toString()}`)
             .then(res => res.json())
             .then(data => {
                 isFetchingChatFeed = false;
                 if (data.success) {
-                    allLiveMessages = data.messages || [];
-                    rawOnlineUsers = data.online_users || [];
-                    
-                    onlineUsersMap = {};
-                    rawOnlineUsers.forEach(u => {
-                        if (u.user_id) onlineUsersMap[u.user_id] = u;
-                        if (u.username) onlineUsersMap[u.username.toLowerCase()] = u;
-                    });
+                    if (typeof data.items_sig === 'string') lastItemsSig = data.items_sig;
+                    if (typeof data.online_sig === 'string') lastOnlineSig = data.online_sig;
+                    if (typeof data.marked_sig === 'string') lastMarkedSig = data.marked_sig;
 
-                    // Sincronizar itens da live em tempo real (ex: bipados no contador, leitor contínuo, etc.)
-                    if (data.live_items && Array.isArray(data.live_items)) {
+                    let touchedTokens = new Set();
+                    let fullMsgReload = false;
+
+                    if (data.is_incremental_msgs) {
+                        const incoming = Array.isArray(data.messages) ? data.messages : [];
+                        const genuinelyNew = [];
+                        for (let i = 0; i < incoming.length; i++) {
+                            const m = incoming[i];
+                            if (!m || !m.id) continue;
+                            if (!allMessagesById.has(m.id)) {
+                                allLiveMessages.push(m);
+                                genuinelyNew.push(m);
+                            } else {
+                                Object.assign(allMessagesById.get(m.id), m);
+                            }
+                            if (m.id > lastFetchedMsgId) lastFetchedMsgId = m.id;
+                        }
+                        if (data.max_msg_id && data.max_msg_id > lastFetchedMsgId) {
+                            lastFetchedMsgId = data.max_msg_id;
+                        }
+
+                        if (genuinelyNew.length > 0) {
+                            touchedTokens = indexMessagesForLookup(genuinelyNew);
+                        }
+
+                        // Sincronizar estrelas alteradas em outro PC
+                        if (Array.isArray(data.marked_ids)) {
+                            const markedSet = new Set(data.marked_ids.map(id => Number(id)));
+                            for (let i = 0; i < allLiveMessages.length; i++) {
+                                allLiveMessages[i].is_marked = markedSet.has(Number(allLiveMessages[i].id));
+                            }
+                        }
+
+                        // Sincronizar badges azuis de mensagens vinculadas alteradas em outro PC
+                        if (data.linked_by_message && typeof data.linked_by_message === 'object') {
+                            const linkedMap = data.linked_by_message;
+                            for (let i = 0; i < allLiveMessages.length; i++) {
+                                const m = allLiveMessages[i];
+                                const key = String(m.id);
+                                if (linkedMap[key]) {
+                                    Object.assign(m, linkedMap[key]);
+                                } else if (m.linked_item_id || m.linked_code) {
+                                    m.linked_item_id = null;
+                                    m.linked_code = null;
+                                    m.linked_live_code = null;
+                                    m.linked_product_name = null;
+                                    m.linked_product_details = null;
+                                    m.linked_product_tamanho = null;
+                                    m.linked_product_cor = null;
+                                    m.linked_product_preco = null;
+                                }
+                            }
+                        }
+                    } else {
+                        fullMsgReload = true;
+                        allLiveMessages = Array.isArray(data.messages) ? data.messages : [];
+                        lastFetchedMsgId = data.max_msg_id || (allLiveMessages.length > 0 ? allLiveMessages[allLiveMessages.length - 1].id : 0);
+                        resetSpeakersIndex();
+                        indexMessagesForLookup(allLiveMessages);
+                    }
+
+                    // Atualizar lista de pessoas online apenas quando houve alteração
+                    if (!data.online_unchanged && Array.isArray(data.online_users)) {
+                        rawOnlineUsers = data.online_users;
+                        onlineUsersMap = {};
+                        for (let i = 0; i < rawOnlineUsers.length; i++) {
+                            const u = rawOnlineUsers[i];
+                            if (u.user_id) onlineUsersMap[u.user_id] = u;
+                            if (u.username) onlineUsersMap[u.username.toLowerCase()] = u;
+                        }
+                    }
+
+                    // Sincronizar itens da live em tempo real (somente quando algo mudou no servidor!)
+                    const dirtyScanIds = new Set();
+                    let hasNewItems = false;
+                    let anyLiveCodeChanged = false;
+
+                    if (!data.items_unchanged && data.live_items && Array.isArray(data.live_items)) {
                         const list = document.getElementById('scan-items-list');
-                        let hasNewItems = false;
 
-                        data.live_items.forEach(serverItem => {
-                            const localItem = bgScanItems.find(i => 
-                                (i.itemId && serverItem.item_id && i.itemId === serverItem.item_id) ||
-                                (i.code && serverItem.code && i.code.trim().toUpperCase() === serverItem.code.trim().toUpperCase())
-                            );
+                        for (let idx = 0; idx < data.live_items.length; idx++) {
+                            const serverItem = data.live_items[idx];
+                            const codeNorm = serverItem.code ? String(serverItem.code).trim().toUpperCase() : '';
+                            const localItem = (serverItem.item_id && bgScanItemsByItemId.get(String(serverItem.item_id)))
+                                || (codeNorm && bgScanItemsByCode.get(codeNorm))
+                                || bgScanItems.find(i =>
+                                    (i.itemId && serverItem.item_id && i.itemId === serverItem.item_id) ||
+                                    (i.code && serverItem.code && i.code.trim().toUpperCase() === codeNorm)
+                                );
+
                             if (localItem) {
-                                if (serverItem.item_id && !localItem.itemId) localItem.itemId = serverItem.item_id;
+                                if (serverItem.item_id && !localItem.itemId) {
+                                    localItem.itemId = serverItem.item_id;
+                                    registerScanItemInMaps(localItem);
+                                }
                                 if (Array.isArray(serverItem.buyers)) {
                                     const seenIds = new Set();
                                     const seenNames = new Set();
@@ -5245,12 +5848,22 @@
                                 localItem.buyerName = serverItem.buyer_name || null;
                                 localItem.buyerPhone = serverItem.buyer_phone || null;
                                 localItem.hasPhone = Boolean(serverItem.has_phone);
-                                if (serverItem.codigo_live) localItem.liveCode = serverItem.codigo_live;
-                                updateScanItemBuyerUI(localItem.id);
+
+                                if (serverItem.codigo_live && localItem.liveCode !== serverItem.codigo_live) {
+                                    localItem.liveCode = serverItem.codigo_live;
+                                    anyLiveCodeChanged = true;
+                                }
+                                if (serverItem.liveAppearancesCount && localItem.liveAppearancesCount !== Number(serverItem.liveAppearancesCount)) {
+                                    localItem.liveAppearancesCount = Number(serverItem.liveAppearancesCount);
+                                    anyLiveCodeChanged = true;
+                                }
+
+                                dirtyScanIds.add(localItem.id);
+
                                 if (serverItem.productPrice && localItem.productPrice !== serverItem.productPrice) {
                                     localItem.productPrice = serverItem.productPrice;
                                     localItem.preco = serverItem.preco;
-                                    let itemEl = document.querySelector(`[data-scan-id="${localItem.id}"]`) || document.querySelector(`[data-code="${localItem.code}"]`);
+                                    const itemEl = getScanItemElement(localItem.id, localItem.code);
                                     if (itemEl) {
                                         const detailsEl = itemEl.querySelector('.scan-item-details');
                                         if (detailsEl) {
@@ -5277,6 +5890,8 @@
                                     itemId: serverItem.item_id,
                                     code: serverItem.code,
                                     liveCode: serverItem.codigo_live || getNextSequentialLiveCode(),
+                                    liveAppearancesCount: Number(serverItem.liveAppearancesCount || 1),
+                                    buyers: Array.isArray(serverItem.buyers) ? serverItem.buyers : [],
                                     buyerUserId: serverItem.buyer_user_id || null,
                                     buyerUsername: serverItem.buyer_username || null,
                                     buyerName: serverItem.buyer_name || null,
@@ -5302,14 +5917,18 @@
                                 };
 
                                 bgScanItems.unshift(newItem);
+                                registerScanItemInMaps(newItem);
                                 if (list) {
-                                    list.prepend(createScanItemElement(newItem, true));
+                                    const newEl = createScanItemElement(newItem, true);
+                                    scanItemElById.set(newItem.id, newEl);
+                                    list.prepend(newEl);
                                 }
+                                dirtyScanIds.add(newItem.id);
                                 hasNewItems = true;
                             }
-                        });
+                        }
 
-                        if (hasNewItems) {
+                        if (hasNewItems || anyLiveCodeChanged) {
                             refreshAllScanItemsLiveCodeUI();
                             updateScanCount();
                         }
@@ -5318,23 +5937,31 @@
                     updateFilterCounts(data.stats);
                     updateRecordingStatusUI(data);
                     renderChatFeed();
-                    refreshAllScanItemsBuyerUI();
+
+                    // Atualização cirúrgica dos itens (sem dupla chamada e tocando apenas nos itens afetados!)
+                    if (fullMsgReload) {
+                        refreshAllScanItemsBuyerUI(false);
+                    } else {
+                        refreshScanItemsForTokens(touchedTokens, dirtyScanIds);
+                    }
 
                     // Se houver cadastro prévio ativo aguardando telefone, verifica se chegou no chat
                     if (window.activePreReg && !window.activePreReg.isSaved) {
                         checkPreRegPhoneAutoDetection();
                     }
 
-                    // Se a lista de pessoas online estiver aberta, atualiza em tempo real
+                    // Se a lista de pessoas online estiver aberta, atualiza apenas se mudou
                     const onlineModal = document.getElementById("modal-online-people");
-                    if (onlineModal && !onlineModal.classList.contains("hidden")) {
+                    if (onlineModal && !onlineModal.classList.contains("hidden") && !data.online_unchanged) {
                         const searchVal = document.getElementById("online-modal-search-input") ? document.getElementById("online-modal-search-input").value : "";
                         renderOnlineUsersInModal(searchVal);
                     }
 
-                    // Se o modal de bipe estiver aberto, atualizar mensagens da cliente
+                    // Se o modal de bipe estiver aberto, atualizar mensagens da cliente somente se chegou algo novo
                     if (currentOnlineQrUser && !document.getElementById("online-qr-modal").classList.contains("hidden")) {
-                        renderModalClientMessages(currentOnlineQrUser.username);
+                        if (fullMsgReload || (Array.isArray(data.messages) && data.messages.length > 0)) {
+                            renderModalClientMessages(currentOnlineQrUser.username);
+                        }
                     }
                 }
             })
@@ -5355,7 +5982,9 @@
         const tiktok = stats ? stats.total_tiktok : allLiveMessages.filter(m => m.plataforma === 'tiktok').length;
         const youtube = stats ? (stats.total_youtube ?? 0) : allLiveMessages.filter(m => m.plataforma === 'youtube').length;
         const marked = stats ? stats.total_marked : allLiveMessages.filter(m => !!m.is_marked).length;
-        const reg = stats ? stats.total_registered : allLiveMessages.filter(m => !!m.user_id).length;
+        const reg = (stats && stats.total_registered !== null && stats.total_registered !== undefined)
+            ? stats.total_registered
+            : allLiveMessages.filter(m => !!m.user_id).length;
 
         const totalBadge = document.getElementById("chat-total-msgs-badge");
         if (totalBadge) totalBadge.textContent = `${total} mensagens capturadas`;
@@ -5448,11 +6077,169 @@
         renderChatFeed();
     }
 
+    function getChatFontSizes() {
+        if (currentFontSize === 'sm') {
+            return { avatar: "42px", initials: "14px", username: "13px", message: "14px", badge: "10px", time: "11px", padding: "10px 12px" };
+        }
+        if (currentFontSize === 'lg') {
+            return { avatar: "62px", initials: "20px", username: "18px", message: "21px", badge: "12px", time: "13px", padding: "16px 20px" };
+        }
+        if (currentFontSize === 'xl') {
+            return { avatar: "74px", initials: "25px", username: "21px", message: "26px", badge: "14px", time: "14px", padding: "20px 24px" };
+        }
+        return { avatar: "52px", initials: "17px", username: "15px", message: "17px", badge: "11px", time: "12px", padding: "14px 16px" };
+    }
+
+    function getChatMessageRenderSig(msg) {
+        return `${msg.is_marked ? 1 : 0}|${msg.linked_item_id || ''}|${msg.linked_code || ''}|${msg.linked_product_name || ''}|${msg.linked_product_preco || ''}|${msg.avatar_url || ''}|${msg.user_id || ''}|${msg.user_name || ''}`;
+    }
+
+    function buildChatMessageCardHtml(msg, fontSizes) {
+        const isTikTok = msg.plataforma === 'tiktok';
+        const isYouTube = msg.plataforma === 'youtube';
+        let platformIcon = '<i class="fab fa-instagram" style="color: #ffffff;"></i>';
+        let platformBadgeBg = 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)';
+        if (isTikTok) {
+            platformIcon = '<i class="fab fa-tiktok" style="color: #ff0050;"></i>';
+            platformBadgeBg = '#000000';
+        } else if (isYouTube) {
+            platformIcon = '<i class="fab fa-youtube" style="color: #ffffff;"></i>';
+            platformBadgeBg = '#ef4444';
+        }
+
+        const cleanUser = msg.username || 'usuario';
+        const initials = cleanUser.slice(0, 2).toUpperCase();
+        const time = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const isMarked = !!msg.is_marked;
+        const isLinkedMsg = !!(msg.linked_code || msg.linked_item_id);
+        const cardSelectionClass = isLinkedMsg ? 'is-linked-msg' : '';
+
+        const gradientBg = getGradientForUser(cleanUser);
+        const illustratedAvatar = `https://api.dicebear.com/7.x/lorelei/svg?seed=${encodeURIComponent(cleanUser)}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
+
+        const avatarHtml = msg.avatar_url
+            ? `<img src="${safeAttr(msg.avatar_url)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.onerror=null;this.src='${illustratedAvatar}';" style="width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; object-fit: cover; border: 2px solid rgba(255,255,255,0.25); box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;" /><div style="display: none; width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; background: ${gradientBg}; align-items: center; justify-content: center; font-weight: 900; font-size: ${fontSizes.initials}; color: #ffffff; box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;">${initials}</div>`
+            : `<img src="${illustratedAvatar}" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" style="width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; object-fit: cover; border: 2px solid rgba(255,255,255,0.25); box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;" /><div style="display: none; width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; background: ${gradientBg}; align-items: center; justify-content: center; font-weight: 900; font-size: ${fontSizes.initials}; color: #ffffff; box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;">${initials}</div>`;
+
+        let formattedMessage = escapeHtml(msg.message || '');
+        formattedMessage = formattedMessage.replace(/\b([a-zA-Z0-9]{3,6})\b/g, function(match, code) {
+            if (/\d/.test(code)) {
+                return `<span class="chat-product-code"><i class="fas fa-tag" style="font-size: 0.85em;"></i> ${code}</span>`;
+            }
+            return code;
+        });
+
+        let cleanItemCode = '';
+        if (msg.linked_code) {
+            cleanItemCode = String(msg.linked_code).replace(/\s*\(Live:.*?\)/gi, '').replace(/^#/, '').trim();
+        }
+
+        let linkedItemBadge = '';
+        if (isLinkedMsg) {
+            let prodName = msg.linked_product_name || '';
+            let prodDetails = msg.linked_product_details || '';
+            let prodTam = msg.linked_product_tamanho || '';
+            let prodCor = msg.linked_product_cor || '';
+            let prodPrice = msg.linked_product_preco || '';
+
+            if (!prodName) {
+                const scanObj = (msg.linked_item_id && bgScanItemsByItemId.get(String(msg.linked_item_id)))
+                    || (cleanItemCode && bgScanItemsByCode.get(cleanItemCode.toUpperCase()))
+                    || null;
+                if (scanObj) {
+                    prodName = scanObj.productName || '';
+                    prodDetails = scanObj.productDetails || '';
+                    prodTam = scanObj.tamanho || '';
+                    prodCor = scanObj.cor || '';
+                    prodPrice = scanObj.productPrice || '';
+                }
+            }
+
+            let detailsText = escapeHtml(prodName || 'Produto vinculado');
+            if (prodDetails && prodDetails !== prodName) detailsText += ' &bull; ' + escapeHtml(prodDetails);
+            if (prodTam) detailsText += ` (Tam: ${escapeHtml(prodTam)})`;
+            if (prodCor) detailsText += ` (${escapeHtml(prodCor)})`;
+            if (prodPrice) detailsText += ` &bull; <strong>${escapeHtml(prodPrice)}</strong>`;
+
+            linkedItemBadge = `
+                <div class="mt-2 flex items-center justify-between gap-2 bg-blue-600/90 text-white px-3 py-1.5 rounded-xl text-xs shadow-md border border-blue-400/80">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <i class="fas fa-shopping-bag text-blue-200 text-xs shrink-0"></i>
+                        <div class="truncate text-blue-50 font-medium">
+                            ${detailsText}
+                        </div>
+                    </div>
+                    <button type="button" onclick="event.stopPropagation(); unlinkItemBuyerByMsgId(${msg.id})" title="Desvincular produto deste comentário" class="text-blue-200 hover:text-white hover:bg-blue-700 rounded-lg p-1 transition cursor-pointer shrink-0">
+                        <i class="fas fa-times text-xs"></i>
+                    </button>
+                </div>
+            `;
+        }
+
+        const userClass = isYouTube ? 'chat-user-youtube' : (isTikTok ? 'chat-user-tiktok' : 'chat-user-insta');
+        const starClass = isMarked ? 'fas fa-star text-amber-400 text-lg' : 'far fa-star text-gray-500 hover:text-amber-400 text-lg';
+        const rawClientName = msg.user_name || msg.user_apelido || '';
+
+        return `
+            <div id="chat-msg-${msg.id}" data-msg-id="${msg.id}" class="chat-card ${isMarked ? 'marked' : ''} ${cardSelectionClass} rounded-2xl flex items-start gap-3 sm:gap-4 relative group transition-all duration-100 hover:shadow-lg" style="padding: ${fontSizes.padding};" title="${isLinkedMsg ? 'Produto: ' + escapeHtml(msg.linked_product_name || 'Peça vinculada') : ''}">
+                <!-- Avatar com Badge de Plataforma -->
+                <div class="relative flex-shrink-0">
+                    ${avatarHtml}
+                    <span style="position: absolute; bottom: -4px; right: -4px; width: 22px; height: 22px; border-radius: 50%; background: ${platformBadgeBg}; display: flex; align-items: center; justify-content: center; font-size: 11px; box-shadow: 0 2px 5px rgba(0,0,0,0.3); border: 1.5px solid #ffffff;">
+                        ${platformIcon}
+                    </span>
+                </div>
+
+                <!-- Conteúdo da Mensagem -->
+                <div class="flex-1" style="min-width: 0;">
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                            <button type="button" 
+                                    onclick="event.stopPropagation(); startPreRegIg('${escapeHtml(cleanUser)}', '${msg.plataforma || 'instagram'}')" 
+                                    title="${rawClientName ? 'Cliente cadastrada: ' + escapeHtml(rawClientName) : 'Clique para cadastro prévio de @' + escapeHtml(cleanUser) + ' e aguardar telefone'}" 
+                                    class="${userClass} hover:opacity-80 underline-offset-2 transition cursor-pointer inline-flex items-center gap-1 group text-left border-0 bg-transparent p-0" 
+                                    style="font-size: ${fontSizes.username}; font-weight: 800;">
+                                <span>@${escapeHtml(cleanUser)}</span>
+                                <i class="fas fa-user-plus text-[10px] opacity-0 group-hover:opacity-100 text-indigo-400 transition ml-0.5" title="Cadastro prévio do IG"></i>
+                            </button>
+                            ${msg.user_id ? (
+                                rawClientName && rawClientName.replace(/^@/, '').toLowerCase() !== cleanUser.replace(/^@/, '').toLowerCase()
+                                    ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold truncate max-w-[160px]" style="background-color: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;" title="Cliente vinculada: ${escapeHtml(rawClientName)}"><i class="fas fa-check-circle text-[9px] mr-0.5"></i>${escapeHtml(formatCompactName(rawClientName))}</span>`
+                                    : ''
+                            ) : `
+                                <button type="button"
+                                        onclick="event.stopPropagation(); openLinkModal('${escapeHtml(cleanUser)}', '${msg.plataforma || 'instagram'}')"
+                                        title="Anexar @${escapeHtml(cleanUser)} (${(msg.plataforma || 'instagram').toUpperCase()}) a uma cliente já cadastrada"
+                                        class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold transition cursor-pointer inline-flex items-center gap-1 shrink-0 hover:brightness-95"
+                                        style="background-color: #fef3c7; color: #92400e; border: 1px solid #f59e0b;">
+                                    <i class="fas fa-link text-[9px]"></i> Vincular
+                                </button>
+                            `}
+                        </div>
+
+                        <div class="flex items-center gap-2 flex-shrink-0">
+                            <span class="chat-time-label" style="font-size: ${fontSizes.time};">${time}</span>
+                            <button type="button" onclick="event.stopPropagation(); toggleMarkLiveMessageFeed(${msg.id})" title="${isMarked ? 'Desmarcar' : 'Marcar'}" class="p-1 transition cursor-pointer" style="background: none; border: none;">
+                                <i class="${starClass}"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Texto do Comentário Ultra Legível -->
+                    <div class="chat-message-text" style="font-size: ${fontSizes.message};">
+                        ${formattedMessage}
+                    </div>
+                    ${linkedItemBadge}
+                </div>
+            </div>
+        `;
+    }
+
     function renderChatFeed() {
         const container = document.getElementById("feed-messages-container");
         if (!container) return;
 
-        // Prevenção contra Autofill indevido do navegador com e-mail do admin (ex: adrielprimeiro@gmail.com)
+        // Prevenção contra Autofill indevido do navegador com e-mail do admin
         if (currentSearchTerm && currentSearchTerm.includes('@') && (currentSearchTerm.includes('.com') || currentSearchTerm.includes('.br'))) {
             const searchInput = document.getElementById("feed-search-input");
             if (searchInput) searchInput.value = '';
@@ -5486,15 +6273,14 @@
             );
         }
 
-        const avatarHash = list.map(m => (m.avatar_url ? m.avatar_url.length : 0)).join(',');
-        const linkedHash = list.map(m => m.linked_code || '').join(',');
-        const currentHash = `${currentFilter}:${currentSearchTerm}:${list.length}:${list.length > 0 ? list[list.length - 1].id : 0}:${list.filter(m => m.is_marked).length}:${avatarHash}:${currentFontSize}:${currentTheme}:${linkedHash}`;
-        if (currentHash === lastRenderedHash && container.innerHTML.trim().length > 50) {
-            return; // Sem alterações
+        // Em modo "200 Recentes" sem busca/filtro, limita o feed visual às últimas 200 (mantendo todas em memória para o índice de códigos!)
+        if (chatHistoryMode === 'recent' && currentFilter === 'all' && !currentSearchTerm && list.length > 200) {
+            list = list.slice(-200);
         }
-        lastRenderedHash = currentHash;
 
         if (list.length === 0) {
+            lastChatRenderModeKey = '__empty__';
+            renderedChatMsgSigs.clear();
             container.innerHTML = `
                 <div class="flex flex-col items-center justify-center h-full text-gray-400 py-16">
                     <i class="fas ${currentFilter === 'marked' ? 'fa-star text-amber-500' : 'fa-comment-slash'} text-4xl mb-3"></i>
@@ -5510,212 +6296,92 @@
             return;
         }
 
-        // Tamanhos de fonte e espaçamento dinâmicos
-        let fontSizes = {
-            avatar: "52px",
-            initials: "17px",
-            username: "15px",
-            message: "17px",
-            badge: "11px",
-            time: "12px",
-            padding: "14px 16px"
-        };
-
-        if (currentFontSize === 'sm') {
-            fontSizes = {
-                avatar: "42px",
-                initials: "14px",
-                username: "13px",
-                message: "14px",
-                badge: "10px",
-                time: "11px",
-                padding: "10px 12px"
-            };
-        } else if (currentFontSize === 'lg') {
-            fontSizes = {
-                avatar: "62px",
-                initials: "20px",
-                username: "18px",
-                message: "21px",
-                badge: "12px",
-                time: "13px",
-                padding: "16px 20px"
-            };
-        } else if (currentFontSize === 'xl') {
-            fontSizes = {
-                avatar: "74px",
-                initials: "25px",
-                username: "21px",
-                message: "26px",
-                badge: "14px",
-                time: "14px",
-                padding: "20px 24px"
-            };
-        }
-
-        let html = '';
-        list.forEach(msg => {
-            const isTikTok = msg.plataforma === 'tiktok';
-            const isYouTube = msg.plataforma === 'youtube';
-            let platformIcon = '<i class="fab fa-instagram" style="color: #ffffff;"></i>';
-            let platformBadgeBg = 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)';
-            if (isTikTok) {
-                platformIcon = '<i class="fab fa-tiktok" style="color: #ff0050;"></i>';
-                platformBadgeBg = '#000000';
-            } else if (isYouTube) {
-                platformIcon = '<i class="fab fa-youtube" style="color: #ffffff;"></i>';
-                platformBadgeBg = '#ef4444';
-            }
-
-            const cleanUser = msg.username || 'usuario';
-            const displayName = msg.user_name || msg.user_apelido || cleanUser;
-            const initials = cleanUser.slice(0, 2).toUpperCase();
-            const time = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-            const isMarked = !!msg.is_marked;
-            const isLinkedMsg = !!(msg.linked_code || msg.linked_item_id);
-            const cardSelectionClass = isLinkedMsg ? 'is-linked-msg' : '';
-
-            // Foto de perfil com avatar grande e nítido (Prioridade: Foto Real -> Persona Ilustrada -> Iniciais em Gradiente)
-            const gradientBg = getGradientForUser(cleanUser);
-            const illustratedAvatar = `https://api.dicebear.com/7.x/lorelei/svg?seed=${encodeURIComponent(cleanUser)}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
-
-            const avatarHtml = msg.avatar_url
-                ? `<img src="${safeAttr(msg.avatar_url)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.onerror=null;this.src='${illustratedAvatar}';" style="width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; object-fit: cover; border: 2px solid rgba(255,255,255,0.25); box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;" /><div style="display: none; width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; background: ${gradientBg}; align-items: center; justify-content: center; font-weight: 900; font-size: ${fontSizes.initials}; color: #ffffff; box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;">${initials}</div>`
-                : `<img src="${illustratedAvatar}" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" style="width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; object-fit: cover; border: 2px solid rgba(255,255,255,0.25); box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;" /><div style="display: none; width: ${fontSizes.avatar}; height: ${fontSizes.avatar}; border-radius: 16px; background: ${gradientBg}; align-items: center; justify-content: center; font-weight: 900; font-size: ${fontSizes.initials}; color: #ffffff; box-shadow: 0 4px 8px rgba(0,0,0,0.25); flex-shrink: 0;">${initials}</div>`;
-
-            // Badge de Cliente Cadastrada e Telefone removidos do card para exibir apenas o IG e mensagem
-            let clientBadge = '';
-            let whatsappBadge = '';
-
-            // Destacar códigos de produtos na mensagem
-            let formattedMessage = escapeHtml(msg.message || '');
-            formattedMessage = formattedMessage.replace(/\b([a-zA-Z0-9]{3,6})\b/g, function(match, code) {
-                if (/\d/.test(code)) {
-                    return `<span class="chat-product-code"><i class="fas fa-tag" style="font-size: 0.85em;"></i> ${code}</span>`;
-                }
-                return code;
-            });
-
-            // Códigos limpos da peça vinculada (sem a palavra 'Live:')
-            let cleanItemCode = '';
-            let cleanLiveCode = '';
-            if (msg.linked_code) {
-                const liveMatch = String(msg.linked_code).match(/\(Live:\s*([^)]+)\)/i);
-                if (liveMatch) {
-                    cleanLiveCode = liveMatch[1].trim();
-                } else if (msg.linked_live_code) {
-                    cleanLiveCode = String(msg.linked_live_code).trim();
-                }
-                cleanItemCode = String(msg.linked_code).replace(/\s*\(Live:.*?\)/gi, '').replace(/^#/, '').trim();
-            } else if (msg.linked_live_code) {
-                cleanLiveCode = String(msg.linked_live_code).trim();
-            }
-
-            // Tag de Peça Vinculada: no chat fica apenas o nome e detalhes da peça no card inferior, sem exibir o código
-            let vincularBtn = '';
-
-            // Em baixo em azul: Descrição e Detalhes do Produto Vinculado (apenas nome e detalhes, sem código)
-            let linkedItemBadge = '';
-            if (isLinkedMsg) {
-                let prodName = msg.linked_product_name || '';
-                let prodDetails = msg.linked_product_details || '';
-                let prodTam = msg.linked_product_tamanho || '';
-                let prodCor = msg.linked_product_cor || '';
-                let prodPrice = msg.linked_product_preco || '';
-
-                // Fallback para buscar de bgScanItems se os dados ainda não vieram do polling
-                if (!prodName) {
-                    const scanObj = bgScanItems.find(i => 
-                        (i.itemId && msg.linked_item_id && i.itemId === msg.linked_item_id) ||
-                        (i.code && cleanItemCode && i.code.trim().toUpperCase() === cleanItemCode.toUpperCase())
-                    );
-                    if (scanObj) {
-                        prodName = scanObj.productName || '';
-                        prodDetails = scanObj.productDetails || '';
-                        prodTam = scanObj.tamanho || '';
-                        prodCor = scanObj.cor || '';
-                        prodPrice = scanObj.productPrice || '';
-                    }
-                }
-
-                let detailsText = escapeHtml(prodName || 'Produto vinculado');
-                if (prodDetails && prodDetails !== prodName) detailsText += ' &bull; ' + escapeHtml(prodDetails);
-                if (prodTam) detailsText += ` (Tam: ${escapeHtml(prodTam)})`;
-                if (prodCor) detailsText += ` (${escapeHtml(prodCor)})`;
-                if (prodPrice) detailsText += ` &bull; <strong>${escapeHtml(prodPrice)}</strong>`;
-
-                linkedItemBadge = `
-                    <div class="mt-2 flex items-center justify-between gap-2 bg-blue-600/90 text-white px-3 py-1.5 rounded-xl text-xs shadow-md border border-blue-400/80">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <i class="fas fa-shopping-bag text-blue-200 text-xs shrink-0"></i>
-                            <div class="truncate text-blue-50 font-medium">
-                                ${detailsText}
-                            </div>
-                        </div>
-                        <button type="button" onclick="event.stopPropagation(); unlinkItemBuyerByMsgId(${msg.id})" title="Desvincular produto deste comentário" class="text-blue-200 hover:text-white hover:bg-blue-700 rounded-lg p-1 transition cursor-pointer shrink-0">
-                            <i class="fas fa-times text-xs"></i>
-                        </button>
-                    </div>
-                `;
-            }
-
-            const userClass = isYouTube ? 'chat-user-youtube' : (isTikTok ? 'chat-user-tiktok' : 'chat-user-insta');
-            const starClass = isMarked ? 'fas fa-star text-amber-400 text-lg' : 'far fa-star text-gray-500 hover:text-amber-400 text-lg';
-            const rawClientName = msg.user_name || msg.user_apelido || '';
-
-            html += `
-                <div id="chat-msg-${msg.id}" data-msg-id="${msg.id}" class="chat-card ${isMarked ? 'marked' : ''} ${cardSelectionClass} rounded-2xl flex items-start gap-3 sm:gap-4 relative group transition-all duration-100 hover:shadow-lg" style="padding: ${fontSizes.padding};" title="${isLinkedMsg ? 'Produto: ' + escapeHtml(msg.linked_product_name || 'Peça vinculada') : ''}">
-                    <!-- Avatar com Badge de Plataforma -->
-                    <div class="relative flex-shrink-0">
-                        ${avatarHtml}
-                        <span style="position: absolute; bottom: -4px; right: -4px; width: 22px; height: 22px; border-radius: 50%; background: ${platformBadgeBg}; display: flex; align-items: center; justify-content: center; font-size: 11px; box-shadow: 0 2px 5px rgba(0,0,0,0.3); border: 1.5px solid #ffffff;">
-                            ${platformIcon}
-                        </span>
-                    </div>
-
-                    <!-- Conteúdo da Mensagem -->
-                    <div class="flex-1" style="min-width: 0;">
-                        <div class="flex items-center justify-between gap-2 mb-1.5">
-                            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-                                <button type="button" 
-                                        onclick="event.stopPropagation(); startPreRegIg('${escapeHtml(cleanUser)}', '${msg.plataforma || 'instagram'}')" 
-                                        title="${rawClientName ? 'Cliente cadastrada: ' + escapeHtml(rawClientName) : 'Clique para cadastro prévio de @' + escapeHtml(cleanUser) + ' e aguardar telefone'}" 
-                                        class="${userClass} hover:opacity-80 underline-offset-2 transition cursor-pointer inline-flex items-center gap-1 group text-left border-0 bg-transparent p-0" 
-                                        style="font-size: ${fontSizes.username}; font-weight: 800;">
-                                    <span>@${escapeHtml(cleanUser)}</span>
-                                    <i class="fas fa-user-plus text-[10px] opacity-0 group-hover:opacity-100 text-indigo-400 transition ml-0.5" title="Cadastro prévio do IG"></i>
-                                </button>
-                            </div>
-
-                            <div class="flex items-center gap-2 flex-shrink-0">
-                                ${vincularBtn}
-                                <span class="chat-time-label" style="font-size: ${fontSizes.time};">${time}</span>
-                                <button type="button" onclick="event.stopPropagation(); toggleMarkLiveMessageFeed(${msg.id})" title="${isMarked ? 'Desmarcar' : 'Marcar'}" class="p-1 transition cursor-pointer" style="background: none; border: none;">
-                                    <i class="${starClass}"></i>
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Texto do Comentário Ultra Legível -->
-                        <div class="chat-message-text" style="font-size: ${fontSizes.message};">
-                            ${formattedMessage}
-                        </div>
-                        ${linkedItemBadge}
-                    </div>
-                </div>
-            `;
-        });
-
+        const fontSizes = getChatFontSizes();
+        const modeKey = `${currentFilter}|${currentSearchTerm}|${currentFontSize}|${currentTheme}|${chatHistoryMode}`;
         const prevScrollTop = container.scrollTop;
-        const isNearBottom = (container.scrollTop + container.clientHeight >= container.scrollHeight - 35);
+        const isNearBottom = (container.scrollTop + container.clientHeight >= container.scrollHeight - 40);
         const shouldScroll = autoScrollEnabled && isNearBottom;
 
-        container.innerHTML = html;
+        const hasExistingCards = container.querySelector('.chat-card') !== null;
+
+        // Render completo apenas quando muda filtro, busca, fonte, tema, ou na 1ª carga
+        if (modeKey !== lastChatRenderModeKey || !hasExistingCards || lastRenderedHash === '') {
+            lastChatRenderModeKey = modeKey;
+            lastRenderedHash = modeKey + ':' + list.length;
+            renderedChatMsgSigs.clear();
+
+            let html = '';
+            for (let i = 0; i < list.length; i++) {
+                const msg = list[i];
+                html += buildChatMessageCardHtml(msg, fontSizes);
+                renderedChatMsgSigs.set(msg.id, getChatMessageRenderSig(msg));
+            }
+
+            container.innerHTML = html;
+
+            if (shouldScroll || !hasExistingCards) {
+                scrollToBottom(false);
+            } else {
+                container.scrollTop = prevScrollTop;
+            }
+            return;
+        }
+
+        // Renderização INCREMENTAL (99% dos ciclos durante a live):
+        // Só anexa novas mensagens e só substitui cards cujo estado (estrela/vínculo/avatar) realmente mudou!
+        let addedAny = false;
+        let updatedAny = false;
+        const appendFrag = document.createDocumentFragment();
+        const tpl = document.createElement('template');
+        const desiredIds = new Set();
+
+        for (let i = 0; i < list.length; i++) {
+            const msg = list[i];
+            desiredIds.add(msg.id);
+            const sig = getChatMessageRenderSig(msg);
+            const prevSig = renderedChatMsgSigs.get(msg.id);
+
+            if (prevSig === undefined) {
+                tpl.innerHTML = buildChatMessageCardHtml(msg, fontSizes).trim();
+                const node = tpl.content.firstElementChild;
+                if (node) appendFrag.appendChild(node);
+                renderedChatMsgSigs.set(msg.id, sig);
+                addedAny = true;
+            } else if (prevSig !== sig) {
+                const existingEl = document.getElementById('chat-msg-' + msg.id);
+                if (existingEl) {
+                    tpl.innerHTML = buildChatMessageCardHtml(msg, fontSizes).trim();
+                    const newNode = tpl.content.firstElementChild;
+                    if (newNode) existingEl.replaceWith(newNode);
+                }
+                renderedChatMsgSigs.set(msg.id, sig);
+                updatedAny = true;
+            }
+        }
+
+        if (addedAny) {
+            container.appendChild(appendFrag);
+        }
+
+        // Remove cards que saíram do filtro ou passaram da janela de 200 recentes (respeitando leitura manual se não estiver no fundo)
+        if (currentFilter !== 'all' || currentSearchTerm || (chatHistoryMode === 'recent' && shouldScroll && renderedChatMsgSigs.size > 200)) {
+            const cards = container.querySelectorAll('.chat-card');
+            for (let i = 0; i < cards.length; i++) {
+                const idAttr = Number(cards[i].getAttribute('data-msg-id'));
+                if (!desiredIds.has(idAttr)) {
+                    cards[i].remove();
+                    renderedChatMsgSigs.delete(idAttr);
+                }
+            }
+        }
+
+        if (!addedAny && !updatedAny) {
+            return;
+        }
 
         if (shouldScroll) {
             scrollToBottom(false);
-        } else {
-            // Preserva com precisão a posição de leitura do usuário, sem puxar para o fundo
+        } else if (addedAny) {
             container.scrollTop = prevScrollTop;
             const badge = document.getElementById("new-messages-floating-badge");
             if (badge) badge.classList.remove("hidden");
@@ -5849,9 +6515,9 @@
     let lastScannedCode = "";
     let lastScannedTime = 0;
 
-    function openOnlineQrModal(userId, username, clientName) {
+    function openOnlineQrModal(userId, username, clientName, platform) {
         if (!userId || userId === 'null' || userId === 'undefined') {
-            openLinkModal(username, 'instagram');
+            openLinkModal(username, platform || '');
             return;
         }
 
@@ -5913,12 +6579,12 @@
         }
     }
 
-    function quickBeepForUser(userId, username, clientName, code) {
+    function quickBeepForUser(userId, username, clientName, code, platform) {
         if (!userId || userId === 'null' || userId === 'undefined') {
-            openLinkModal(username, 'instagram');
+            openLinkModal(username, platform || '');
             return;
         }
-        openOnlineQrModal(userId, username, clientName);
+        openOnlineQrModal(userId, username, clientName, platform);
         if (code) {
             const input = document.getElementById("online-qr-manual-input");
             if (input) input.value = code;
@@ -6299,15 +6965,67 @@
     // =========================================================================
     let _pendingLinkScanItemId = null;
 
+    function setLinkModalPlatform(platform) {
+        const normalized = ['instagram', 'tiktok', 'youtube'].includes(String(platform || '').toLowerCase())
+            ? String(platform).toLowerCase()
+            : 'instagram';
+
+        const inputEl = document.getElementById("modal-input-platform");
+        const displayEl = document.getElementById("modal-display-platform");
+        if (inputEl) inputEl.value = normalized;
+        if (displayEl) {
+            displayEl.textContent = normalized === 'youtube' ? 'YOUTUBE' : (normalized === 'tiktok' ? 'TIKTOK' : 'INSTAGRAM');
+        }
+
+        const styles = {
+            instagram: { bg: '#db2777', color: '#ffffff', border: '#be185d' },
+            youtube:   { bg: '#dc2626', color: '#ffffff', border: '#b91c1c' },
+            tiktok:    { bg: '#111827', color: '#ffffff', border: '#000000' }
+        };
+        const inactive = { bg: '#f3f4f6', color: '#374151', border: '#d1d5db' };
+
+        ['instagram', 'youtube', 'tiktok'].forEach(p => {
+            const btn = document.getElementById(`link-plat-btn-${p}`);
+            if (!btn) return;
+            const st = (p === normalized) ? styles[p] : inactive;
+            btn.style.backgroundColor = st.bg;
+            btn.style.color = st.color;
+            btn.style.borderColor = st.border;
+        });
+    }
+
     function openLinkModal(username, platform, scanItemId) {
         _pendingLinkScanItemId = scanItemId || null;
         const cleanUser = String(username || '').replace(/^@/, '').trim();
+        let resolvedPlatform = (platform && ['instagram', 'tiktok', 'youtube'].includes(String(platform).toLowerCase()))
+            ? String(platform).toLowerCase()
+            : '';
+
+        if (!resolvedPlatform && cleanUser) {
+            const lowerU = cleanUser.toLowerCase();
+            if (Array.isArray(allLiveMessages)) {
+                for (let i = allLiveMessages.length - 1; i >= 0; i--) {
+                    const m = allLiveMessages[i];
+                    if (m && m.username && String(m.username).replace(/^@/, '').trim().toLowerCase() === lowerU && m.plataforma) {
+                        resolvedPlatform = m.plataforma;
+                        break;
+                    }
+                }
+            }
+            if (!resolvedPlatform && Array.isArray(rawOnlineUsers)) {
+                const foundOnline = rawOnlineUsers.find(u => u && u.username && String(u.username).replace(/^@/, '').trim().toLowerCase() === lowerU);
+                if (foundOnline && foundOnline.plataforma) {
+                    resolvedPlatform = foundOnline.plataforma;
+                }
+            }
+        }
+        resolvedPlatform = resolvedPlatform || 'instagram';
+
         document.getElementById("modal-display-username").textContent = `@${cleanUser}`;
-        document.getElementById("modal-display-platform").textContent = (platform || 'instagram').toUpperCase();
         document.getElementById("modal-input-username").value = cleanUser;
-        document.getElementById("modal-input-platform").value = platform || 'instagram';
+        setLinkModalPlatform(resolvedPlatform);
         document.getElementById("modal-search-input").value = "";
-        document.getElementById("modal-search-results").innerHTML = `<p class="text-xs text-gray-400 text-center py-4">Comece a digitar para pesquisar clientes.</p>`;
+        document.getElementById("modal-search-results").innerHTML = `<p class="text-xs text-gray-500 text-center py-4">Comece a digitar para pesquisar clientes.</p>`;
         
         document.getElementById("link-user-modal").classList.remove("hidden");
         document.getElementById("modal-search-input").focus();
@@ -6387,14 +7105,24 @@
                 if (data.success && data.data.length > 0) {
                     let html = '';
                     data.data.forEach(user => {
+                        const instas = Array.isArray(user.instagrams) && user.instagrams.length ? user.instagrams : (user.instagram ? [user.instagram] : []);
+                        const yts = Array.isArray(user.youtubes) && user.youtubes.length ? user.youtubes : (user.youtube ? [user.youtube] : []);
+                        const tts = Array.isArray(user.tiktoks) && user.tiktoks.length ? user.tiktoks : (user.tiktok ? [user.tiktok] : []);
+                        const socialTags = [
+                            ...instas.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold" style="background-color:#fce7f3; color:#9d174d;"><i class="fab fa-instagram text-[8.5px]"></i> @${escapeHtml(h)}</span>`),
+                            ...yts.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold" style="background-color:#fee2e2; color:#991b1b;"><i class="fab fa-youtube text-[8.5px]"></i> @${escapeHtml(h)}</span>`),
+                            ...tts.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold" style="background-color:#e2e8f0; color:#0f172a;"><i class="fab fa-tiktok text-[8.5px]"></i> @${escapeHtml(h)}</span>`),
+                        ].join('');
+
                         html += `
-                            <div onclick="linkUserToProfile('${user.id}')" class="link-user-result-item p-2.5 rounded-xl border border-gray-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 transition duration-150 cursor-pointer flex justify-between items-center">
-                                <div>
-                                    <h4 class="font-bold text-xs text-gray-800">${escapeHtml(user.name)}</h4>
-                                    <span class="text-[10px] text-gray-500">${user.whatsapp ? 'WhatsApp: ' + escapeHtml(user.whatsapp) : 'Sem número'}</span>
-                                    ${user.apelido ? `<span class="text-[10px] text-indigo-600 block">Apelido: ${escapeHtml(user.apelido)}</span>` : ''}
+                            <div onclick="linkUserToProfile('${user.id}')" class="link-user-result-item p-2.5 rounded-xl border border-gray-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 transition duration-150 cursor-pointer flex justify-between items-center gap-2">
+                                <div class="min-w-0">
+                                    <h4 class="font-bold text-xs text-gray-900 truncate">${escapeHtml(user.name)}</h4>
+                                    <span class="text-[10px] text-gray-600 block">${user.whatsapp ? 'WhatsApp: ' + escapeHtml(user.whatsapp) : 'Sem número'}</span>
+                                    ${socialTags ? `<div class="flex flex-wrap gap-1 mt-1">${socialTags}</div>` : ''}
+                                    ${user.apelido ? `<span class="text-[10px] text-indigo-700 block mt-0.5">Apelido: ${escapeHtml(user.apelido)}</span>` : ''}
                                 </div>
-                                <i class="fas fa-plus text-indigo-500 text-xs"></i>
+                                <i class="fas fa-plus text-indigo-600 text-xs shrink-0"></i>
                             </div>
                         `;
                     });
@@ -6433,7 +7161,8 @@
         .then(data => {
             if (data.success) {
                 closeLinkModal();
-                showToast("Instagram @" + username + " vinculado com sucesso a " + (data.user?.name || 'cliente') + "!", 'success');
+                const platName = platform === 'youtube' ? 'YouTube' : (platform === 'tiktok' ? 'TikTok' : 'Instagram');
+                showToast(data.message || (platName + " @" + username + " anexado com sucesso a " + (data.user?.name || 'cliente') + "!"), 'success');
 
                 // Atualiza os itens em memória imediatamente para virar verde
                 try {
@@ -6608,6 +7337,9 @@
         if (platform === 'tiktok') {
             iconEl.className = 'fab fa-tiktok text-white';
             badgeEl.style.background = '#000000';
+        } else if (platform === 'youtube') {
+            iconEl.className = 'fab fa-youtube text-white';
+            badgeEl.style.background = '#dc2626';
         } else {
             iconEl.className = 'fab fa-instagram text-white';
             badgeEl.style.background = 'linear-gradient(135deg, #ec4899, #8b5cf6)';
@@ -6758,6 +7490,7 @@
         currentFontSize = size;
         localStorage.setItem('live_chat_font_size', size);
         applyFontSize(size);
+        lastChatRenderModeKey = "";
         lastRenderedHash = ""; // Força re-renderização
         renderChatFeed();
     }
@@ -6785,6 +7518,7 @@
         currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
         localStorage.setItem('live_chat_theme', currentTheme);
         applyTheme(currentTheme);
+        lastChatRenderModeKey = "";
         lastRenderedHash = "";
         renderChatFeed();
     }
@@ -6886,12 +7620,14 @@
     function openQuickClientModal() {
         const nameEl = document.getElementById('quick-client-name');
         const instaEl = document.getElementById('quick-client-instagram');
+        const youtubeEl = document.getElementById('quick-client-youtube');
         const tiktokEl = document.getElementById('quick-client-tiktok');
         const phoneEl = document.getElementById('quick-client-phone');
         const limiteEl = document.getElementById('quick-client-limite');
 
         if (nameEl) nameEl.value = '';
         if (instaEl) instaEl.value = '';
+        if (youtubeEl) youtubeEl.value = '';
         if (tiktokEl) tiktokEl.value = '';
         if (phoneEl) phoneEl.value = '';
         if (limiteEl) limiteEl.value = '300.00';
@@ -6919,6 +7655,7 @@
 
         const name = (document.getElementById('quick-client-name')?.value || '').trim();
         const instagram = (document.getElementById('quick-client-instagram')?.value || '').trim().replace(/^@/, '');
+        const youtube = (document.getElementById('quick-client-youtube')?.value || '').trim().replace(/^@/, '');
         const tiktok = (document.getElementById('quick-client-tiktok')?.value || '').trim().replace(/^@/, '');
         const phone = (document.getElementById('quick-client-phone')?.value || '').trim();
         const limite = (document.getElementById('quick-client-limite')?.value || '').trim();
@@ -6934,9 +7671,11 @@
                 body: JSON.stringify({
                     name: name,
                     instagram: instagram,
+                    youtube: youtube,
                     tiktok: tiktok,
                     phone: phone,
-                    limite_credito: limite
+                    limite_credito: limite,
+                    live_id: liveId
                 })
             });
 
@@ -7058,7 +7797,11 @@
         if (!data) return;
 
         const isLive = !!data.is_live_active;
-        const totalOnline = data.online_users ? data.online_users.length : (data.stats ? data.stats.total_online : 0);
+        const totalOnline = (!data.online_unchanged && Array.isArray(data.online_users))
+            ? data.online_users.length
+            : (data.stats && data.stats.total_online !== null && data.stats.total_online !== undefined
+                ? data.stats.total_online
+                : (rawOnlineUsers ? rawOnlineUsers.length : 0));
         
         // Atualiza contador de online no botão do topo
         const onlineBtnCount = document.getElementById("top-bar-online-count");
@@ -7444,7 +8187,9 @@
         users.forEach(u => {
             const platformBadge = u.plataforma === 'tiktok'
                 ? `<span class="bg-black text-cyan-400 text-[10px] font-black px-2 py-0.5 rounded border border-gray-700 flex items-center gap-1"><i class="fab fa-tiktok"></i> TikTok</span>`
-                : `<span class="bg-gradient-to-r from-purple-600 to-pink-600 text-white text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1"><i class="fab fa-instagram"></i> Instagram</span>`;
+                : (u.plataforma === 'youtube'
+                    ? `<span class="bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1"><i class="fab fa-youtube"></i> YouTube</span>`
+                    : `<span class="bg-gradient-to-r from-purple-600 to-pink-600 text-white text-[10px] font-black px-2 py-0.5 rounded flex items-center gap-1"><i class="fab fa-instagram"></i> Instagram</span>`);
 
             const clientNameDisplay = u.user_name || u.user_apelido || '';
             const isLinked = !!u.user_id;
@@ -7454,7 +8199,7 @@
             html += `
                 <div class="flex items-center justify-between p-3 rounded-2xl bg-white hover:bg-indigo-50/50 border border-slate-200 transition shadow-sm gap-3">
                     <div class="flex items-center gap-3 min-w-0">
-                        <div class="w-10 h-10 rounded-full flex items-center justify-center font-black text-white text-sm shrink-0 shadow overflow-hidden ${u.plataforma === 'tiktok' ? 'bg-zinc-800' : 'bg-gradient-to-tr from-yellow-500 via-pink-500 to-purple-600'}">
+                        <div class="w-10 h-10 rounded-full flex items-center justify-center font-black text-white text-sm shrink-0 shadow overflow-hidden ${u.plataforma === 'tiktok' ? 'bg-zinc-800' : (u.plataforma === 'youtube' ? 'bg-red-600' : 'bg-gradient-to-tr from-yellow-500 via-pink-500 to-purple-600')}">
                             ${u.avatar_url ? `<img src="${u.avatar_url}" class="w-full h-full object-cover">` : (u.username ? u.username.charAt(0).toUpperCase() : '?')}
                         </div>
                         <div class="min-w-0">
@@ -7474,7 +8219,14 @@
                     </div>
 
                     <div class="shrink-0 flex items-center gap-2">
-                        <button type="button" onclick="closeOnlineUsersModal(); openOnlineQrModal('${u.user_id || ''}', '${safeUsername}', '${safeDisplayName}')" 
+                        ${!isLinked ? `
+                            <button type="button" onclick="closeOnlineUsersModal(); openLinkModal('${safeUsername}', '${escapeHtml(u.plataforma || 'instagram')}')" 
+                                class="font-black text-xs px-3 py-2 rounded-xl transition shadow flex items-center gap-1.5 active:scale-95 cursor-pointer"
+                                style="background-color: #d97706; color: #ffffff;">
+                                <i class="fas fa-link"></i> Vincular
+                            </button>
+                        ` : ''}
+                        <button type="button" onclick="closeOnlineUsersModal(); openOnlineQrModal('${u.user_id || ''}', '${safeUsername}', '${safeDisplayName}', '${escapeHtml(u.plataforma || 'instagram')}')" 
                             class="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs px-3.5 py-2 rounded-xl transition shadow flex items-center gap-1.5 active:scale-95 cursor-pointer">
                             <i class="fas fa-barcode"></i> Bipar / Sacola
                         </button>

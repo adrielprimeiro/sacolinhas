@@ -172,23 +172,117 @@
                         <span class="font-semibold text-gray-700">Não Informado</span>
                     @endif
                 </div>
-                <div>
-                    <span class="block text-xs font-bold text-gray-400 uppercase">Redes Sociais</span>
-                    <div class="flex flex-wrap gap-1.5 mt-1">
-                        @if($cliente->instagram)
-                            <a href="{{ $cliente->instagram_url }}" target="_blank" class="bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 shadow-sm hover:opacity-90 transition">
-                                <i class="fab fa-instagram"></i> @ {{ $cliente->instagram }}
+                <div class="{{ empty($isParceiro) ? 'sm:col-span-2 pt-2 border-t border-gray-100' : '' }}">
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <span class="block text-xs font-bold text-gray-500 uppercase">Redes Sociais</span>
+                        @if(empty($isParceiro))
+                            <a href="{{ route('admin.clientes.edit', ['cliente' => $cliente->id, 'tab' => 'redes']) }}"
+                               class="text-xs font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1">
+                                <i class="fas fa-sliders-h text-[10px]"></i> Gerenciar todas
                             </a>
-                        @endif
-                        @if($cliente->tiktok)
-                            <a href="{{ $cliente->tiktok_url }}" target="_blank" class="bg-black text-white text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 shadow-sm hover:opacity-90 transition">
-                                <i class="fab fa-tiktok"></i> @ {{ $cliente->tiktok }}
-                            </a>
-                        @endif
-                        @if(!$cliente->instagram && !$cliente->tiktok)
-                            <span class="font-semibold text-gray-700">Nenhuma cadastrada</span>
                         @endif
                     </div>
+
+                    @if(empty($isParceiro))
+                        @php
+                            $socialHandles = $cliente->socialHandles;
+                            $handlesGrouped = $cliente->getHandlesByPlatform();
+                            $hasAnySocial = !empty($handlesGrouped['instagram']) || !empty($handlesGrouped['youtube']) || !empty($handlesGrouped['tiktok']);
+                        @endphp
+                        <div class="flex flex-wrap gap-2 mt-1">
+                            @if($socialHandles->isNotEmpty())
+                                @foreach($socialHandles as $sh)
+                                    @php
+                                        $pillBg = match($sh->plataforma) {
+                                            'youtube' => 'bg-red-600 text-white',
+                                            'tiktok' => 'bg-gray-900 text-white',
+                                            default => 'bg-gradient-to-r from-pink-600 to-purple-600 text-white',
+                                        };
+                                        $pillIcon = match($sh->plataforma) {
+                                            'youtube' => 'fab fa-youtube',
+                                            'tiktok' => 'fab fa-tiktok',
+                                            default => 'fab fa-instagram',
+                                        };
+                                    @endphp
+                                    <div class="inline-flex items-center rounded-full shadow-xs overflow-hidden {{ $pillBg }}">
+                                        <a href="{{ $sh->profile_url }}" target="_blank"
+                                           class="text-xs font-semibold pl-3 pr-2 py-1 inline-flex items-center gap-1.5 hover:opacity-90 transition text-white">
+                                            <i class="{{ $pillIcon }}"></i>
+                                            <span>{{ '@' . $sh->username }}</span>
+                                            @if($sh->is_primary)
+                                                <i class="fas fa-star text-[9px] text-amber-300" title="Principal"></i>
+                                            @endif
+                                        </a>
+                                        <form action="{{ route('admin.clientes.social_handles.destroy', [$cliente->id, $sh->id]) }}"
+                                              method="POST" class="inline"
+                                              onsubmit="return confirm('Remover {{ '@' . addslashes($sh->username) }} deste cliente?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" title="Remover este @"
+                                                    class="px-2 py-1 text-white/80 hover:text-white hover:bg-black/20 text-[10px] transition cursor-pointer">
+                                                <i class="fas fa-times"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                @endforeach
+                            @elseif($hasAnySocial)
+                                @foreach($handlesGrouped['instagram'] as $ig)
+                                    <a href="{{ \App\Models\UserSocialHandle::buildProfileUrl('instagram', $ig) }}" target="_blank" class="bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-semibold px-3 py-1 rounded-full inline-flex items-center gap-1 shadow-xs">
+                                        <i class="fab fa-instagram"></i> {{ '@' . $ig }}
+                                    </a>
+                                @endforeach
+                                @foreach($handlesGrouped['youtube'] as $yt)
+                                    <a href="{{ \App\Models\UserSocialHandle::buildProfileUrl('youtube', $yt) }}" target="_blank" class="bg-red-600 text-white text-xs font-semibold px-3 py-1 rounded-full inline-flex items-center gap-1 shadow-xs">
+                                        <i class="fab fa-youtube"></i> {{ '@' . $yt }}
+                                    </a>
+                                @endforeach
+                                @foreach($handlesGrouped['tiktok'] as $tt)
+                                    <a href="{{ \App\Models\UserSocialHandle::buildProfileUrl('tiktok', $tt) }}" target="_blank" class="bg-gray-900 text-white text-xs font-semibold px-3 py-1 rounded-full inline-flex items-center gap-1 shadow-xs">
+                                        <i class="fab fa-tiktok"></i> {{ '@' . $tt }}
+                                    </a>
+                                @endforeach
+                            @else
+                                <span class="font-semibold text-gray-600 text-xs">Nenhuma rede social cadastrada</span>
+                            @endif
+                        </div>
+
+                        {{-- Formulário rápido para anexar novo @ (YouTube, 2º Instagram, TikTok) --}}
+                        <form action="{{ route('admin.clientes.social_handles.store', $cliente->id) }}" method="POST"
+                              class="mt-3 pt-3 border-t border-gray-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                            @csrf
+                            <select name="plataforma"
+                                    class="border border-gray-300 bg-white text-gray-900 rounded-xl px-3 py-2 text-xs font-bold focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                                <option value="instagram">Instagram</option>
+                                <option value="youtube">YouTube</option>
+                                <option value="tiktok">TikTok</option>
+                            </select>
+                            <div class="flex flex-1">
+                                <span class="inline-flex items-center px-2.5 rounded-l-xl border border-r-0 border-gray-300 bg-gray-100 text-gray-700 font-bold text-xs">@</span>
+                                <input type="text" name="username" required placeholder="Anexar outro @ (ex: 2º IG ou canal do YouTube)..."
+                                       class="w-full border border-gray-300 bg-white text-gray-900 rounded-r-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                            </div>
+                            <button type="submit"
+                                    class="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs transition cursor-pointer shrink-0">
+                                <i class="fas fa-plus"></i> Anexar @
+                            </button>
+                        </form>
+                    @else
+                        <div class="flex flex-wrap gap-1.5 mt-1">
+                            @if($cliente->instagram)
+                                <a href="{{ $cliente->instagram_url }}" target="_blank" class="bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 shadow-sm hover:opacity-90 transition">
+                                    <i class="fab fa-instagram"></i> @ {{ $cliente->instagram }}
+                                </a>
+                            @endif
+                            @if($cliente->tiktok)
+                                <a href="{{ $cliente->tiktok_url }}" target="_blank" class="bg-black text-white text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1 shadow-sm hover:opacity-90 transition">
+                                    <i class="fab fa-tiktok"></i> @ {{ $cliente->tiktok }}
+                                </a>
+                            @endif
+                            @if(!$cliente->instagram && !$cliente->tiktok)
+                                <span class="font-semibold text-gray-700">Nenhuma cadastrada</span>
+                            @endif
+                        </div>
+                    @endif
                 </div>
             </div>
         </div>

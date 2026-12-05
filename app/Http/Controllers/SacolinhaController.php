@@ -242,6 +242,7 @@ class SacolinhaController extends Controller
 				'u.email as user_email',
 				'u.instagram as user_instagram', // ✨ NOVO
 				'u.tiktok as user_tiktok',       // ✨ NOVO
+				'u.youtube as user_youtube',     // ✨ NOVO
 				'u.whatsapp as user_whatsapp' ,       // ✨ NOVO
 				'i.id as item_id',
 				'i.nome_do_produto as item_name',
@@ -307,6 +308,7 @@ class SacolinhaController extends Controller
 						'email' => $firstItem->user_email,
 						'instagram' => $firstItem->user_instagram, // ✨ NOVO
 						'tiktok' => $firstItem->user_tiktok,       // ✨ NOVO
+						'youtube' => $firstItem->user_youtube,     // ✨ NOVO
 						'whatsapp' => $firstItem->user_whatsapp,       // ✨ NOVO
 						'avatar_url' => 'https://ui-avatars.com/api/?name=' . urlencode($firstItem->user_name) . '&background=007bff&color=fff&size=128'
 					],

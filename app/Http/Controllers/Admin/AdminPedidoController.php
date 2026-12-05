@@ -49,6 +49,10 @@ class AdminPedidoController extends Controller
 					   ->orWhere('apelido', 'like', '%' . $term . '%')
 					   ->orWhere('instagram', 'like', '%' . $cleanTerm . '%')
 					   ->orWhere('tiktok', 'like', '%' . $cleanTerm . '%')
+					   ->orWhere('youtube', 'like', '%' . $cleanTerm . '%')
+					   ->orWhereHas('socialHandles', function ($hq) use ($cleanTerm) {
+						   $hq->where('username_normalized', 'like', '%' . mb_strtolower($cleanTerm, 'UTF-8') . '%');
+					   })
 					   ->orWhere('email', 'like', '%' . $term . '%')
 					   ->orWhere('whatsapp', 'like', '%' . $term . '%');
 				});

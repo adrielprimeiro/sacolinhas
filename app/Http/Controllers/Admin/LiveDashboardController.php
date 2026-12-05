@@ -406,6 +406,7 @@ class LiveDashboardController extends Controller
                     'users.name as client_name',
                     'users.instagram',
                     'users.tiktok',
+                    'users.youtube',
                     'users.whatsapp',
                     'users.phone',
                     'users.telefone_principal',
@@ -413,7 +414,7 @@ class LiveDashboardController extends Controller
                     DB::raw('SUM(sacolinhas.price * sacolinhas.quantity) as total_spent'),
                     DB::raw('MAX(sacolinhas.created_at) as last_buy_at')
                 )
-                ->groupBy('users.id', 'users.name', 'users.instagram', 'users.tiktok', 'users.whatsapp', 'users.phone', 'users.telefone_principal')
+                ->groupBy('users.id', 'users.name', 'users.instagram', 'users.tiktok', 'users.youtube', 'users.whatsapp', 'users.phone', 'users.telefone_principal')
                 ->orderByDesc('total_spent')
                 ->limit(15)
                 ->get()
@@ -441,7 +442,8 @@ class LiveDashboardController extends Controller
                     'users.id as buyer_id',
                     'users.name as buyer_name',
                     'users.instagram as buyer_ig',
-                    'users.tiktok as buyer_tt'
+                    'users.tiktok as buyer_tt',
+                    'users.youtube as buyer_yt'
                 )
                 ->orderBy('sacolinhas.id', 'desc')
                 ->limit(100)

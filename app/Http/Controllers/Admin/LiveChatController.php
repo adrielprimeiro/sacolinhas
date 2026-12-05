@@ -9,6 +9,7 @@ use App\Models\LiveMessage;
 use App\Models\LiveCodeRequest;
 use App\Models\User;
 use App\Models\Cliente;
+use App\Models\UserSocialHandle;
 use App\Models\Item;
 use App\Models\Sacolinhas;
 use Illuminate\Http\Request;
@@ -360,6 +361,7 @@ class LiveChatController extends Controller
 
             $rows = $query->select($selects)->get();
             $totalCount = $rows->count();
+            $appearancesMap = $this->getItemLiveAppearancesMap($rows->pluck('item_id')->all(), (int) $activeLive->id);
 
             // Buscar sacolinhas ativas desta live para suportar múltiplos compradores por peça (ex: Melissas com estoque)
             $liveSacolinhas = DB::table('sacolinhas')
@@ -377,12 +379,16 @@ class LiveChatController extends Controller
                     'users.phone as buyer_phone',
                     'users.telefone_principal as buyer_telefone_principal',
                     'users.instagram as buyer_instagram',
-                    'users.tiktok as buyer_tiktok'
+                    'users.tiktok as buyer_tiktok',
+                    'users.youtube as buyer_youtube'
                 )
                 ->get()
                 ->groupBy('item_id');
 
-            $linkedLiveItems = $rows->values()->map(function($row, $index) use ($totalCount, $hasCodigoLiveCol, $hasBuyerCols, $hasVideoCutCols, $liveSacolinhas, $activeLive) {
+            $sacBuyerIds = $liveSacolinhas->flatten(1)->pluck('user_id')->filter()->unique()->values()->all();
+            $buyerHandlesMap = $this->loadSocialHandlesMapForUserIds($sacBuyerIds);
+
+            $linkedLiveItems = $rows->values()->map(function($row, $index) use ($totalCount, $hasCodigoLiveCol, $hasBuyerCols, $hasVideoCutCols, $liveSacolinhas, $buyerHandlesMap, $activeLive, $appearancesMap) {
                 // Como está ordenado desc (mais recente primeiro), o número sequencial padrão 101+ é 100 + (totalCount - index)
                 $seqNumber = (string)(100 + ($totalCount - $index));
                 $liveCode = ($hasCodigoLiveCol && !empty($row->codigo_live)) ? $row->codigo_live : $seqNumber;
@@ -396,20 +402,26 @@ class LiveChatController extends Controller
                 foreach ($itemSacolinhas as $sac) {
                     $phone = $sac->buyer_whatsapp ?: ($sac->buyer_phone ?: ($sac->buyer_telefone_principal ?: null));
                     
-                    // Se a peça foi vinculada a um username específico (ex: TikTok ou Instagram), preserva o username correto daquela venda
-                    $cleanRowUser = ($hasBuyerCols && !empty($row->buyer_username)) ? strtolower(ltrim($row->buyer_username, '@')) : null;
-                    $cleanIg = !empty($sac->buyer_instagram) ? strtolower(ltrim($sac->buyer_instagram, '@')) : null;
-                    $cleanTt = !empty($sac->buyer_tiktok) ? strtolower(ltrim($sac->buyer_tiktok, '@')) : null;
+                    // Se a peça foi vinculada a um username específico (IG principal, IG secundário, TikTok ou YouTube), preserva o username correto daquela venda
+                    $cleanRowUser = ($hasBuyerCols && !empty($row->buyer_username)) ? mb_strtolower(trim(ltrim($row->buyer_username, '@')), 'UTF-8') : null;
+                    $cleanIg = !empty($sac->buyer_instagram) ? mb_strtolower(trim(ltrim($sac->buyer_instagram, '@')), 'UTF-8') : null;
+                    $cleanTt = !empty($sac->buyer_tiktok) ? mb_strtolower(trim(ltrim($sac->buyer_tiktok, '@')), 'UTF-8') : null;
+                    $cleanYt = !empty($sac->buyer_youtube) ? mb_strtolower(trim(ltrim($sac->buyer_youtube, '@')), 'UTF-8') : null;
+                    $userHandles = $buyerHandlesMap[(int) $sac->user_id] ?? ['instagram' => [], 'tiktok' => [], 'youtube' => [], 'all_map' => []];
 
                     $uname = null;
-                    if ($cleanRowUser && ($cleanRowUser === $cleanTt)) {
+                    if ($cleanRowUser && isset($userHandles['all_map'][$cleanRowUser])) {
+                        $uname = $userHandles['all_map'][$cleanRowUser];
+                    } elseif ($cleanRowUser && ($cleanRowUser === $cleanYt)) {
+                        $uname = $sac->buyer_youtube;
+                    } elseif ($cleanRowUser && ($cleanRowUser === $cleanTt)) {
                         $uname = $sac->buyer_tiktok;
                     } elseif ($cleanRowUser && ($cleanRowUser === $cleanIg)) {
                         $uname = $sac->buyer_instagram;
                     } else {
-                        $uname = $sac->buyer_instagram ?: ($sac->buyer_tiktok ?: ($sac->buyer_name ?: 'cliente'));
+                        $uname = $sac->buyer_instagram ?: ($sac->buyer_tiktok ?: ($sac->buyer_youtube ?: ($sac->buyer_name ?: 'cliente')));
                     }
-                    $uname = ltrim($uname, '@');
+                    $uname = trim(ltrim((string) $uname, '@'));
 
                     // Evita duplicar se a mesma usuária já estiver na lista (ex: por user_id)
                     if ($sac->user_id && in_array((int)$sac->user_id, $seenBuyerUserIds, true)) {
@@ -418,9 +430,13 @@ class LiveChatController extends Controller
                     if ($sac->user_id) {
                         $seenBuyerUserIds[] = (int)$sac->user_id;
                     }
-                    $seenBuyerUsernames[] = strtolower($uname);
+                    $seenBuyerUsernames[] = mb_strtolower($uname, 'UTF-8');
                     if ($cleanIg) $seenBuyerUsernames[] = $cleanIg;
                     if ($cleanTt) $seenBuyerUsernames[] = $cleanTt;
+                    if ($cleanYt) $seenBuyerUsernames[] = $cleanYt;
+                    foreach (array_keys($userHandles['all_map']) as $hNorm) {
+                        $seenBuyerUsernames[] = $hNorm;
+                    }
 
                     $buyersList[] = [
                         'sacolinhaId' => $sac->sacolinha_id,
@@ -432,13 +448,15 @@ class LiveChatController extends Controller
                         'quantity' => (int)($sac->quantity ?? 1),
                         'liveMessageId' => null,
                         'instagram' => $cleanIg,
-                        'tiktok' => $cleanTt
+                        'tiktok' => $cleanTt,
+                        'youtube' => $cleanYt,
+                        'handles' => array_keys($userHandles['all_map'])
                     ];
                 }
 
                 // Se houver comprador em live_items (ex: cliente sem telefone cadastrado que ainda não virou sacolinha)
                 if ($hasBuyerCols && !empty($row->buyer_username)) {
-                    $cleanRowUser = strtolower(ltrim($row->buyer_username, '@'));
+                    $cleanRowUser = mb_strtolower(trim(ltrim($row->buyer_username, '@')), 'UTF-8');
                     $rowBuyerUserId = $row->buyer_user_id ? (int)$row->buyer_user_id : null;
 
                     $alreadyInList = false;
@@ -449,9 +467,11 @@ class LiveChatController extends Controller
                     } else {
                         $alreadyInList = collect($buyersList)->contains(function($b) use ($cleanRowUser, $rowBuyerUserId) {
                             if ($rowBuyerUserId && !empty($b['userId']) && (int)$b['userId'] === $rowBuyerUserId) return true;
-                            if (strtolower(ltrim($b['username'] ?? '', '@')) === $cleanRowUser) return true;
+                            if (mb_strtolower(trim(ltrim($b['username'] ?? '', '@')), 'UTF-8') === $cleanRowUser) return true;
                             if (!empty($b['instagram']) && $b['instagram'] === $cleanRowUser) return true;
                             if (!empty($b['tiktok']) && $b['tiktok'] === $cleanRowUser) return true;
+                            if (!empty($b['youtube']) && $b['youtube'] === $cleanRowUser) return true;
+                            if (!empty($b['handles']) && in_array($cleanRowUser, $b['handles'], true)) return true;
                             return false;
                         });
                     }
@@ -479,6 +499,7 @@ class LiveChatController extends Controller
                     'itemId' => $row->item_id,
                     'code' => $row->codigo,
                     'liveCode' => $liveCode,
+                    'liveAppearancesCount' => max(1, (int) ($appearancesMap[$row->item_id] ?? 1)),
                     'buyers' => $buyersList,
                     'buyerUserId' => $primaryBuyer ? $primaryBuyer['userId'] : ($hasBuyerCols ? ($row->buyer_user_id ?? null) : null),
                     'buyerUsername' => $primaryBuyer ? $primaryBuyer['username'] : ($hasBuyerCols ? ($row->buyer_username ?? null) : null),
@@ -533,6 +554,64 @@ class LiveChatController extends Controller
             'initialTotalValueFormatted',
             'nextSeqCode'
         ));
+    }
+
+    /**
+     * Carrega em lote todos os handles sociais (Instagram, TikTok, YouTube) de um conjunto de user_ids.
+     */
+    protected function loadSocialHandlesMapForUserIds(array $userIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds))));
+        if (empty($ids) || !User::hasSocialHandlesTable()) {
+            return [];
+        }
+
+        $rows = UserSocialHandle::whereIn('user_id', $ids)
+            ->orderByDesc('is_primary')
+            ->orderBy('id')
+            ->get(['user_id', 'plataforma', 'username', 'username_normalized']);
+
+        $map = [];
+        foreach ($rows as $row) {
+            $uid = (int) $row->user_id;
+            if (!isset($map[$uid])) {
+                $map[$uid] = [
+                    'instagram' => [],
+                    'tiktok' => [],
+                    'youtube' => [],
+                    'all_map' => [],
+                ];
+            }
+            $plat = UserSocialHandle::normalizePlatform($row->plataforma);
+            $map[$uid][$plat][] = $row->username;
+            $norm = $row->username_normalized ?: UserSocialHandle::normalizeKey($row->username);
+            if ($norm && !isset($map[$uid]['all_map'][$norm])) {
+                $map[$uid]['all_map'][$norm] = $row->username;
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Retorna um mapa [item_id => quantidade_de_lives] indicando em quantas lives
+     * distintas cada item já apareceu até a live informada (incluindo ela).
+     */
+    protected function getItemLiveAppearancesMap(array $itemIds, int $upToLiveId): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $itemIds))));
+        if (empty($ids)) {
+            return [];
+        }
+
+        return DB::table('live_items')
+            ->whereIn('item_id', $ids)
+            ->where('live_id', '<=', $upToLiveId)
+            ->select('item_id', DB::raw('COUNT(DISTINCT live_id) as appearances'))
+            ->groupBy('item_id')
+            ->pluck('appearances', 'item_id')
+            ->map(fn($v) => (int) $v)
+            ->toArray();
     }
 
     /**
@@ -675,6 +754,11 @@ class LiveChatController extends Controller
         $totalLiveValue = (float) ($sacolinhasTotals->total_valor ?? 0);
         $totalLiveValueFormatted = 'R$ ' . number_format($totalLiveValue, 2, ',', '.');
         $totalBipadosCount = DB::table('live_items')->where('live_id', $liveId)->count();
+        $appearancesCount = max(1, (int) DB::table('live_items')
+            ->where('item_id', $itemId)
+            ->where('live_id', '<=', (int) $liveId)
+            ->distinct('live_id')
+            ->count('live_id'));
 
         $message = $isAlreadyInLive 
             ? "Produto já cadastrado na live! Código Live: #{$codigoLive}"
@@ -695,6 +779,7 @@ class LiveChatController extends Controller
                 'item_id' => $itemId,
                 'live_id' => $liveId,
                 'codigo_live' => $codigoLive,
+                'live_appearances_count' => $appearancesCount,
                 'code' => $item->codigo,
                 'name' => $item->nome_do_produto ?: 'Produto',
                 'price' => 'R$ ' . number_format($effectivePriceLink, 2, ',', '.'),
@@ -1014,7 +1099,13 @@ class LiveChatController extends Controller
                 // Tenta encontrar telefone nas mensagens da live deste usuário para auto-cadastrar
                 $phone = $this->findPhoneInUserLiveMessages($liveId, $cleanUser);
                 if ($phone) {
-                    $newUser = $this->autoRegisterClientFromLive($cleanUser, $phone, 'instagram', $liveId);
+                    $detectedPlatform = LiveMessage::where('live_id', $liveId)
+                        ->where(function ($q) use ($cleanUser) {
+                            $q->where('username', $cleanUser)->orWhere('username', '@' . $cleanUser);
+                        })
+                        ->orderByDesc('id')
+                        ->value('plataforma') ?: 'instagram';
+                    $newUser = $this->autoRegisterClientFromLive($cleanUser, $phone, $detectedPlatform, $liveId);
                     if ($newUser) {
                         $userId = $newUser->id;
                         $buyerName = $newUser->name;
@@ -1193,9 +1284,12 @@ class LiveChatController extends Controller
                 'users.phone as buyer_phone',
                 'users.telefone_principal as buyer_telefone_principal',
                 'users.instagram as buyer_instagram',
-                'users.tiktok as buyer_tiktok'
+                'users.tiktok as buyer_tiktok',
+                'users.youtube as buyer_youtube'
             )
             ->get();
+
+        $curBuyerHandlesMap = $this->loadSocialHandlesMapForUserIds($currentSacolinhas->pluck('user_id')->all());
 
         $allBuyers = [];
         $seenBuyerUserIds = [];
@@ -1203,19 +1297,25 @@ class LiveChatController extends Controller
 
         foreach ($currentSacolinhas as $cs) {
             $p = $cs->buyer_whatsapp ?: ($cs->buyer_phone ?: ($cs->buyer_telefone_principal ?: null));
-            $cleanRowUser = strtolower(ltrim($username, '@'));
-            $cleanIg = !empty($cs->buyer_instagram) ? strtolower(ltrim($cs->buyer_instagram, '@')) : null;
-            $cleanTt = !empty($cs->buyer_tiktok) ? strtolower(ltrim($cs->buyer_tiktok, '@')) : null;
+            $cleanRowUser = mb_strtolower(trim(ltrim($username, '@')), 'UTF-8');
+            $cleanIg = !empty($cs->buyer_instagram) ? mb_strtolower(trim(ltrim($cs->buyer_instagram, '@')), 'UTF-8') : null;
+            $cleanTt = !empty($cs->buyer_tiktok) ? mb_strtolower(trim(ltrim($cs->buyer_tiktok, '@')), 'UTF-8') : null;
+            $cleanYt = !empty($cs->buyer_youtube) ? mb_strtolower(trim(ltrim($cs->buyer_youtube, '@')), 'UTF-8') : null;
+            $uHandles = $curBuyerHandlesMap[(int) $cs->user_id] ?? ['all_map' => []];
 
             $u = null;
-            if ($cleanRowUser && ($cleanRowUser === $cleanTt)) {
+            if ($cleanRowUser && isset($uHandles['all_map'][$cleanRowUser])) {
+                $u = $uHandles['all_map'][$cleanRowUser];
+            } elseif ($cleanRowUser && ($cleanRowUser === $cleanYt)) {
+                $u = $cs->buyer_youtube;
+            } elseif ($cleanRowUser && ($cleanRowUser === $cleanTt)) {
                 $u = $cs->buyer_tiktok;
             } elseif ($cleanRowUser && ($cleanRowUser === $cleanIg)) {
                 $u = $cs->buyer_instagram;
             } else {
-                $u = $cs->buyer_instagram ?: ($cs->buyer_tiktok ?: ($cs->buyer_name ?: 'cliente'));
+                $u = $cs->buyer_instagram ?: ($cs->buyer_tiktok ?: ($cs->buyer_youtube ?: ($cs->buyer_name ?: 'cliente')));
             }
-            $u = ltrim($u, '@');
+            $u = trim(ltrim((string) $u, '@'));
 
             // Evita duplicar comprador por user_id
             if ($cs->user_id && in_array((int)$cs->user_id, $seenBuyerUserIds, true)) {
@@ -1224,9 +1324,13 @@ class LiveChatController extends Controller
             if ($cs->user_id) {
                 $seenBuyerUserIds[] = (int)$cs->user_id;
             }
-            $seenBuyerUsernames[] = strtolower($u);
+            $seenBuyerUsernames[] = mb_strtolower($u, 'UTF-8');
             if ($cleanIg) $seenBuyerUsernames[] = $cleanIg;
             if ($cleanTt) $seenBuyerUsernames[] = $cleanTt;
+            if ($cleanYt) $seenBuyerUsernames[] = $cleanYt;
+            foreach (array_keys($uHandles['all_map']) as $hNorm) {
+                $seenBuyerUsernames[] = $hNorm;
+            }
 
             $allBuyers[] = [
                 'sacolinhaId' => $cs->sacolinha_id,
@@ -1237,15 +1341,21 @@ class LiveChatController extends Controller
                 'hasPhone' => !empty($p),
                 'quantity' => (int)$cs->quantity,
                 'instagram' => $cleanIg,
-                'tiktok' => $cleanTt
+                'tiktok' => $cleanTt,
+                'youtube' => $cleanYt,
+                'handles' => array_keys($uHandles['all_map'])
             ];
         }
 
         // Se o usuário selecionado ainda não possui telefone (esperando cadastro), garante que apareça na lista de compradores
         if (!$userId && $username) {
-            $cleanU = strtolower(ltrim($username, '@'));
+            $cleanU = mb_strtolower(trim(ltrim($username, '@')), 'UTF-8');
             $alreadyIncluded = in_array($cleanU, $seenBuyerUsernames, true) || collect($allBuyers)->contains(function($b) use ($cleanU) {
-                return strtolower($b['username']) === $cleanU || ($b['instagram'] ?? null) === $cleanU || ($b['tiktok'] ?? null) === $cleanU;
+                return mb_strtolower($b['username'], 'UTF-8') === $cleanU
+                    || ($b['instagram'] ?? null) === $cleanU
+                    || ($b['tiktok'] ?? null) === $cleanU
+                    || ($b['youtube'] ?? null) === $cleanU
+                    || (!empty($b['handles']) && in_array($cleanU, $b['handles'], true));
             });
             if (!$alreadyIncluded) {
                 $allBuyers[] = [
@@ -1985,9 +2095,9 @@ class LiveChatController extends Controller
                 // 2. Tentar encontrar usuário correspondente no banco e atualizar photo se necessário
                 $user = $this->findUserByUsername($cleanUsername, $platform);
                 if ($user && empty($user->photo) && !empty($avatarUrl)) {
-                    $uLower = strtolower($cleanUsername);
-                    $filename = "avatars/{$uLower}.jpg";
-                    if (Storage::disk('public')->exists($filename)) {
+                    $safeAvatarKey = preg_replace('/[^a-z0-9._-]/', '_', strtolower($cleanUsername));
+                    $filename = "avatars/{$safeAvatarKey}.jpg";
+                    if ($safeAvatarKey !== '' && !str_contains($safeAvatarKey, '..') && Storage::disk('public')->exists($filename)) {
                         $user->update(['photo' => $filename]);
                     }
                 }
@@ -2157,123 +2267,418 @@ class LiveChatController extends Controller
     /**
      * Retorna os dados em tempo real para atualização do painel
      */
+    /**
+     * Incrementa a versão global de cache de clientes/usuários da live para invalidação imediata do delta sync
+     */
+    protected function bumpLiveUsersCacheVersion(): void
+    {
+        $cur = (int) Cache::get('live_chat_users_ver', 1);
+        Cache::forever('live_chat_users_ver', $cur + 1);
+    }
+
     public function getChatData(Request $request, $liveId)
     {
-        // 0. Auto-cadastrar compradores pendentes que informaram o telefone no chat
-        $this->checkAndAutoRegisterPendingLiveItems($liveId);
+        // 0. Auto-cadastrar compradores pendentes que informaram o telefone no chat (throttle de 10s para não travar polling)
+        if (Cache::add("auto_reg_pending_throttle_{$liveId}", 1, 10)) {
+            $this->checkAndAutoRegisterPendingLiveItems($liveId);
+        }
+
+        $isDeltaMode = ($request->query('mode') === 'delta');
+        $sinceMsgId = $isDeltaMode ? max(0, (int) $request->query('since_msg_id', 0)) : 0;
+        $clientItemsSig = $isDeltaMode ? (string) $request->query('items_sig', '') : '';
+        $clientOnlineSig = $isDeltaMode ? (string) $request->query('online_sig', '') : '';
+        $clientMarkedSig = $isDeltaMode ? (string) $request->query('marked_sig', '') : '';
+        $skipCodeRequests = $request->boolean('skip_code_requests', false);
 
         $limitParam = $request->query('limit', '200');
         $limit = ($limitParam === 'all' || (int)$limitParam >= 5000) ? 5000 : 200;
 
+        // Cachear flags de schema (evita 5+ queries em information_schema a cada 2 segundos)
+        $schemaFlags = Cache::remember('live_chat_schema_flags_v1', 3600, function () {
+            $hasLiveItems = Schema::hasTable('live_items');
+            return [
+                'has_live_items' => $hasLiveItems,
+                'has_buyer_cols' => $hasLiveItems && Schema::hasColumn('live_items', 'buyer_username'),
+                'has_codigo_live' => $hasLiveItems && Schema::hasColumn('live_items', 'codigo_live'),
+                'has_video_cut' => $hasLiveItems && Schema::hasColumn('live_items', 'video_cut_path'),
+                'has_live_message_id' => $hasLiveItems && Schema::hasColumn('live_items', 'live_message_id'),
+            ];
+        });
+
         $liveObj = Live::find($liveId);
+        $usersVer = (int) Cache::get('live_chat_users_ver', 1);
 
-        // 1. Mensagens da live (200 recentes ou todas até 5000)
-        // Se a live já foi encerrada, restringe a busca estritamente até a data/hora do encerramento
-        $msgQuery = LiveMessage::where('live_id', $liveId);
+        // Totalizadores globais da live inteira + último horário por plataforma em UMA única query
+        $platformCountsQuery = LiveMessage::where('live_id', $liveId);
         if ($liveObj && !empty($liveObj->encerrada_em)) {
-            $msgQuery->where('created_at', '<=', $liveObj->encerrada_em);
+            $platformCountsQuery->where('created_at', '<=', $liveObj->encerrada_em);
         }
-        $rawMessages = $msgQuery
-            ->orderBy('id', 'desc')
-            ->limit($limit)
+        $platformCounts = $platformCountsQuery
+            ->select(
+                'plataforma',
+                DB::raw('COUNT(*) as total'),
+                DB::raw('SUM(CASE WHEN is_marked = 1 THEN 1 ELSE 0 END) as marked'),
+                DB::raw('MAX(id) as max_id'),
+                DB::raw('MAX(created_at) as last_at')
+            )
+            ->groupBy('plataforma')
             ->get();
 
-        $userCountsQuery = LiveMessage::where('live_id', $liveId);
-        if ($liveObj && !empty($liveObj->encerrada_em)) {
-            $userCountsQuery->where('created_at', '<=', $liveObj->encerrada_em);
-        }
-        $userCounts = $userCountsQuery
-            ->select('username', DB::raw('COUNT(*) as total_msgs'), DB::raw('SUM(CASE WHEN is_marked = 1 THEN 1 ELSE 0 END) as marked_msgs'))
-            ->groupBy('username')
-            ->get()
-            ->keyBy('username');
+        $totalMessages = (int) $platformCounts->sum('total');
+        $instaRow = $platformCounts->firstWhere('plataforma', 'instagram');
+        $tiktokRow = $platformCounts->firstWhere('plataforma', 'tiktok');
+        $youtubeRow = $platformCounts->firstWhere('plataforma', 'youtube');
+        $totalInsta = (int) ($instaRow->total ?? 0);
+        $totalTiktok = (int) ($tiktokRow->total ?? 0);
+        $totalYoutube = (int) ($youtubeRow->total ?? 0);
+        $totalMarked = (int) $platformCounts->sum('marked');
+        $maxMsgId = (int) ($platformCounts->max('max_id') ?? 0);
 
-        // 2. Pessoas online (quem comentou, ordenado por data mais recente)
-        $onlineQuery = LiveMessage::where('live_id', $liveId);
-        if ($liveObj && !empty($liveObj->encerrada_em)) {
-            $onlineQuery->where('created_at', '<=', $liveObj->encerrada_em);
+        // Assinatura de mensagens marcadas (para sincronizar estrelas em mensagens antigas)
+        $markedSumId = 0;
+        if ($totalMarked > 0 && $isDeltaMode) {
+            $markedSumId = (int) LiveMessage::where('live_id', $liveId)
+                ->where('is_marked', 1)
+                ->sum('id');
         }
-        $onlineRaw = $onlineQuery
-            ->select('username', 'plataforma', DB::raw('MAX(host_account) as host_account'), DB::raw('MAX(created_at) as last_seen'), DB::raw('MAX(id) as max_id'))
-            ->groupBy('username', 'plataforma')
-            ->orderByDesc('max_id')
-            ->get();
+        $currentMarkedSig = "{$totalMarked}:{$markedSumId}";
+        $markedIdsDelta = null;
+        if ($isDeltaMode && $sinceMsgId > 0 && $clientMarkedSig !== '' && $clientMarkedSig !== $currentMarkedSig) {
+            $markedIdsDelta = LiveMessage::where('live_id', $liveId)
+                ->where('is_marked', 1)
+                ->pluck('id')
+                ->values()
+                ->toArray();
+        }
+
+        // Totalizadores e assinatura de sacolinhas + live_items para delta sync
+        $sacolinhasTotals = Sacolinhas::withoutGlobalScopes()
+            ->where('live_id', $liveId)
+            ->where('status', '!=', 'pedido')
+            ->selectRaw('COUNT(*) as total_itens, COALESCE(SUM(price * quantity), 0) as total_valor, COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')
+            ->first();
+
+        $totalSacolinhasItens = (int) ($sacolinhasTotals->total_itens ?? 0);
+        $totalSacolinhasValor = (float) ($sacolinhasTotals->total_valor ?? 0);
+
+        $currentItemsSig = '';
+        $itemsUnchanged = false;
+        if ($schemaFlags['has_live_items']) {
+            $liAgg = DB::table('live_items')
+                ->join('items', 'live_items.item_id', '=', 'items.id')
+                ->where('live_items.live_id', $liveId)
+                ->selectRaw('COUNT(*) as cnt, COALESCE(MAX(live_items.id), 0) as max_id, MAX(live_items.updated_at) as max_li_upd, MAX(items.updated_at) as max_it_upd, COALESCE(SUM(items.preco), 0) as sum_preco')
+                ->first();
+
+            $currentItemsSig = md5(json_encode([
+                $liAgg->cnt ?? 0,
+                $liAgg->max_id ?? 0,
+                $liAgg->max_li_upd ?? '',
+                $liAgg->max_it_upd ?? '',
+                round((float) ($liAgg->sum_preco ?? 0), 2),
+                $totalSacolinhasItens,
+                round($totalSacolinhasValor, 2),
+                $sacolinhasTotals->max_id ?? 0,
+                $sacolinhasTotals->max_upd ?? '',
+                $usersVer,
+                $liveObj?->tipo_live ?? ''
+            ]));
+
+            if ($isDeltaMode && $clientItemsSig !== '' && $clientItemsSig === $currentItemsSig) {
+                $itemsUnchanged = true;
+            }
+        }
+
+        $currentOnlineSig = "{$maxMsgId}:{$totalMessages}:{$usersVer}";
+        $onlineUnchanged = ($isDeltaMode && $sinceMsgId > 0 && $clientOnlineSig !== '' && $clientOnlineSig === $currentOnlineSig);
+        $isIncrementalMsgs = ($isDeltaMode && $sinceMsgId > 0);
+
+        // 1. Mensagens da live (em delta incremental só busca id > since_msg_id)
+        if ($isIncrementalMsgs && $maxMsgId <= $sinceMsgId) {
+            $rawMessages = collect([]);
+        } else {
+            $msgQuery = LiveMessage::where('live_id', $liveId);
+            if ($liveObj && !empty($liveObj->encerrada_em)) {
+                $msgQuery->where('created_at', '<=', $liveObj->encerrada_em);
+            }
+            if ($isIncrementalMsgs) {
+                $rawMessages = $msgQuery
+                    ->where('id', '>', $sinceMsgId)
+                    ->orderBy('id', 'asc')
+                    ->limit(500)
+                    ->get();
+            } else {
+                $rawMessages = $msgQuery
+                    ->orderBy('id', 'desc')
+                    ->limit($limit)
+                    ->get();
+            }
+        }
+
+        // 2. Pessoas online (pulado quando nada mudou em modo delta)
+        $onlineRaw = collect([]);
+        $userCounts = collect([]);
+        if (!$onlineUnchanged) {
+            $userCountsQuery = LiveMessage::where('live_id', $liveId);
+            if ($liveObj && !empty($liveObj->encerrada_em)) {
+                $userCountsQuery->where('created_at', '<=', $liveObj->encerrada_em);
+            }
+            $userCounts = $userCountsQuery
+                ->select('username', DB::raw('COUNT(*) as total_msgs'), DB::raw('SUM(CASE WHEN is_marked = 1 THEN 1 ELSE 0 END) as marked_msgs'))
+                ->groupBy('username')
+                ->get()
+                ->keyBy('username');
+
+            $onlineQuery = LiveMessage::where('live_id', $liveId);
+            if ($liveObj && !empty($liveObj->encerrada_em)) {
+                $onlineQuery->where('created_at', '<=', $liveObj->encerrada_em);
+            }
+            $onlineRaw = $onlineQuery
+                ->select('username', 'plataforma', DB::raw('MAX(host_account) as host_account'), DB::raw('MAX(created_at) as last_seen'), DB::raw('MAX(id) as max_id'))
+                ->groupBy('username', 'plataforma')
+                ->orderByDesc('max_id')
+                ->get();
+        }
 
         $allUsernames = $onlineRaw->pluck('username')->merge($rawMessages->pluck('username'))->unique()->filter()->values()->toArray();
 
-        $matchedUsersCollection = !empty($allUsernames) ? Cache::remember('matched_users_' . md5(implode(',', $allUsernames)), 20, function() use ($allUsernames) {
-            return User::select('id', 'name', 'photo', 'tiktok', 'instagram', 'apelido', 'nome_cliente', 'whatsapp', 'phone')
-              ->where(function($q) use ($allUsernames) {
-                  $q->whereIn('tiktok', $allUsernames)
-                    ->orWhereIn('instagram', $allUsernames)
-                    ->orWhereIn('apelido', $allUsernames)
-                    ->orWhereIn('nome_cliente', $allUsernames)
-                    ->orWhereIn('name', $allUsernames);
-              })
-              ->get();
-        }) : collect([]);
+        $normalizedLookupSet = [];
+        $compactLookupSet = [];
+        foreach ($allUsernames as $rawU) {
+            $norm = UserSocialHandle::normalizeKey($rawU);
+            if ($norm) {
+                $normalizedLookupSet[$norm] = true;
+            }
+            $comp = UserSocialHandle::compactKey($rawU);
+            if (mb_strlen($comp, 'UTF-8') >= 4) {
+                $compactLookupSet[$comp] = true;
+            }
+        }
+        $normalizedLookupKeys = array_keys($normalizedLookupSet);
+        $compactLookupKeys = array_keys($compactLookupSet);
 
-        // Mapear avatares recentes já carregados nas mensagens para evitar consultas N+1
-        $avatarsFromMessages = $rawMessages->whereNotNull('avatar_url')
-            ->where('avatar_url', '!=', '')
-            ->pluck('avatar_url', 'username')
-            ->mapWithKeys(fn($url, $un) => [strtolower(trim($un)) => $url]);
+        $matchedBundle = !empty($allUsernames) ? Cache::remember('matched_users_v' . $usersVer . '_' . md5(implode(',', $allUsernames)), 30, function() use ($allUsernames, $normalizedLookupKeys, $compactLookupKeys) {
+            $handleRows = collect([]);
+            $handleUserIds = [];
 
-        // Construir mapa de avatares com resolução inteligente e suporte a storage local permanente
-        $avatarMap = [];
-        foreach ($allUsernames as $u) {
-            $uClean = trim($u);
-            $uLower = strtolower($uClean);
-            
-            // 1. Verifica se usuário cadastrado possui photo
-            $uMatched = $matchedUsersCollection->first(fn($usr) => 
-                strtolower($usr->instagram ?? '') === $uLower ||
-                strtolower($usr->tiktok ?? '') === $uLower ||
-                strtolower($usr->apelido ?? '') === $uLower ||
-                strtolower($usr->nome_cliente ?? '') === $uLower ||
-                strtolower($usr->name ?? '') === $uLower
-            );
+            if (User::hasSocialHandlesTable() && (!empty($normalizedLookupKeys) || !empty($compactLookupKeys))) {
+                $handleRows = UserSocialHandle::where(function ($q) use ($normalizedLookupKeys, $compactLookupKeys) {
+                        if (!empty($normalizedLookupKeys)) {
+                            $q->whereIn('username_normalized', $normalizedLookupKeys);
+                        }
+                        if (!empty($compactLookupKeys)) {
+                            $q->orWhereIn('username_compact', $compactLookupKeys);
+                        }
+                    })
+                    ->orderByDesc('updated_at')
+                    ->orderByDesc('id')
+                    ->get(['user_id', 'plataforma', 'username', 'username_normalized', 'username_compact']);
 
-            if ($uMatched && !empty($uMatched->photo)) {
-                if (str_starts_with($uMatched->photo, 'http') || str_starts_with($uMatched->photo, '/storage/')) {
-                    $avatarMap[$uLower] = $uMatched->photo;
-                    continue;
-                }
-                $avatarMap[$uLower] = asset('storage/' . $uMatched->photo);
-                continue;
+                $handleUserIds = $handleRows->pluck('user_id')->unique()->values()->all();
             }
 
-            // 2. Verifica se existe arquivo salvo no storage local
-            $filename = "avatars/{$uLower}.jpg";
-            if (Storage::disk('public')->exists($filename)) {
-                $avatarMap[$uLower] = asset('storage/' . $filename);
+            $lookupTerms = array_values(array_unique(array_merge($allUsernames, $normalizedLookupKeys)));
+            $users = User::select('id', 'name', 'photo', 'tiktok', 'instagram', 'youtube', 'apelido', 'nome_cliente', 'whatsapp', 'phone')
+                ->where(function ($q) use ($lookupTerms, $handleUserIds) {
+                    if (!empty($handleUserIds)) {
+                        $q->whereIn('id', $handleUserIds);
+                    }
+                    $q->orWhereIn('tiktok', $lookupTerms)
+                      ->orWhereIn('instagram', $lookupTerms)
+                      ->orWhereIn('youtube', $lookupTerms)
+                      ->orWhereIn('apelido', $lookupTerms)
+                      ->orWhereIn('nome_cliente', $lookupTerms)
+                      ->orWhereIn('name', $lookupTerms);
+                })
+                ->get();
+
+            return [
+                'users' => $users,
+                'handles' => $handleRows,
+            ];
+        }) : ['users' => collect([]), 'handles' => collect([])];
+
+        $matchedUsersCollection = $matchedBundle['users'] ?? collect([]);
+        $matchedHandleRows = $matchedBundle['handles'] ?? collect([]);
+        $usersByIdMap = $matchedUsersCollection->keyBy('id');
+
+        // Indexação O(1) de usuários por handles múltiplos + colunas legadas
+        $usersByHandlePlatform = [];
+        $usersByHandleAny = [];
+        $usersByHandleCompactPlatform = [];
+        $usersByHandleCompactAny = [];
+        foreach ($matchedHandleRows as $hRow) {
+            $usr = $usersByIdMap->get($hRow->user_id);
+            if (!$usr) {
                 continue;
             }
-
-            // 3. Cache de avatar
-            $cached = Cache::get("avatar_{$uLower}");
-            if ($cached) {
-                $avatarMap[$uLower] = $cached;
-                continue;
+            $plat = UserSocialHandle::normalizePlatform($hRow->plataforma);
+            $norm = $hRow->username_normalized ?: UserSocialHandle::normalizeKey($hRow->username);
+            $comp = $hRow->username_compact ?: UserSocialHandle::compactKey($hRow->username);
+            if ($norm) {
+                $pk = "{$plat}:{$norm}";
+                if (!isset($usersByHandlePlatform[$pk])) $usersByHandlePlatform[$pk] = $usr;
+                if (!isset($usersByHandleAny[$norm])) $usersByHandleAny[$norm] = $usr;
             }
-
-            // 4. Fallback TikTok scraping cache
-            $ttCached = Cache::get("tt_avatar_{$uLower}");
-            if ($ttCached) {
-                $avatarMap[$uLower] = $ttCached;
-                continue;
-            }
-
-            // 5. Última URL salva em live_messages (resolvida da coleção em memória)
-            if (isset($avatarsFromMessages[$uLower])) {
-                $avatarMap[$uLower] = $avatarsFromMessages[$uLower];
+            if (mb_strlen($comp, 'UTF-8') >= 4) {
+                $cpk = "{$plat}:{$comp}";
+                if (!isset($usersByHandleCompactPlatform[$cpk])) $usersByHandleCompactPlatform[$cpk] = $usr;
+                if (!isset($usersByHandleCompactAny[$comp])) $usersByHandleCompactAny[$comp] = $usr;
             }
         }
 
-        // Mapear itens vinculados por mensagem diretamente da tabela live_items
-        $linkedByMessage = [];
-        if (Schema::hasTable('live_items') && Schema::hasColumn('live_items', 'live_message_id')) {
-            $hasCodigoLiveCol = Schema::hasColumn('live_items', 'codigo_live');
+        $usersByIg = [];
+        $usersByTt = [];
+        $usersByYt = [];
+        $usersByApelido = [];
+        $usersByNomeCliente = [];
+        $usersByName = [];
+        foreach ($matchedUsersCollection as $usr) {
+            if (!empty($usr->instagram)) {
+                $k = UserSocialHandle::normalizeKey($usr->instagram);
+                if ($k && !isset($usersByIg[$k])) $usersByIg[$k] = $usr;
+            }
+            if (!empty($usr->tiktok)) {
+                $k = UserSocialHandle::normalizeKey($usr->tiktok);
+                if ($k && !isset($usersByTt[$k])) $usersByTt[$k] = $usr;
+            }
+            if (!empty($usr->youtube)) {
+                $k = UserSocialHandle::normalizeKey($usr->youtube);
+                if ($k && !isset($usersByYt[$k])) $usersByYt[$k] = $usr;
+            }
+            if (!empty($usr->apelido)) {
+                $k = UserSocialHandle::normalizeKey($usr->apelido);
+                if ($k && !isset($usersByApelido[$k])) $usersByApelido[$k] = $usr;
+            }
+            if (!empty($usr->nome_cliente)) {
+                $k = UserSocialHandle::normalizeKey($usr->nome_cliente);
+                if ($k && !isset($usersByNomeCliente[$k])) $usersByNomeCliente[$k] = $usr;
+            }
+            if (!empty($usr->name)) {
+                $k = UserSocialHandle::normalizeKey($usr->name);
+                if ($k && !isset($usersByName[$k])) $usersByName[$k] = $usr;
+            }
+        }
+
+        $resolveUser = function (string $rawUsername, ?string $platform = null) use (
+            $usersByHandlePlatform,
+            $usersByHandleAny,
+            $usersByHandleCompactPlatform,
+            $usersByHandleCompactAny,
+            $usersByIg,
+            $usersByTt,
+            $usersByYt,
+            $usersByApelido,
+            $usersByNomeCliente,
+            $usersByName
+        ) {
+            $uLower = UserSocialHandle::normalizeKey($rawUsername);
+            if (!$uLower) {
+                return null;
+            }
+            $comp = UserSocialHandle::compactKey($rawUsername);
+            $plat = $platform ? UserSocialHandle::normalizePlatform($platform) : null;
+
+            if ($plat && isset($usersByHandlePlatform["{$plat}:{$uLower}"])) {
+                return $usersByHandlePlatform["{$plat}:{$uLower}"];
+            }
+            if ($plat === 'tiktok' && isset($usersByTt[$uLower])) {
+                return $usersByTt[$uLower];
+            }
+            if ($plat === 'youtube' && isset($usersByYt[$uLower])) {
+                return $usersByYt[$uLower];
+            }
+            if ($plat === 'instagram' && isset($usersByIg[$uLower])) {
+                return $usersByIg[$uLower];
+            }
+
+            if (isset($usersByHandleAny[$uLower])) {
+                return $usersByHandleAny[$uLower];
+            }
+
+            if (mb_strlen($comp, 'UTF-8') >= 4) {
+                if ($plat && isset($usersByHandleCompactPlatform["{$plat}:{$comp}"])) {
+                    return $usersByHandleCompactPlatform["{$plat}:{$comp}"];
+                }
+                if (isset($usersByHandleCompactAny[$comp])) {
+                    return $usersByHandleCompactAny[$comp];
+                }
+            }
+
+            return $usersByIg[$uLower]
+                ?? $usersByYt[$uLower]
+                ?? $usersByTt[$uLower]
+                ?? $usersByApelido[$uLower]
+                ?? $usersByNomeCliente[$uLower]
+                ?? $usersByName[$uLower]
+                ?? null;
+        };
+
+        // Índice em cache dos arquivos avatars/*.jpg em disco (evita 150+ stat/disk checks por polling!)
+        $avatarMap = [];
+        if (!empty($allUsernames)) {
+            $avatarsFromMessages = $rawMessages->whereNotNull('avatar_url')
+                ->where('avatar_url', '!=', '')
+                ->pluck('avatar_url', 'username')
+                ->mapWithKeys(fn($url, $un) => [strtolower(trim($un)) => $url]);
+
+            $diskAvatarsSet = Cache::remember('public_avatars_index_v1', 60, function () {
+                $dir = storage_path('app/public/avatars');
+                $set = [];
+                if (is_dir($dir)) {
+                    $files = @scandir($dir);
+                    if (is_array($files)) {
+                        foreach ($files as $f) {
+                            if (str_ends_with($f, '.jpg')) {
+                                $set[strtolower(substr($f, 0, -4))] = true;
+                            }
+                        }
+                    }
+                }
+                return $set;
+            });
+
+            foreach ($allUsernames as $u) {
+                $uLower = strtolower(trim($u));
+                $uMatched = $resolveUser($uLower, null);
+
+                if ($uMatched && !empty($uMatched->photo)) {
+                    if (str_starts_with($uMatched->photo, 'http') || str_starts_with($uMatched->photo, '/storage/')) {
+                        $avatarMap[$uLower] = $uMatched->photo;
+                        continue;
+                    }
+                    $avatarMap[$uLower] = asset('storage/' . $uMatched->photo);
+                    continue;
+                }
+
+                if (isset($diskAvatarsSet[$uLower])) {
+                    $avatarMap[$uLower] = asset('storage/avatars/' . $uLower . '.jpg');
+                    continue;
+                }
+
+                if (isset($avatarsFromMessages[$uLower])) {
+                    $avatarMap[$uLower] = $avatarsFromMessages[$uLower];
+                    continue;
+                }
+
+                $cached = Cache::get("avatar_{$uLower}");
+                if ($cached) {
+                    $avatarMap[$uLower] = $cached;
+                    continue;
+                }
+
+                $ttCached = Cache::get("tt_avatar_{$uLower}");
+                if ($ttCached) {
+                    $avatarMap[$uLower] = $ttCached;
+                }
+            }
+        }
+
+        // Mapear itens vinculados por mensagem diretamente da tabela live_items (só quando necessário)
+        $linkedByMessage = collect([]);
+        $needLinkedByMessage = (!$rawMessages->isEmpty()) || ($isIncrementalMsgs && !$itemsUnchanged);
+        if ($needLinkedByMessage && $schemaFlags['has_live_items'] && $schemaFlags['has_live_message_id']) {
+            $hasCodigoLiveCol = $schemaFlags['has_codigo_live'];
             $selects = [
                 'live_items.live_message_id',
                 'items.id as item_id',
@@ -2297,29 +2702,11 @@ class LiveChatController extends Controller
                 ->keyBy('live_message_id');
         }
 
-        // Enriquecer mensagens com avatar, cadastro e peça vinculada
-        $messages = $rawMessages->map(function($msg) use ($avatarMap, $matchedUsersCollection, $linkedByMessage, $liveObj) {
-            $cleanUser = trim($msg->username);
-            $uLower = strtolower($cleanUser);
-
-            $matchedUser = null;
-            if ($msg->plataforma === 'tiktok') {
-                $matchedUser = $matchedUsersCollection->first(fn($u) => 
-                    strtolower($u->tiktok ?? '') === $uLower ||
-                    strtolower($u->apelido ?? '') === $uLower ||
-                    strtolower($u->nome_cliente ?? '') === $uLower ||
-                    strtolower($u->name ?? '') === $uLower ||
-                    strtolower($u->instagram ?? '') === $uLower
-                );
-            } else {
-                $matchedUser = $matchedUsersCollection->first(fn($u) => 
-                    strtolower($u->instagram ?? '') === $uLower ||
-                    strtolower($u->apelido ?? '') === $uLower ||
-                    strtolower($u->nome_cliente ?? '') === $uLower ||
-                    strtolower($u->name ?? '') === $uLower ||
-                    strtolower($u->tiktok ?? '') === $uLower
-                );
-            }
+        // Enriquecer mensagens com avatar, cadastro e peça vinculada (lookup O(1))
+        $isPrecinhoGlobal = ($liveObj && $liveObj->tipo_live === 'precinho');
+        $mappedMessages = $rawMessages->map(function($msg) use ($avatarMap, $resolveUser, $linkedByMessage, $isPrecinhoGlobal) {
+            $uLower = strtolower(trim($msg->username));
+            $matchedUser = $resolveUser($uLower, $msg->plataforma);
 
             $avatar = $avatarMap[$uLower] ?? $msg->avatar_url ?? null;
             if (!$avatar && $matchedUser && !empty($matchedUser->photo)) {
@@ -2343,8 +2730,7 @@ class LiveChatController extends Controller
                 $msg->linked_product_details = $li->descricao ?? '';
                 $msg->linked_product_tamanho = $li->tamanho ?? '';
                 $msg->linked_product_cor = $li->cor ?? '';
-                $isPrecinhoMsg = ($liveObj && $liveObj->tipo_live === 'precinho');
-                $linkedPrice = $isPrecinhoMsg ? round(($li->preco ?? 0) * 0.5, 2) : ($li->preco ?? 0);
+                $linkedPrice = $isPrecinhoGlobal ? round(($li->preco ?? 0) * 0.5, 2) : ($li->preco ?? 0);
                 $msg->linked_product_preco = $linkedPrice ? ('R$ ' . number_format($linkedPrice, 2, ',', '.')) : '';
             } else if (!isset($msg->linked_code) || empty($msg->linked_code)) {
                 $msg->linked_item_id = null;
@@ -2358,126 +2744,111 @@ class LiveChatController extends Controller
             }
 
             return $msg;
-        })->reverse()->values();
-
-        $markedMessages = $messages->filter(fn($m) => (bool)$m->is_marked)->values();
-
-        $onlineUsers = [];
-        foreach ($onlineRaw as $online) {
-            $cleanUsername = trim($online->username);
-            $uLower = strtolower($cleanUsername);
-            $matchedUser = null;
-
-            if ($online->plataforma === 'tiktok') {
-                $matchedUser = $matchedUsersCollection->first(fn($u) => 
-                    strtolower($u->tiktok ?? '') === $uLower ||
-                    strtolower($u->apelido ?? '') === $uLower ||
-                    strtolower($u->nome_cliente ?? '') === $uLower ||
-                    strtolower($u->name ?? '') === $uLower ||
-                    strtolower($u->instagram ?? '') === $uLower
-                );
-            } else {
-                $matchedUser = $matchedUsersCollection->first(fn($u) => 
-                    strtolower($u->instagram ?? '') === $uLower ||
-                    strtolower($u->apelido ?? '') === $uLower ||
-                    strtolower($u->nome_cliente ?? '') === $uLower ||
-                    strtolower($u->name ?? '') === $uLower ||
-                    strtolower($u->tiktok ?? '') === $uLower
-                );
-            }
-
-            $userAvatar = $avatarMap[$uLower] ?? null;
-            if (!$userAvatar && $matchedUser && !empty($matchedUser->photo)) {
-                $userAvatar = str_starts_with($matchedUser->photo, 'http') || str_starts_with($matchedUser->photo, '/storage/') 
-                    ? $matchedUser->photo 
-                    : asset('storage/' . $matchedUser->photo);
-            }
-
-            $onlineUsers[] = [
-                'username' => $cleanUsername,
-                'plataforma' => $online->plataforma,
-                'host_account' => $online->host_account ?: null,
-                'last_seen' => $online->last_seen ? date('H:i:s', strtotime($online->last_seen)) : '',
-                'max_id' => $online->max_id,
-                'avatar_url' => $userAvatar,
-                'user_id' => $matchedUser ? $matchedUser->id : null,
-                'user_name' => $matchedUser ? $matchedUser->name : null,
-                'user_apelido' => $matchedUser ? $matchedUser->apelido : null,
-                'user_whatsapp' => $matchedUser ? ($matchedUser->whatsapp ?: $matchedUser->phone) : null,
-                'total_msgs' => (int) ($userCounts[$cleanUsername]->total_msgs ?? 0),
-                'marked_msgs' => (int) ($userCounts[$cleanUsername]->marked_msgs ?? 0),
-            ];
-        }
-
-        usort($onlineUsers, function($a, $b) {
-            return $b['max_id'] <=> $a['max_id'];
         });
 
-        // 3. Fila de códigos solicitados (pendentes), agrupados por código e ordenados por ordem de chegada
-        $codeRequests = LiveCodeRequest::with(['user', 'item'])
-            ->where('live_id', $liveId)
-            ->where('status', 'pending')
-            ->orderBy('created_at', 'asc')
-            ->get();
+        $messages = $isIncrementalMsgs ? $mappedMessages->values() : $mappedMessages->reverse()->values();
+        $markedMessages = $isDeltaMode ? [] : $messages->filter(fn($m) => (bool)$m->is_marked)->values();
 
-        $groupedRequests = [];
-        foreach ($codeRequests as $req) {
-            if (!isset($groupedRequests[$req->codigo])) {
-                $groupedRequests[$req->codigo] = [
-                    'codigo' => $req->codigo,
-                    'item_id' => $req->item_id,
-                    'item_nome' => $req->item->nome_do_produto,
-                    'item_preco' => ($liveObj && $liveObj->tipo_live === 'precinho') ? round(($req->item->preco ?? 0) * 0.5, 2) : $req->item->preco,
-                    'item_status' => $req->item->status,
-                    'queue' => []
+        // Mapa enxuto de mensagens vinculadas enviado em delta quando live_items muda
+        $linkedByMessageDelta = null;
+        if ($isIncrementalMsgs && !$itemsUnchanged) {
+            $linkedByMessageDelta = [];
+            foreach ($linkedByMessage as $msgIdKey => $li) {
+                $linkedPrice = $isPrecinhoGlobal ? round(($li->preco ?? 0) * 0.5, 2) : ($li->preco ?? 0);
+                $linkedByMessageDelta[(string) $msgIdKey] = [
+                    'linked_item_id' => $li->item_id,
+                    'linked_code' => $li->codigo,
+                    'linked_live_code' => !empty($li->codigo_live) ? $li->codigo_live : null,
+                    'linked_product_name' => $li->nome_do_produto ?: 'Peça',
+                    'linked_product_details' => $li->descricao ?? '',
+                    'linked_product_tamanho' => $li->tamanho ?? '',
+                    'linked_product_cor' => $li->cor ?? '',
+                    'linked_product_preco' => $linkedPrice ? ('R$ ' . number_format($linkedPrice, 2, ',', '.')) : '',
                 ];
             }
-            $groupedRequests[$req->codigo]['queue'][] = [
-                'id' => $req->id,
-                'username' => $req->username,
-                'user_id' => $req->user_id,
-                'user_name' => $req->user ? $req->user->name : null,
-                'user_apelido' => $req->user ? $req->user->apelido : null,
-                'message_text' => $req->message_text,
-                'created_at' => $req->created_at->timezone('America/Sao_Paulo')->format('H:i:s')
-            ];
         }
 
-        // Reindexar o array agrupado para JSON
-        $groupedRequests = array_values($groupedRequests);
+        $onlineUsers = [];
+        if (!$onlineUnchanged) {
+            foreach ($onlineRaw as $online) {
+                $cleanUsername = trim($online->username);
+                $uLower = strtolower($cleanUsername);
+                $matchedUser = $resolveUser($uLower, $online->plataforma);
 
-        // 4. Totalizadores globais da live inteira
-        $platformCounts = LiveMessage::where('live_id', $liveId)
-            ->select('plataforma', DB::raw('COUNT(*) as total'), DB::raw('SUM(CASE WHEN is_marked = 1 THEN 1 ELSE 0 END) as marked'))
-            ->groupBy('plataforma')
-            ->get();
+                $userAvatar = $avatarMap[$uLower] ?? null;
+                if (!$userAvatar && $matchedUser && !empty($matchedUser->photo)) {
+                    $userAvatar = str_starts_with($matchedUser->photo, 'http') || str_starts_with($matchedUser->photo, '/storage/') 
+                        ? $matchedUser->photo 
+                        : asset('storage/' . $matchedUser->photo);
+                }
 
-        $totalMessages = (int) $platformCounts->sum('total');
-        $totalInsta = (int) ($platformCounts->firstWhere('plataforma', 'instagram')->total ?? 0);
-        $totalTiktok = (int) ($platformCounts->firstWhere('plataforma', 'tiktok')->total ?? 0);
-        $totalYoutube = (int) ($platformCounts->firstWhere('plataforma', 'youtube')->total ?? 0);
-        $totalMarked = (int) $platformCounts->sum('marked');
-        $totalRegisteredOnline = count(array_filter($onlineUsers, fn($u) => !empty($u['user_id'])));
-        $totalRegisteredRecent = $messages->filter(fn($m) => !empty($m->user_id))->count();
+                $onlineUsers[] = [
+                    'username' => $cleanUsername,
+                    'plataforma' => $online->plataforma,
+                    'host_account' => $online->host_account ?: null,
+                    'last_seen' => $online->last_seen ? date('H:i:s', strtotime($online->last_seen)) : '',
+                    'max_id' => $online->max_id,
+                    'avatar_url' => $userAvatar,
+                    'user_id' => $matchedUser ? $matchedUser->id : null,
+                    'user_name' => $matchedUser ? $matchedUser->name : null,
+                    'user_apelido' => $matchedUser ? $matchedUser->apelido : null,
+                    'user_whatsapp' => $matchedUser ? ($matchedUser->whatsapp ?: $matchedUser->phone) : null,
+                    'total_msgs' => (int) ($userCounts[$cleanUsername]->total_msgs ?? 0),
+                    'marked_msgs' => (int) ($userCounts[$cleanUsername]->marked_msgs ?? 0),
+                ];
+            }
 
-        // 5. Totalizadores das sacolinhas desta live
-        $sacolinhasTotals = Sacolinhas::withoutGlobalScopes()
-            ->where('live_id', $liveId)
-            ->where('status', '!=', 'pedido')
-            ->selectRaw('COUNT(*) as total_itens, COALESCE(SUM(price * quantity), 0) as total_valor')
-            ->first();
+            usort($onlineUsers, function($a, $b) {
+                return $b['max_id'] <=> $a['max_id'];
+            });
+        }
 
-        $totalSacolinhasItens = (int) ($sacolinhasTotals->total_itens ?? 0);
-        $totalSacolinhasValor = (float) ($sacolinhasTotals->total_valor ?? 0);
+        // 3. Fila de códigos solicitados (pulado quando chat_feed passa skip_code_requests=1)
+        $groupedRequests = [];
+        if (!$skipCodeRequests) {
+            $codeRequests = LiveCodeRequest::with(['user', 'item'])
+                ->where('live_id', $liveId)
+                ->where('status', 'pending')
+                ->orderBy('created_at', 'asc')
+                ->get();
+
+            foreach ($codeRequests as $req) {
+                if (!$req->item) continue;
+                if (!isset($groupedRequests[$req->codigo])) {
+                    $groupedRequests[$req->codigo] = [
+                        'codigo' => $req->codigo,
+                        'item_id' => $req->item_id,
+                        'item_nome' => $req->item->nome_do_produto,
+                        'item_preco' => $isPrecinhoGlobal ? round(($req->item->preco ?? 0) * 0.5, 2) : $req->item->preco,
+                        'item_status' => $req->item->status,
+                        'queue' => []
+                    ];
+                }
+                $groupedRequests[$req->codigo]['queue'][] = [
+                    'id' => $req->id,
+                    'username' => $req->username,
+                    'user_id' => $req->user_id,
+                    'user_name' => $req->user ? $req->user->name : null,
+                    'user_apelido' => $req->user ? $req->user->apelido : null,
+                    'message_text' => $req->message_text,
+                    'created_at' => $req->created_at->timezone('America/Sao_Paulo')->format('H:i:s')
+                ];
+            }
+
+            $groupedRequests = array_values($groupedRequests);
+        }
+
+        $totalRegisteredOnline = $onlineUnchanged ? null : count(array_filter($onlineUsers, fn($u) => !empty($u['user_id'])));
+        $totalRegisteredRecent = $isIncrementalMsgs ? null : $messages->filter(fn($m) => !empty($m->user_id))->count();
 
         $tiktokActive = Cache::get('tiktok_capture_active', true) && !Cache::get('tiktok_capture_stopped', false);
 
-        // 6. Lista atualizada de live_items para manter a UI de bipagem sincronizada
+        // 6. Lista atualizada de live_items (pulada em delta quando assinatura não mudou!)
         $liveItems = [];
-        if (Schema::hasTable('live_items')) {
-            $hasBuyerCols = Schema::hasColumn('live_items', 'buyer_username');
-            $hasCodigoLiveCol = Schema::hasColumn('live_items', 'codigo_live');
-            $hasVideoCutCols = Schema::hasColumn('live_items', 'video_cut_path');
+        if ($schemaFlags['has_live_items'] && !$itemsUnchanged) {
+            $hasBuyerCols = $schemaFlags['has_buyer_cols'];
+            $hasCodigoLiveCol = $schemaFlags['has_codigo_live'];
+            $hasVideoCutCols = $schemaFlags['has_video_cut'];
 
             $selects = [
                 'live_items.id as live_item_id',
@@ -2528,25 +2899,33 @@ class LiveChatController extends Controller
                     'users.phone as buyer_phone',
                     'users.telefone_principal as buyer_telefone_principal',
                     'users.instagram as buyer_instagram',
-                    'users.tiktok as buyer_tiktok'
+                    'users.tiktok as buyer_tiktok',
+                    'users.youtube as buyer_youtube'
                 )
                 ->get()
                 ->groupBy('item_id');
 
-            $liveItems = DB::table('live_items')
+            $chatBuyerHandlesMap = $this->loadSocialHandlesMapForUserIds(
+                $liveSacolinhas->flatten(1)->pluck('user_id')->filter()->unique()->values()->all()
+            );
+
+            $rawLiveItemsRows = DB::table('live_items')
                 ->join('items', 'live_items.item_id', '=', 'items.id')
                 ->leftJoin('users', 'live_items.user_id', '=', 'users.id')
                 ->where('live_items.live_id', $liveId)
                 ->orderBy('live_items.id', 'asc')
                 ->select($selects)
-                ->get()
-                ->map(function($row) use ($liveSacolinhas, $hasBuyerCols, $liveObj) {
-                    $isPrecinhoLiveItem = ($liveObj && $liveObj->tipo_live === 'precinho');
-                    $displayPrice = $isPrecinhoLiveItem ? round(($row->preco ?? 0) * 0.5, 2) : ($row->preco ?? 0);
+                ->get();
+
+            $appearancesMap = $this->getItemLiveAppearancesMap($rawLiveItemsRows->pluck('item_id')->all(), (int) $liveId);
+
+            $liveItems = $rawLiveItemsRows->map(function($row) use ($liveSacolinhas, $chatBuyerHandlesMap, $hasBuyerCols, $isPrecinhoGlobal, $appearancesMap) {
+                    $displayPrice = $isPrecinhoGlobal ? round(($row->preco ?? 0) * 0.5, 2) : ($row->preco ?? 0);
                     $row->productPrice = 'R$ ' . number_format($displayPrice, 2, ',', '.');
-                    $row->preco = $displayPrice;
                     $row->originalPrice = $row->preco;
-                    $row->isPrecinho = $isPrecinhoLiveItem;
+                    $row->preco = $displayPrice;
+                    $row->isPrecinho = $isPrecinhoGlobal;
+                    $row->liveAppearancesCount = max(1, (int) ($appearancesMap[$row->item_id] ?? 1));
                     $row->time = $row->linked_at ? date('H:i:s', strtotime($row->linked_at)) : '';
                     
                     $itemSacolinhas = $liveSacolinhas->get($row->item_id, collect());
@@ -2554,32 +2933,42 @@ class LiveChatController extends Controller
                     $seenBuyerUserIds = [];
                     $seenBuyerUsernames = [];
 
+                    $cleanRowUser = ($hasBuyerCols && !empty($row->buyer_username)) ? mb_strtolower(trim(ltrim($row->buyer_username, '@')), 'UTF-8') : null;
+
                     foreach ($itemSacolinhas as $sac) {
                         $p = $sac->buyer_whatsapp ?: ($sac->buyer_phone ?: ($sac->buyer_telefone_principal ?: null));
-                        $cleanRowUser = ($hasBuyerCols && !empty($row->buyer_username)) ? strtolower(ltrim($row->buyer_username, '@')) : null;
-                        $cleanIg = !empty($sac->buyer_instagram) ? strtolower(ltrim($sac->buyer_instagram, '@')) : null;
-                        $cleanTt = !empty($sac->buyer_tiktok) ? strtolower(ltrim($sac->buyer_tiktok, '@')) : null;
+                        $cleanIg = !empty($sac->buyer_instagram) ? mb_strtolower(trim(ltrim($sac->buyer_instagram, '@')), 'UTF-8') : null;
+                        $cleanTt = !empty($sac->buyer_tiktok) ? mb_strtolower(trim(ltrim($sac->buyer_tiktok, '@')), 'UTF-8') : null;
+                        $cleanYt = !empty($sac->buyer_youtube) ? mb_strtolower(trim(ltrim($sac->buyer_youtube, '@')), 'UTF-8') : null;
+                        $uHandles = $chatBuyerHandlesMap[(int) $sac->user_id] ?? ['all_map' => []];
 
-                        $u = null;
-                        if ($cleanRowUser && ($cleanRowUser === $cleanTt)) {
+                        if ($cleanRowUser && isset($uHandles['all_map'][$cleanRowUser])) {
+                            $u = $uHandles['all_map'][$cleanRowUser];
+                        } elseif ($cleanRowUser && ($cleanRowUser === $cleanYt)) {
+                            $u = $sac->buyer_youtube;
+                        } elseif ($cleanRowUser && ($cleanRowUser === $cleanTt)) {
                             $u = $sac->buyer_tiktok;
                         } elseif ($cleanRowUser && ($cleanRowUser === $cleanIg)) {
                             $u = $sac->buyer_instagram;
                         } else {
-                            $u = $sac->buyer_instagram ?: ($sac->buyer_tiktok ?: ($sac->buyer_name ?: 'cliente'));
+                            $u = $sac->buyer_instagram ?: ($sac->buyer_tiktok ?: ($sac->buyer_youtube ?: ($sac->buyer_name ?: 'cliente')));
                         }
-                        $u = ltrim($u, '@');
+                        $u = trim(ltrim((string) $u, '@'));
+                        $uLow = mb_strtolower($u, 'UTF-8');
 
-                        // Evita duplicar se a mesma usuária já estiver na lista (ex: por user_id)
-                        if ($sac->user_id && in_array((int)$sac->user_id, $seenBuyerUserIds, true)) {
+                        if ($sac->user_id && isset($seenBuyerUserIds[(int)$sac->user_id])) {
                             continue;
                         }
                         if ($sac->user_id) {
-                            $seenBuyerUserIds[] = (int)$sac->user_id;
+                            $seenBuyerUserIds[(int)$sac->user_id] = true;
                         }
-                        $seenBuyerUsernames[] = strtolower($u);
-                        if ($cleanIg) $seenBuyerUsernames[] = $cleanIg;
-                        if ($cleanTt) $seenBuyerUsernames[] = $cleanTt;
+                        $seenBuyerUsernames[$uLow] = true;
+                        if ($cleanIg) $seenBuyerUsernames[$cleanIg] = true;
+                        if ($cleanTt) $seenBuyerUsernames[$cleanTt] = true;
+                        if ($cleanYt) $seenBuyerUsernames[$cleanYt] = true;
+                        foreach (array_keys($uHandles['all_map']) as $hNorm) {
+                            $seenBuyerUsernames[$hNorm] = true;
+                        }
 
                         $buyersList[] = [
                             'sacolinhaId' => $sac->sacolinha_id,
@@ -2591,28 +2980,16 @@ class LiveChatController extends Controller
                             'quantity' => (int)($sac->quantity ?? 1),
                             'liveMessageId' => null,
                             'instagram' => $cleanIg,
-                            'tiktok' => $cleanTt
+                            'tiktok' => $cleanTt,
+                            'youtube' => $cleanYt,
+                            'handles' => array_keys($uHandles['all_map'])
                         ];
                     }
 
-                    if ($hasBuyerCols && !empty($row->buyer_username)) {
-                        $cleanRowUser = strtolower(ltrim($row->buyer_username, '@'));
+                    if ($cleanRowUser) {
                         $rowBuyerUserId = $row->buyer_user_id ? (int)$row->buyer_user_id : null;
-
-                        $alreadyInList = false;
-                        if ($rowBuyerUserId && in_array($rowBuyerUserId, $seenBuyerUserIds, true)) {
-                            $alreadyInList = true;
-                        } elseif (in_array($cleanRowUser, $seenBuyerUsernames, true)) {
-                            $alreadyInList = true;
-                        } else {
-                            $alreadyInList = collect($buyersList)->contains(function($b) use ($cleanRowUser, $rowBuyerUserId) {
-                                if ($rowBuyerUserId && !empty($b['userId']) && (int)$b['userId'] === $rowBuyerUserId) return true;
-                                if (strtolower(ltrim($b['username'] ?? '', '@')) === $cleanRowUser) return true;
-                                if (!empty($b['instagram']) && $b['instagram'] === $cleanRowUser) return true;
-                                if (!empty($b['tiktok']) && $b['tiktok'] === $cleanRowUser) return true;
-                                return false;
-                            });
-                        }
+                        $alreadyInList = ($rowBuyerUserId && isset($seenBuyerUserIds[$rowBuyerUserId]))
+                            || isset($seenBuyerUsernames[$cleanRowUser]);
 
                         if (!$alreadyInList) {
                             $bPhone = $row->buyer_whatsapp ?: ($row->buyer_phone ?: ($row->buyer_telefone_principal ?: null));
@@ -2641,27 +3018,40 @@ class LiveChatController extends Controller
                 });
         }
 
-        $lastInstaMsg = LiveMessage::where('live_id', $liveId)->where('plataforma', 'instagram')->orderBy('id', 'desc')->first(['created_at']);
-        $lastTiktokMsg = LiveMessage::where('live_id', $liveId)->where('plataforma', 'tiktok')->orderBy('id', 'desc')->first(['created_at']);
+        $lastInstaAt = !empty($instaRow?->last_at) ? \Carbon\Carbon::parse($instaRow->last_at) : null;
+        $lastTiktokAt = !empty($tiktokRow?->last_at) ? \Carbon\Carbon::parse($tiktokRow->last_at) : null;
+        $lastYoutubeAt = !empty($youtubeRow?->last_at) ? \Carbon\Carbon::parse($youtubeRow->last_at) : null;
 
         $instaStopped = Cache::get('instagram_capture_stopped', false);
         $tiktokStopped = Cache::get('tiktok_capture_stopped', false);
         $isPaused = Cache::get('live_capture_paused', false);
         $isLiveActive = (bool)($liveObj && (int)$liveObj->ativo === 1 && is_null($liveObj->encerrada_em));
 
-        $instaActive = $isLiveActive && !$isPaused && !$instaStopped && (Cache::get('insta_capture_active', true) || ($lastInstaMsg && now()->diffInSeconds($lastInstaMsg->created_at) < 300));
-        $tiktokActive = $isLiveActive && !$isPaused && !$tiktokStopped && (Cache::get('tiktok_capture_active', true) || ($lastTiktokMsg && now()->diffInSeconds($lastTiktokMsg->created_at) < 300));
+        $instaActive = $isLiveActive && !$isPaused && !$instaStopped && (Cache::get('insta_capture_active', true) || ($lastInstaAt && now()->diffInSeconds($lastInstaAt) < 300));
+        $tiktokActive = $isLiveActive && !$isPaused && !$tiktokStopped && (Cache::get('tiktok_capture_active', true) || ($lastTiktokAt && now()->diffInSeconds($lastTiktokAt) < 300));
+        $youtubeActive = $isLiveActive && !$isPaused && ($lastYoutubeAt && now()->diffInSeconds($lastYoutubeAt) < 300);
 
-        return response()->json([
+        $responsePayload = [
             'success' => true,
+            'delta_mode' => $isDeltaMode,
+            'is_incremental_msgs' => $isIncrementalMsgs,
+            'max_msg_id' => $maxMsgId,
+            'items_sig' => $currentItemsSig,
+            'items_unchanged' => $itemsUnchanged,
+            'online_sig' => $currentOnlineSig,
+            'online_unchanged' => $onlineUnchanged,
+            'marked_sig' => $currentMarkedSig,
             'is_live_active' => $isLiveActive,
             'is_paused' => $isPaused,
             'insta_active' => $instaActive,
             'tiktok_active' => $tiktokActive,
-            'last_insta_msg_at' => $lastInstaMsg ? $lastInstaMsg->created_at->format('H:i:s') : null,
-            'last_tiktok_msg_at' => $lastTiktokMsg ? $lastTiktokMsg->created_at->format('H:i:s') : null,
-            'last_insta_msg_sec_ago' => $lastInstaMsg ? now()->diffInSeconds($lastInstaMsg->created_at) : null,
-            'last_tiktok_msg_sec_ago' => $lastTiktokMsg ? now()->diffInSeconds($lastTiktokMsg->created_at) : null,
+            'youtube_active' => $youtubeActive,
+            'last_insta_msg_at' => $lastInstaAt ? $lastInstaAt->format('H:i:s') : null,
+            'last_tiktok_msg_at' => $lastTiktokAt ? $lastTiktokAt->format('H:i:s') : null,
+            'last_youtube_msg_at' => $lastYoutubeAt ? $lastYoutubeAt->format('H:i:s') : null,
+            'last_insta_msg_sec_ago' => $lastInstaAt ? now()->diffInSeconds($lastInstaAt) : null,
+            'last_tiktok_msg_sec_ago' => $lastTiktokAt ? now()->diffInSeconds($lastTiktokAt) : null,
+            'last_youtube_msg_sec_ago' => $lastYoutubeAt ? now()->diffInSeconds($lastYoutubeAt) : null,
             'live' => $liveObj ? [
                 'id' => $liveObj->id,
                 'ativo' => (bool)$liveObj->ativo,
@@ -2671,9 +3061,7 @@ class LiveChatController extends Controller
             ] : null,
             'messages' => $messages,
             'marked_messages' => $markedMessages,
-            'online_users' => $onlineUsers,
             'code_requests' => $groupedRequests,
-            'live_items' => $liveItems,
             'stats' => [
                 'total_messages' => $totalMessages,
                 'total_instagram' => $totalInsta,
@@ -2681,12 +3069,27 @@ class LiveChatController extends Controller
                 'total_youtube' => $totalYoutube,
                 'total_marked' => $totalMarked,
                 'total_registered' => $totalRegisteredRecent,
-                'total_online' => count($onlineUsers),
+                'total_online' => $onlineUnchanged ? null : count($onlineUsers),
                 'total_registered_online' => $totalRegisteredOnline,
                 'sacolinhas_itens' => $totalSacolinhasItens,
                 'sacolinhas_valor' => $totalSacolinhasValor,
             ]
-        ]);
+        ];
+
+        if (!$onlineUnchanged) {
+            $responsePayload['online_users'] = $onlineUsers;
+        }
+        if (!$itemsUnchanged) {
+            $responsePayload['live_items'] = $liveItems;
+        }
+        if ($markedIdsDelta !== null) {
+            $responsePayload['marked_ids'] = $markedIdsDelta;
+        }
+        if ($linkedByMessageDelta !== null) {
+            $responsePayload['linked_by_message'] = $linkedByMessageDelta;
+        }
+
+        return response()->json($responsePayload);
     }
 
     /**
@@ -2698,7 +3101,9 @@ class LiveChatController extends Controller
         if (empty($cleanUsername)) return null;
 
         $uLower = strtolower($cleanUsername);
-        $filename = "avatars/{$uLower}.jpg";
+        $safeAvatarKey = preg_replace('/[^a-z0-9._-]/', '_', $uLower);
+        $safeAvatarKey = ($safeAvatarKey !== '' && !str_contains($safeAvatarKey, '..')) ? $safeAvatarKey : md5($uLower);
+        $filename = "avatars/{$safeAvatarKey}.jpg";
 
         // 1. Se já recebemos um avatarUrl novo nesta requisição
         if (!empty($avatarUrl)) {
@@ -2709,6 +3114,7 @@ class LiveChatController extends Controller
                     $decoded = base64_decode($data);
                     if ($decoded !== false && strlen($decoded) > 100) {
                         Storage::disk('public')->put($filename, $decoded);
+                        Cache::forget('public_avatars_index_v1');
                         $localUrl = asset('storage/' . $filename);
                         Cache::forever("avatar_{$uLower}", $localUrl);
                         $this->linkAvatarToUserRecord($cleanUsername, $platform, $filename, $userId);
@@ -2766,29 +3172,76 @@ class LiveChatController extends Controller
 
     protected function findUserByUsername($username, $platform = 'instagram')
     {
-        $clean = trim($username);
+        $clean = UserSocialHandle::normalizeUsername($username);
         if (empty($clean)) return null;
-        $uLower = strtolower(ltrim($clean, '@'));
 
-        return Cache::remember("find_user_any_{$uLower}", 60, function() use ($uLower) {
-            // 1. Busca exata nas colunas principais (tanto instagram quanto tiktok)
+        $uLower = UserSocialHandle::normalizeKey($clean);
+        $compact = UserSocialHandle::compactKey($clean);
+        $plat = UserSocialHandle::normalizePlatform($platform);
+        $usersVer = (int) Cache::get('live_chat_users_ver', 1);
+
+        return Cache::remember("find_user_v{$usersVer}_{$plat}_" . md5($uLower), 60, function() use ($uLower, $compact, $plat) {
+            // 1. Busca exata na tabela de múltiplos handles (prioridade para a plataforma atual)
+            if (User::hasSocialHandlesTable()) {
+                $handle = UserSocialHandle::where('plataforma', $plat)
+                    ->where('username_normalized', $uLower)
+                    ->orderByDesc('updated_at')
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($handle) {
+                    $u = User::find($handle->user_id);
+                    if ($u) return $u;
+                }
+
+                // 1b. Busca exata na tabela de múltiplos handles em qualquer plataforma
+                $handleAny = UserSocialHandle::where('username_normalized', $uLower)
+                    ->orderByDesc('updated_at')
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($handleAny) {
+                    $u = User::find($handleAny->user_id);
+                    if ($u) return $u;
+                }
+            }
+
+            // 2. Busca exata nas colunas principais legadas (instagram, tiktok, youtube, apelido, nome)
             $user = User::where(function($q) use ($uLower) {
-                $q->where('instagram', $uLower)
-                  ->orWhere('tiktok', $uLower)
-                  ->orWhere('apelido', $uLower)
-                  ->orWhere('nome_cliente', $uLower)
-                  ->orWhere('name', $uLower);
+                $q->whereRaw('LOWER(TRIM(LEADING "@" FROM COALESCE(instagram, ""))) = ?', [$uLower])
+                  ->orWhereRaw('LOWER(TRIM(LEADING "@" FROM COALESCE(tiktok, ""))) = ?', [$uLower])
+                  ->orWhereRaw('LOWER(TRIM(LEADING "@" FROM COALESCE(youtube, ""))) = ?', [$uLower])
+                  ->orWhereRaw('LOWER(TRIM(LEADING "@" FROM COALESCE(apelido, ""))) = ?', [$uLower])
+                  ->orWhereRaw('LOWER(COALESCE(nome_cliente, "")) = ?', [$uLower])
+                  ->orWhereRaw('LOWER(COALESCE(name, "")) = ?', [$uLower]);
             })->first();
 
             if ($user) return $user;
 
-            // 2. Busca ignorando pontos e underscores (ex: jessika_camila vs jessikkamila)
-            $normalized = str_replace(['_', '.', '-'], '', $uLower);
-            if (strlen($normalized) >= 4) {
-                $user = User::where(function($q) use ($normalized) {
-                    $q->where(DB::raw("REPLACE(REPLACE(REPLACE(instagram, '_', ''), '.', ''), '-', '')"), $normalized)
-                      ->orWhere(DB::raw("REPLACE(REPLACE(REPLACE(tiktok, '_', ''), '.', ''), '-', '')"), $normalized)
-                      ->orWhere(DB::raw("REPLACE(REPLACE(REPLACE(apelido, '_', ''), '.', ''), '-', '')"), $normalized);
+            // 3. Busca compacta ignorando pontos, underscores, traços e espaços (ex: jessika_camila vs jessikacamila)
+            if (mb_strlen($compact, 'UTF-8') >= 4) {
+                if (User::hasSocialHandlesTable()) {
+                    $handleCompact = UserSocialHandle::where('plataforma', $plat)
+                        ->where('username_compact', $compact)
+                        ->orderByDesc('updated_at')
+                        ->orderByDesc('id')
+                        ->first()
+                        ?? UserSocialHandle::where('username_compact', $compact)
+                            ->orderByDesc('updated_at')
+                            ->orderByDesc('id')
+                            ->first();
+
+                    if ($handleCompact) {
+                        $u = User::find($handleCompact->user_id);
+                        if ($u) return $u;
+                    }
+                }
+
+                $user = User::where(function($q) use ($compact) {
+                    $q->where(DB::raw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(instagram, '')), '_', ''), '.', ''), '-', ''), ' ', '')"), $compact)
+                      ->orWhere(DB::raw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(tiktok, '')), '_', ''), '.', ''), '-', ''), ' ', '')"), $compact)
+                      ->orWhere(DB::raw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(youtube, '')), '_', ''), '.', ''), '-', ''), ' ', '')"), $compact)
+                      ->orWhere(DB::raw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(apelido, '')), '_', ''), '.', ''), '-', ''), ' ', '')"), $compact);
                 })->first();
                 if ($user) return $user;
             }
@@ -2889,34 +3342,38 @@ class LiveChatController extends Controller
      */
     public function autoRegisterClientFromLive($username, $phone, $platform = 'instagram', $liveId = null)
     {
-        $cleanUser = trim(ltrim($username, '@'));
-        $cleanPhone = preg_replace('/\D/', '', $phone);
+        $cleanUser = UserSocialHandle::normalizeUsername($username);
+        $cleanPhone = preg_replace('/\D/', '', (string) $phone);
+        $plat = UserSocialHandle::normalizePlatform($platform);
         if (empty($cleanUser) || empty($cleanPhone)) return null;
 
-        // Verificar se já existe por telefone ou username
+        // Verificar se já existe por telefone ou username (incluindo múltiplos handles e YouTube)
         $existing = User::where('whatsapp', $cleanPhone)
             ->orWhere('phone', $cleanPhone)
-            ->orWhere('instagram', $cleanUser)
-            ->orWhere('tiktok', $cleanUser)
-            ->orWhere('apelido', $cleanUser)
+            ->orWhere('telefone_principal', $cleanPhone)
             ->first();
+
+        if (!$existing) {
+            $existing = $this->findUserByUsername($cleanUser, $plat);
+        }
 
         if ($existing) {
             $update = [];
             if (empty($existing->whatsapp)) $update['whatsapp'] = $cleanPhone;
             if (empty($existing->phone)) $update['phone'] = $cleanPhone;
-            if ($platform === 'tiktok' && empty($existing->tiktok)) $update['tiktok'] = $cleanUser;
-            if ($platform !== 'tiktok' && empty($existing->instagram)) $update['instagram'] = $cleanUser;
+            if (empty($existing->telefone_principal)) $update['telefone_principal'] = $cleanPhone;
             if (!empty($update)) {
                 $existing->update($update);
             }
-            Cache::forget("find_user_{$platform}_" . strtolower($cleanUser));
+            $existing->attachSocialHandle($plat, $cleanUser);
+            $this->bumpLiveUsersCacheVersion();
             return $existing;
         }
 
-        $email = "{$cleanUser}_{$cleanPhone}@live.sacolinhas.local";
+        $safeEmailUser = strtolower(preg_replace('/[^a-z0-9]/i', '', $cleanUser)) ?: 'cliente';
+        $email = "{$safeEmailUser}_{$cleanPhone}@live.sacolinhas.local";
         if (User::where('email', $email)->exists()) {
-            $email = "{$cleanUser}_{$cleanPhone}_" . uniqid() . "@live.sacolinhas.local";
+            $email = "{$safeEmailUser}_{$cleanPhone}_" . uniqid() . "@live.sacolinhas.local";
         }
 
         $live = $liveId ? Live::find($liveId) : null;
@@ -2932,14 +3389,18 @@ class LiveChatController extends Controller
             'role' => 'client',
             'whatsapp' => $cleanPhone,
             'phone' => $cleanPhone,
+            'telefone_principal' => $cleanPhone,
         ];
-        if ($platform === 'tiktok') {
+        if ($plat === 'tiktok') {
             $userData['tiktok'] = $cleanUser;
+        } elseif ($plat === 'youtube') {
+            $userData['youtube'] = $cleanUser;
         } else {
             $userData['instagram'] = $cleanUser;
         }
 
         $user = User::create($userData);
+        $user->attachSocialHandle($plat, $cleanUser, true);
 
         if ($brechoId > 1) {
             \Illuminate\Support\Facades\DB::table('brecho_clientes')->insertOrIgnore([
@@ -2953,12 +3414,13 @@ class LiveChatController extends Controller
 
         // Associar foto salva se existir
         $uLower = strtolower($cleanUser);
-        $filename = "avatars/{$uLower}.jpg";
-        if (Storage::disk('public')->exists($filename)) {
+        $safeAvatarKey = preg_replace('/[^a-z0-9._-]/', '_', $uLower);
+        $filename = "avatars/{$safeAvatarKey}.jpg";
+        if ($safeAvatarKey !== '' && Storage::disk('public')->exists($filename)) {
             $user->update(['photo' => $filename]);
         }
 
-        Cache::forget("find_user_{$platform}_" . strtolower($cleanUser));
+        $this->bumpLiveUsersCacheVersion();
         return $user;
     }
 
@@ -3059,14 +3521,21 @@ class LiveChatController extends Controller
             $cleanUser = trim(ltrim($rawUsername, '@'));
             if (empty($cleanUser)) continue;
 
-            // 1. Tenta achar usuário existente
-            $user = $this->findUserByUsername($cleanUser);
+            // 1. Tenta achar usuário existente (detecta plataforma pelas mensagens da live)
+            $detectedPlatform = LiveMessage::where('live_id', $liveId)
+                ->where(function ($q) use ($cleanUser) {
+                    $q->where('username', $cleanUser)->orWhere('username', '@' . $cleanUser);
+                })
+                ->orderByDesc('id')
+                ->value('plataforma') ?: 'instagram';
+
+            $user = $this->findUserByUsername($cleanUser, $detectedPlatform);
 
             // 2. Se não encontrou, tenta achar telefone nas mensagens
             if (!$user) {
                 $phone = $this->findPhoneInUserLiveMessages($liveId, $cleanUser);
                 if ($phone) {
-                    $user = $this->autoRegisterClientFromLive($cleanUser, $phone, 'instagram', $liveId);
+                    $user = $this->autoRegisterClientFromLive($cleanUser, $phone, $detectedPlatform, $liveId);
                 }
             }
 
@@ -3162,7 +3631,7 @@ class LiveChatController extends Controller
                 // 4. Sincronizar na tabela live_items para que apareça em todas as telas
                 if (Schema::hasTable('live_items')) {
                     $buyerUser = User::find($validated['user_id']);
-                    $buyerUsername = $buyerUser ? ($buyerUser->instagram_username ?: $buyerUser->name) : null;
+                    $buyerUsername = $buyerUser ? ($buyerUser->instagram ?: ($buyerUser->tiktok ?: ($buyerUser->youtube ?: $buyerUser->name))) : null;
                     $buyerName = $buyerUser ? $buyerUser->name : null;
 
                     $liveItem = DB::table('live_items')
@@ -3248,8 +3717,8 @@ class LiveChatController extends Controller
     public function linkUser(Request $request)
     {
         $validated = $request->validate([
-            'username' => 'required|string',
-            'platform' => 'required|in:instagram,tiktok',
+            'username' => 'required|string|max:255',
+            'platform' => 'required|in:instagram,tiktok,youtube',
             'user_id' => 'required|exists:users,id',
             'live_id' => 'nullable|integer'
         ]);
@@ -3257,22 +3726,22 @@ class LiveChatController extends Controller
         try {
             $user = User::findOrFail($validated['user_id']);
             $username = trim($validated['username']);
-            $cleanUser = trim(ltrim($username, '@'));
-            $platform = $validated['platform'];
-            $uLower = strtolower($cleanUser);
+            $cleanUser = UserSocialHandle::normalizeUsername($username);
+            if (!$cleanUser) {
+                return response()->json(['success' => false, 'message' => 'Username inválido.'], 422);
+            }
+            $platform = UserSocialHandle::normalizePlatform($validated['platform']);
+            $uLower = UserSocialHandle::normalizeKey($cleanUser);
 
-            DB::transaction(function () use ($validated, $user, $username, $cleanUser, $platform, $uLower, $request) {
-                // 1. Atualizar o cadastro do usuário
-                if ($platform === 'tiktok') {
-                    $user->update(['tiktok' => $cleanUser]);
-                } else {
-                    $user->update(['instagram' => $cleanUser]);
-                }
+            DB::transaction(function () use ($user, $username, $cleanUser, $platform, $uLower, $request) {
+                // 1. Anexar handle social sem sobrescrever outros IGs já vinculados à cliente
+                $user->attachSocialHandle($platform, $cleanUser);
 
                 // 2. Se o usuário ainda não tiver foto, tentar associar o avatar salvo deste username
                 if (empty($user->photo) || str_contains($user->photo, 'placeholder')) {
-                    $filename = "avatars/{$uLower}.jpg";
-                    if (Storage::disk('public')->exists($filename)) {
+                    $safeAvatarKey = preg_replace('/[^a-z0-9._-]/', '_', $uLower);
+                    $filename = ($safeAvatarKey !== '' && !str_contains($safeAvatarKey, '..')) ? "avatars/{$safeAvatarKey}.jpg" : null;
+                    if ($filename && Storage::disk('public')->exists($filename)) {
                         $user->update(['photo' => $filename]);
                         Cache::forever("avatar_{$uLower}", asset('storage/' . $filename));
                     } else {
@@ -3317,13 +3786,15 @@ class LiveChatController extends Controller
                 }
             });
 
-            Cache::forget("find_user_{$platform}_" . $uLower);
+            $this->bumpLiveUsersCacheVersion();
             $user->refresh();
+            $user->load('socialHandles');
             $phone = $user->whatsapp ?: ($user->phone ?: $user->telefone_principal);
+            $platLabel = UserSocialHandle::platformLabel($platform);
 
             return response()->json([
                 'success' => true,
-                'message' => 'Cliente associado com sucesso!',
+                'message' => "{$platLabel} @{$cleanUser} anexado com sucesso a {$user->name}!",
                 'user' => [
                     'id' => $user->id,
                     'name' => $user->name,
@@ -3331,6 +3802,8 @@ class LiveChatController extends Controller
                     'whatsapp' => $phone,
                     'instagram' => $user->instagram,
                     'tiktok' => $user->tiktok,
+                    'youtube' => $user->youtube,
+                    'social_handles' => $user->getSerializedSocialHandles(),
                 ]
             ]);
         } catch (\Exception $e) {
@@ -3344,16 +3817,16 @@ class LiveChatController extends Controller
     public function preRegisterUser(Request $request)
     {
         $validated = $request->validate([
-            'username' => 'required|string|max:100',
+            'username' => 'required|string|max:255',
             'phone' => 'required|string|min:8|max:30',
-            'platform' => 'nullable|string|in:instagram,tiktok',
+            'platform' => 'nullable|string|in:instagram,tiktok,youtube',
             'live_id' => 'nullable|integer'
         ]);
 
         try {
             $username = trim($validated['username']);
-            $cleanUser = trim(ltrim($username, '@'));
-            $platform = $validated['platform'] ?? 'instagram';
+            $cleanUser = UserSocialHandle::normalizeUsername($username);
+            $platform = UserSocialHandle::normalizePlatform($validated['platform'] ?? 'instagram');
             $rawPhone = $validated['phone'];
             $phoneDigits = preg_replace('/\D/', '', $rawPhone);
             $liveId = $validated['live_id'] ?? null;
@@ -3379,31 +3852,23 @@ class LiveChatController extends Controller
                   ->orWhere('telefone_principal', $phoneDigits);
             })->first();
 
-            // 2. Se não achou por telefone, procurar por username na plataforma
+            // 2. Se não achou por telefone, procurar por username na plataforma (incluindo múltiplos handles e YouTube)
             if (!$user) {
-                if ($platform === 'tiktok') {
-                    $user = User::whereRaw('LOWER(TRIM(LEADING "@" FROM tiktok)) = ?', [strtolower($cleanUser)])->first();
-                } else {
-                    $user = User::whereRaw('LOWER(TRIM(LEADING "@" FROM instagram)) = ?', [strtolower($cleanUser)])->first();
-                }
+                $user = $this->findUserByUsername($cleanUser, $platform);
             }
 
             if ($user) {
-                // Atualiza telefone e rede social do usuário existente
+                // Atualiza telefone e anexa handle sem apagar outros já existentes
                 $updates = [];
                 if (empty($user->whatsapp) || empty($user->phone)) {
                     $updates['whatsapp'] = $phoneDigits;
                     $updates['phone'] = $phoneDigits;
                     $updates['telefone_principal'] = $phoneDigits;
                 }
-                if ($platform === 'tiktok' && empty($user->tiktok)) {
-                    $updates['tiktok'] = $cleanUser;
-                } elseif ($platform !== 'tiktok' && empty($user->instagram)) {
-                    $updates['instagram'] = $cleanUser;
-                }
                 if (!empty($updates)) {
                     $user->update($updates);
                 }
+                $user->attachSocialHandle($platform, $cleanUser);
             } else {
                 // Criar novo Cliente
                 $nomeFormatado = '@' . $cleanUser;
@@ -3415,15 +3880,19 @@ class LiveChatController extends Controller
 
                 $user = Cliente::create([
                     'name' => $nomeFormatado,
+                    'nome_cliente' => $cleanUser,
+                    'apelido' => $cleanUser,
                     'email' => $emailAutomatico,
                     'password' => Hash::make('123456'),
                     'role' => 'client',
                     'instagram' => $platform === 'instagram' ? $cleanUser : null,
                     'tiktok' => $platform === 'tiktok' ? $cleanUser : null,
+                    'youtube' => $platform === 'youtube' ? $cleanUser : null,
                     'whatsapp' => $phoneDigits,
                     'phone' => $phoneDigits,
                     'telefone_principal' => $phoneDigits,
                 ]);
+                $user->attachSocialHandle($platform, $cleanUser, true);
 
                 \App\Models\ClienteLimite::create([
                     'user_id' => $user->id,
@@ -3471,7 +3940,9 @@ class LiveChatController extends Controller
 
             DB::commit();
 
-            Cache::forget("find_user_{$platform}_" . strtolower($cleanUser));
+            $this->bumpLiveUsersCacheVersion();
+            $user->refresh();
+            $user->load('socialHandles');
 
             return response()->json([
                 'success' => true,
@@ -3483,6 +3954,8 @@ class LiveChatController extends Controller
                     'whatsapp' => $phoneDigits,
                     'instagram' => $user->instagram,
                     'tiktok' => $user->tiktok,
+                    'youtube' => $user->youtube,
+                    'social_handles' => $user->getSerializedSocialHandles(),
                 ]
             ]);
         } catch (\Exception $e) {
@@ -3501,15 +3974,15 @@ class LiveChatController extends Controller
     public function createQuickClient(Request $request)
     {
         $validated = $request->validate([
-            'username' => 'required|string|max:100',
-            'platform' => 'nullable|string|in:instagram,tiktok',
+            'username' => 'required|string|max:255',
+            'platform' => 'nullable|string|in:instagram,tiktok,youtube',
             'live_id' => 'nullable|integer'
         ]);
 
         try {
             $username = trim($validated['username']);
-            $cleanUser = trim(ltrim($username, '@'));
-            $platform = strtolower($validated['platform'] ?? 'instagram');
+            $cleanUser = UserSocialHandle::normalizeUsername($username);
+            $platform = UserSocialHandle::normalizePlatform($validated['platform'] ?? 'instagram');
             $liveId = $validated['live_id'] ?? null;
 
             if (empty($cleanUser)) {
@@ -3518,19 +3991,8 @@ class LiveChatController extends Controller
 
             DB::beginTransaction();
 
-            // 1. Verificar se já existe por username na plataforma
-            if ($platform === 'tiktok') {
-                $user = User::whereRaw('LOWER(TRIM(LEADING "@" FROM tiktok)) = ?', [strtolower($cleanUser)])->first();
-            } else {
-                $user = User::whereRaw('LOWER(TRIM(LEADING "@" FROM instagram)) = ?', [strtolower($cleanUser)])->first();
-            }
-
-            // Fallback cruzado
-            if (!$user) {
-                $user = User::whereRaw('LOWER(TRIM(LEADING "@" FROM instagram)) = ?', [strtolower($cleanUser)])
-                    ->orWhereRaw('LOWER(TRIM(LEADING "@" FROM tiktok)) = ?', [strtolower($cleanUser)])
-                    ->first();
-            }
+            // 1. Verificar se já existe por username (incluindo múltiplos handles e YouTube)
+            $user = $this->findUserByUsername($cleanUser, $platform);
 
             $isNew = false;
             if (!$user) {
@@ -3548,10 +4010,12 @@ class LiveChatController extends Controller
                     'role' => 'client',
                     'instagram' => $platform === 'instagram' ? $cleanUser : null,
                     'tiktok' => $platform === 'tiktok' ? $cleanUser : null,
+                    'youtube' => $platform === 'youtube' ? $cleanUser : null,
                     'whatsapp' => null,
                     'phone' => null,
                     'telefone_principal' => null,
                 ]);
+                $user->attachSocialHandle($platform, $cleanUser, true);
 
                 \App\Models\ClienteLimite::create([
                     'user_id' => $user->id,
@@ -3561,16 +4025,8 @@ class LiveChatController extends Controller
                     'ativo' => true,
                 ]);
             } else {
-                // Se já existe, atualiza campos de rede social caso vazios
-                $updates = [];
-                if ($platform === 'tiktok' && empty($user->tiktok)) {
-                    $updates['tiktok'] = $cleanUser;
-                } elseif ($platform !== 'tiktok' && empty($user->instagram)) {
-                    $updates['instagram'] = $cleanUser;
-                }
-                if (!empty($updates)) {
-                    $user->update($updates);
-                }
+                // Se já existe, anexa o handle sem sobrescrever os existentes
+                $user->attachSocialHandle($platform, $cleanUser);
             }
 
             // 2. Associar live_code_requests
@@ -3610,8 +4066,9 @@ class LiveChatController extends Controller
 
             DB::commit();
 
-            Cache::forget("find_user_instagram_" . strtolower($cleanUser));
-            Cache::forget("find_user_tiktok_" . strtolower($cleanUser));
+            $this->bumpLiveUsersCacheVersion();
+            $user->refresh();
+            $user->load('socialHandles');
 
             $phone = $user->whatsapp ?: ($user->phone ?: $user->telefone_principal);
             $hasPhone = !empty($phone) && strlen(preg_replace('/\D/', '', $phone)) >= 8;
@@ -3631,6 +4088,8 @@ class LiveChatController extends Controller
                     'whatsapp' => $user->whatsapp,
                     'instagram' => $user->instagram,
                     'tiktok' => $user->tiktok,
+                    'youtube' => $user->youtube,
+                    'social_handles' => $user->getSerializedSocialHandles(),
                 ]
             ]);
         } catch (\Exception $e) {
@@ -3802,6 +4261,7 @@ class LiveChatController extends Controller
         if (!empty($user->tiktok)) {
             Cache::forget("find_user_tiktok_" . strtolower(ltrim($user->tiktok, '@')));
         }
+        $this->bumpLiveUsersCacheVersion();
 
         return response()->json([
             'success' => true,
@@ -3876,8 +4336,10 @@ class LiveChatController extends Controller
     {
         $request->validate([
             'name' => 'nullable|string|max:255',
-            'instagram' => 'nullable|string|max:255',
-            'tiktok' => 'nullable|string|max:255',
+            'instagram' => 'nullable|string|max:500',
+            'tiktok' => 'nullable|string|max:500',
+            'youtube' => 'nullable|string|max:500',
+            'social_handles' => 'nullable|array',
             'telefone' => 'nullable|string|max:50',
             'whatsapp' => 'nullable|string|max:50',
             'phone' => 'nullable|string|max:50',
@@ -3888,19 +4350,34 @@ class LiveChatController extends Controller
         try {
             DB::beginTransaction();
 
-            $nomeCliente = trim($request->input('name') ?: '');
-            $instagram = trim($request->input('instagram') ?: '');
-            $tiktok = trim($request->input('tiktok') ?: '');
+            $nomeCliente = trim((string) ($request->input('name') ?: ''));
+            $socialInput = is_array($request->input('social_handles')) ? $request->input('social_handles') : [];
+
+            $instaHandles = UserSocialHandle::parseMultipleInput(
+                !empty($socialInput['instagram']) ? $socialInput['instagram'] : ($request->input('instagram') ?: '')
+            );
+            $tiktokHandles = UserSocialHandle::parseMultipleInput(
+                !empty($socialInput['tiktok']) ? $socialInput['tiktok'] : ($request->input('tiktok') ?: '')
+            );
+            $youtubeHandles = UserSocialHandle::parseMultipleInput(
+                !empty($socialInput['youtube']) ? $socialInput['youtube'] : ($request->input('youtube') ?: '')
+            );
+
+            $primaryInsta = $instaHandles[0] ?? null;
+            $primaryTiktok = $tiktokHandles[0] ?? null;
+            $primaryYoutube = $youtubeHandles[0] ?? null;
 
             if (empty($nomeCliente)) {
-                if (!empty($instagram)) {
-                    $nomeCliente = '@' . ltrim($instagram, '@');
-                } elseif (!empty($tiktok)) {
-                    $nomeCliente = '@' . ltrim($tiktok, '@');
+                if (!empty($primaryInsta)) {
+                    $nomeCliente = '@' . $primaryInsta;
+                } elseif (!empty($primaryYoutube)) {
+                    $nomeCliente = '@' . $primaryYoutube;
+                } elseif (!empty($primaryTiktok)) {
+                    $nomeCliente = '@' . $primaryTiktok;
                 } else {
                     return response()->json([
                         'success' => false,
-                        'message' => 'Preencha pelo menos o Nome, Instagram ou TikTok.'
+                        'message' => 'Preencha pelo menos o Nome, Instagram, YouTube ou TikTok.'
                     ], 422);
                 }
             }
@@ -3917,21 +4394,25 @@ class LiveChatController extends Controller
                 $phoneDigits = substr($phoneDigits, 2);
             }
 
-            $cleanInsta = $instagram ? ltrim($instagram, '@') : null;
-            $cleanTiktok = $tiktok ? ltrim($tiktok, '@') : null;
-
             $cliente = Cliente::create([
                 'name' => $nomeCliente,
                 'nome_cliente' => $nomeCliente,
-                'apelido' => $cleanInsta ?: ($cleanTiktok ?: $nomeCliente),
+                'apelido' => $primaryInsta ?: ($primaryYoutube ?: ($primaryTiktok ?: $nomeCliente)),
                 'email' => $emailAutomatico,
                 'password' => Hash::make('123456'),
                 'role' => 'client',
-                'instagram' => $cleanInsta,
-                'tiktok' => $cleanTiktok,
+                'instagram' => $primaryInsta,
+                'tiktok' => $primaryTiktok,
+                'youtube' => $primaryYoutube,
                 'whatsapp' => $phoneDigits,
                 'phone' => $phoneDigits,
                 'telefone_principal' => $phoneDigits,
+            ]);
+
+            $cliente->syncSocialHandles([
+                'instagram' => $instaHandles,
+                'tiktok' => $tiktokHandles,
+                'youtube' => $youtubeHandles,
             ]);
 
             $limiteCredito = $request->filled('limite_credito') ? (float) $request->limite_credito : 300.00;
@@ -3944,9 +4425,14 @@ class LiveChatController extends Controller
             ]);
 
             $liveId = $request->input('live_id');
-            $cleanUser = trim(ltrim($cleanInsta ?: ($cleanTiktok ?: $nomeCliente), '@'));
+            $allHandlesToSync = array_values(array_unique(array_filter(array_merge(
+                $instaHandles,
+                $tiktokHandles,
+                $youtubeHandles,
+                [UserSocialHandle::normalizeUsername($nomeCliente)]
+            ))));
 
-            if (!empty($cleanUser)) {
+            foreach ($allHandlesToSync as $cleanUser) {
                 LiveCodeRequest::where(function($q) use ($cleanUser) {
                         $q->where('username', $cleanUser)
                           ->orWhere('username', '@' . $cleanUser);
@@ -3954,8 +4440,9 @@ class LiveChatController extends Controller
                     ->whereNull('user_id')
                     ->update(['user_id' => $cliente->id]);
 
-                if (!$liveId) {
-                    $liveId = DB::table('live_items')
+                $syncLiveId = $liveId;
+                if (!$syncLiveId) {
+                    $syncLiveId = DB::table('live_items')
                         ->where(function($q) use ($cleanUser) {
                             $q->where('buyer_username', $cleanUser)
                               ->orWhere('buyer_username', '@' . $cleanUser);
@@ -3964,12 +4451,9 @@ class LiveChatController extends Controller
                         ->value('live_id');
                 }
 
-                if ($liveId) {
-                    $this->syncPendingItemsForUser($liveId, $cliente, $cleanUser);
+                if ($syncLiveId) {
+                    $this->syncPendingItemsForUser($syncLiveId, $cliente, $cleanUser);
                 }
-
-                Cache::forget("find_user_instagram_" . strtolower($cleanUser));
-                Cache::forget("find_user_tiktok_" . strtolower($cleanUser));
             }
 
             if (auth()->check() && auth()->user()->isBrechoParceiro()) {
@@ -3983,6 +4467,9 @@ class LiveChatController extends Controller
             }
 
             DB::commit();
+            $this->bumpLiveUsersCacheVersion();
+            $cliente->refresh();
+            $cliente->load('socialHandles');
 
             return response()->json([
                 'success' => true,
@@ -3992,6 +4479,8 @@ class LiveChatController extends Controller
                     'name' => $cliente->name,
                     'instagram' => $cliente->instagram,
                     'tiktok' => $cliente->tiktok,
+                    'youtube' => $cliente->youtube,
+                    'social_handles' => $cliente->getSerializedSocialHandles(),
                     'whatsapp' => $cliente->whatsapp,
                     'phone' => $cliente->phone,
                     'limite_credito' => $limiteCredito
@@ -4406,7 +4895,7 @@ class LiveChatController extends Controller
         $sacolinhas = Sacolinhas::withoutGlobalScopes()
             ->where('live_id', $liveId)
             ->where('status', '!=', 'pedido')
-            ->with(['item', 'user'])
+            ->with(['item', 'user.socialHandles'])
             ->orderBy('id', 'asc')
             ->get();
 
@@ -4443,8 +4932,10 @@ class LiveChatController extends Controller
 
             $userId = $sacola->user_id;
             $userName = $user ? $user->name : ($sacola->buyer_name ?: 'Cliente Avulsa');
-            $userInsta = $user ? ($user->instagram ?: $user->instagram_username) : null;
-            $userTiktok = $user ? $user->tiktok : null;
+            $userHandles = $user ? $user->getHandlesByPlatform() : ['instagram' => [], 'tiktok' => [], 'youtube' => []];
+            $userInsta = $user ? ($user->instagram ?: ($userHandles['instagram'][0] ?? null)) : null;
+            $userTiktok = $user ? ($user->tiktok ?: ($userHandles['tiktok'][0] ?? null)) : null;
+            $userYoutube = $user ? ($user->youtube ?: ($userHandles['youtube'][0] ?? null)) : null;
             $userWhats = $user ? ($user->whatsapp ?: $user->phone) : null;
             $userApelido = $user ? $user->apelido : null;
 
@@ -4455,7 +4946,11 @@ class LiveChatController extends Controller
                     'nome' => $userName,
                     'apelido' => $userApelido,
                     'instagram' => $userInsta,
+                    'instagrams' => $userHandles['instagram'] ?? ($userInsta ? [$userInsta] : []),
                     'tiktok' => $userTiktok,
+                    'tiktoks' => $userHandles['tiktok'] ?? ($userTiktok ? [$userTiktok] : []),
+                    'youtube' => $userYoutube,
+                    'youtubes' => $userHandles['youtube'] ?? ($userYoutube ? [$userYoutube] : []),
                     'whatsapp' => $userWhats,
                     'quantidade' => 0,
                     'total_valor' => 0.0,
@@ -4477,7 +4972,7 @@ class LiveChatController extends Controller
                 'preco_custo' => $custoUnit,
                 'quantidade' => $qtd,
                 'comprador_nome' => $userName,
-                'comprador_social' => $userInsta ?: ($userTiktok ?: ''),
+                'comprador_social' => $userInsta ?: ($userYoutube ?: ($userTiktok ?: '')),
             ];
         }
 
@@ -4490,6 +4985,7 @@ class LiveChatController extends Controller
         $totalMensagens = LiveMessage::where('live_id', $liveId)->count();
         $msgsInsta = LiveMessage::where('live_id', $liveId)->where('plataforma', 'instagram')->count();
         $msgsTiktok = LiveMessage::where('live_id', $liveId)->where('plataforma', 'tiktok')->count();
+        $msgsYoutube = LiveMessage::where('live_id', $liveId)->where('plataforma', 'youtube')->count();
 
         $msgsMinhaMania = LiveMessage::where('live_id', $liveId)
             ->where(function($q) {
@@ -4518,6 +5014,7 @@ class LiveChatController extends Controller
             'totalMensagens',
             'msgsInsta',
             'msgsTiktok',
+            'msgsYoutube',
             'msgsMinhaMania',
             'msgsParceiro',
             'topHostAccount',

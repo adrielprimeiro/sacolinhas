@@ -5,10 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Hash;
+use App\Models\Traits\HasSocialHandles;
 
 class Cliente extends Model
 {
-    use HasFactory;
+    use HasFactory, HasSocialHandles;
 
     protected $table = 'users';
 
@@ -48,6 +49,7 @@ class Cliente extends Model
         'instagram',
         'whatsapp',
         'tiktok',
+        'youtube',
         
         // Dados do cliente
         'codigo_cliente',
@@ -151,17 +153,40 @@ class Cliente extends Model
 
     public function scopeComInstagram($query)
     {
-        return $query->whereNotNull('instagram');
+        return $query->where(function ($q) {
+            $q->where(function ($sub) {
+                $sub->whereNotNull('instagram')->where('instagram', '!=', '');
+            })->orWhereHas('socialHandles', function ($h) {
+                $h->where('plataforma', 'instagram');
+            });
+        });
     }
 
     public function scopeComWhatsApp($query)
     {
-        return $query->whereNotNull('whatsapp');
+        return $query->whereNotNull('whatsapp')->where('whatsapp', '!=', '');
     }
 
     public function scopeComTikTok($query)
     {
-        return $query->whereNotNull('tiktok');
+        return $query->where(function ($q) {
+            $q->where(function ($sub) {
+                $sub->whereNotNull('tiktok')->where('tiktok', '!=', '');
+            })->orWhereHas('socialHandles', function ($h) {
+                $h->where('plataforma', 'tiktok');
+            });
+        });
+    }
+
+    public function scopeComYoutube($query)
+    {
+        return $query->where(function ($q) {
+            $q->where(function ($sub) {
+                $sub->whereNotNull('youtube')->where('youtube', '!=', '');
+            })->orWhereHas('socialHandles', function ($h) {
+                $h->where('plataforma', 'youtube');
+            });
+        });
     }
 
     public function scopeBuscar($query, $termo)
@@ -169,27 +194,41 @@ class Cliente extends Model
         $rawTermo = trim($termo);
         if (empty($rawTermo)) return $query;
 
-        $cleanWithoutAt = ltrim($rawTermo, '@');
+        $cleanWithoutAt = trim(ltrim($rawTermo, '@'));
+        $cleanLower = mb_strtolower($cleanWithoutAt, 'UTF-8');
         $hasLetters = (bool) preg_match('/[a-zA-ZÀ-ÿ]/u', $cleanWithoutAt);
         $onlyDigits = preg_replace('/\D/', '', $rawTermo);
-        $cleanAlnum = strtolower(preg_replace('/[^a-zA-Z0-9À-ÿ]/u', '', $cleanWithoutAt));
+        $cleanAlnum = mb_strtolower(preg_replace('/[^a-zA-Z0-9À-ÿ]/u', '', $cleanWithoutAt), 'UTF-8');
         $words = array_filter(explode(' ', $cleanWithoutAt), fn($w) => mb_strlen(trim($w)) >= 2);
 
-        return $query->where(function($q) use ($rawTermo, $cleanWithoutAt, $hasLetters, $onlyDigits, $cleanAlnum, $words) {
+        return $query->where(function($q) use ($rawTermo, $cleanWithoutAt, $cleanLower, $hasLetters, $onlyDigits, $cleanAlnum, $words) {
             // Busca pelo termo completo original e sem @
             $q->where('name', 'like', "%{$rawTermo}%")
               ->orWhere('nome_cliente', 'like', "%{$rawTermo}%")
               ->orWhere('apelido', 'like', "%{$rawTermo}%")
               ->orWhere('email', 'like', "%{$rawTermo}%")
               ->orWhere('instagram', 'like', "%{$rawTermo}%")
-              ->orWhere('tiktok', 'like', "%{$rawTermo}%");
+              ->orWhere('tiktok', 'like', "%{$rawTermo}%")
+              ->orWhere('youtube', 'like', "%{$rawTermo}%");
 
             if ($cleanWithoutAt !== $rawTermo) {
                 $q->orWhere('name', 'like', "%{$cleanWithoutAt}%")
                   ->orWhere('nome_cliente', 'like', "%{$cleanWithoutAt}%")
                   ->orWhere('apelido', 'like', "%{$cleanWithoutAt}%")
                   ->orWhere('instagram', 'like', "%{$cleanWithoutAt}%")
-                  ->orWhere('tiktok', 'like', "%{$cleanWithoutAt}%");
+                  ->orWhere('tiktok', 'like', "%{$cleanWithoutAt}%")
+                  ->orWhere('youtube', 'like', "%{$cleanWithoutAt}%");
+            }
+
+            // Busca nos múltiplos handles sociais (Instagram, TikTok, YouTube)
+            if (self::hasSocialHandlesTable()) {
+                $q->orWhereHas('socialHandles', function ($h) use ($cleanWithoutAt, $cleanLower, $cleanAlnum) {
+                    $h->where('username', 'like', "%{$cleanWithoutAt}%")
+                      ->orWhere('username_normalized', 'like', "%{$cleanLower}%");
+                    if (mb_strlen($cleanAlnum) >= 3) {
+                        $h->orWhere('username_compact', 'like', "%{$cleanAlnum}%");
+                    }
+                });
             }
 
             // Busca normalizada ignorando pontos, traços, underscores e espaços (ex: "luzia950" encontra "luzia.950" e vice-versa)
@@ -197,6 +236,7 @@ class Cliente extends Model
                 $q->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(name, '')), '.', ''), '_', ''), '-', ''), ' ', '') LIKE ?", ["%{$cleanAlnum}%"])
                   ->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(instagram, '')), '.', ''), '_', ''), '-', ''), ' ', '') LIKE ?", ["%{$cleanAlnum}%"])
                   ->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(tiktok, '')), '.', ''), '_', ''), '-', ''), ' ', '') LIKE ?", ["%{$cleanAlnum}%"])
+                  ->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(youtube, '')), '.', ''), '_', ''), '-', ''), ' ', '') LIKE ?", ["%{$cleanAlnum}%"])
                   ->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(apelido, '')), '.', ''), '_', ''), '-', ''), ' ', '') LIKE ?", ["%{$cleanAlnum}%"]);
             }
 
@@ -221,7 +261,13 @@ class Cliente extends Model
                                ->orWhere('nome_cliente', 'like', "%{$w}%")
                                ->orWhere('apelido', 'like', "%{$w}%")
                                ->orWhere('instagram', 'like', "%{$w}%")
-                               ->orWhere('tiktok', 'like', "%{$w}%");
+                               ->orWhere('tiktok', 'like', "%{$w}%")
+                               ->orWhere('youtube', 'like', "%{$w}%");
+                            if (self::hasSocialHandlesTable()) {
+                                $wQ->orWhereHas('socialHandles', function ($h) use ($w) {
+                                    $h->where('username_normalized', 'like', '%' . mb_strtolower($w, 'UTF-8') . '%');
+                                });
+                            }
                         });
                     }
                 });
@@ -264,13 +310,22 @@ class Cliente extends Model
     public function setInstagramAttribute($value)
     {
         // Remove @ se o usuário digitou
-        $this->attributes['instagram'] = $value ? str_replace('@', '', $value) : null;
+        $clean = UserSocialHandle::normalizeUsername($value);
+        $this->attributes['instagram'] = $clean;
     }
 
     public function setTiktokAttribute($value)
     {
         // Remove @ se o usuário digitou
-        $this->attributes['tiktok'] = $value ? str_replace('@', '', $value) : null;
+        $clean = UserSocialHandle::normalizeUsername($value);
+        $this->attributes['tiktok'] = $clean;
+    }
+
+    public function setYoutubeAttribute($value)
+    {
+        // Remove @ inicial se o usuário digitou
+        $clean = UserSocialHandle::normalizeUsername($value);
+        $this->attributes['youtube'] = $clean;
     }
 
     // ===== ACCESSORS (Formatação na Saída) =====
@@ -479,6 +534,10 @@ class Cliente extends Model
         static::updating(function ($cliente) {
             // Atualizar ultima_visita sempre que atualizar
             $cliente->ultima_visita = now();
+        });
+
+        static::saved(function ($cliente) {
+            $cliente->ensureLegacyColumnsMirroredToHandles();
         });
     }
 }

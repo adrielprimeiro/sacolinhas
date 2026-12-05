@@ -928,9 +928,14 @@ class ConciliacaoController extends Controller
                         ->orWhere('documento', 'like', "%{$search}%")
                         ->orWhere('id', $search)
                         ->orWhereHas('user', function($uQ) use ($search) {
+                            $cleanSocial = mb_strtolower(trim(ltrim($search, '@')), 'UTF-8');
                             $uQ->where('apelido', 'like', "%{$search}%")
                                ->orWhere('instagram', 'like', "%{$search}%")
                                ->orWhere('tiktok', 'like', "%{$search}%")
+                               ->orWhere('youtube', 'like', "%{$search}%")
+                               ->orWhereHas('socialHandles', function ($hQ) use ($cleanSocial) {
+                                   $hQ->where('username_normalized', 'like', "%{$cleanSocial}%");
+                               })
                                ->orWhere('name', 'like', "%{$search}%")
                                ->orWhere('nome_cliente', 'like', "%{$search}%")
                                ->orWhere('email', 'like', "%{$search}%")

@@ -9,11 +9,12 @@ use Illuminate\Notifications\Notifiable;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use App\Models\Traits\HasSocialHandles;
 
 class User extends Authenticatable
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
-    use HasFactory, Notifiable;
+    use HasFactory, Notifiable, HasSocialHandles;
 
     /**
      * The attributes that are mass assignable.
@@ -34,6 +35,7 @@ class User extends Authenticatable
         'remember_token',   // Instagram
         'tiktok',           // TikTok real
         'instagram',        // Instagram real
+        'youtube',          // YouTube real
         'bloqueado',
         'needs_completion',
         'photo',
@@ -93,6 +95,10 @@ class User extends Authenticatable
                     ]
                 );
             }
+        });
+
+        static::saved(function ($user) {
+            $user->ensureLegacyColumnsMirroredToHandles();
         });
     }
 

@@ -39,8 +39,56 @@
     </div>
 @endif
 
+@php
+    $allowedTabs = ['pessoal', 'contato', 'redes', 'endereco', 'documentos', 'comercial', 'seguranca', 'status'];
+    $initialTab = in_array(request('tab'), $allowedTabs, true) ? request('tab') : 'pessoal';
+    $handlesByPlatform = $cliente->getHandlesByPlatform();
+    $oldSocial = old('social_handles');
+    $initIg = is_array($oldSocial['instagram'] ?? null) ? array_values($oldSocial['instagram']) : $handlesByPlatform['instagram'];
+    $initYt = is_array($oldSocial['youtube'] ?? null) ? array_values($oldSocial['youtube']) : $handlesByPlatform['youtube'];
+    $initTt = is_array($oldSocial['tiktok'] ?? null) ? array_values($oldSocial['tiktok']) : $handlesByPlatform['tiktok'];
+    if (empty($initIg)) $initIg = [''];
+    if (empty($initYt)) $initYt = [''];
+    if (empty($initTt)) $initTt = [''];
+@endphp
+
 {{-- Card do Formulário --}}
-<div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6" x-data="{ activeTab: 'pessoal' }">
+<div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-6"
+     x-data="{
+        activeTab: '{{ $initialTab }}',
+        handles: {
+            instagram: @js($initIg),
+            youtube: @js($initYt),
+            tiktok: @js($initTt)
+        },
+        addHandle(platform) {
+            this.handles[platform].push('');
+        },
+        removeHandle(platform, idx) {
+            if (this.handles[platform].length <= 1) {
+                this.handles[platform][0] = '';
+            } else {
+                this.handles[platform].splice(idx, 1);
+            }
+        },
+        makePrimary(platform, idx) {
+            if (idx <= 0 || idx >= this.handles[platform].length) return;
+            const item = this.handles[platform].splice(idx, 1)[0];
+            this.handles[platform].unshift(item);
+        },
+        cleanHandle(platform, idx) {
+            this.handles[platform][idx] = String(this.handles[platform][idx] || '').replace(/^@+/, '');
+        },
+        handleUrl(platform, val) {
+            const clean = String(val || '').replace(/^@+/, '').trim();
+            if (!clean) return '#';
+            if (platform === 'tiktok') return 'https://tiktok.com/@' + encodeURIComponent(clean);
+            if (platform === 'youtube') return clean.includes(' ')
+                ? 'https://www.youtube.com/results?search_query=' + encodeURIComponent(clean)
+                : 'https://www.youtube.com/@' + encodeURIComponent(clean);
+            return 'https://instagram.com/' + encodeURIComponent(clean);
+        }
+     }">
     <form action="{{ route('admin.clientes.update', $cliente) }}" method="POST" id="clientForm">
         @csrf
         @method('PUT')
@@ -150,43 +198,212 @@
 
             {{-- TAB REDES SOCIAIS --}}
             <div x-show="activeTab === 'redes'" class="space-y-4" x-cloak>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label for="instagram" class="block text-xs font-bold text-gray-500 uppercase mb-1">
-                            <i class="fab fa-instagram text-pink-500 mr-1"></i> Instagram
-                        </label>
-                        <div class="flex">
-                            <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
-                            <input type="text" name="instagram" id="instagram" value="{{ old('instagram', $cliente->instagram) }}" placeholder="usuario"
-                                   class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
-                        </div>
-                        @if($cliente->instagram_url)
-                            <p class="text-xs mt-1">
-                                <a href="{{ $cliente->instagram_url }}" target="_blank" class="text-gray-600 hover:text-gray-800 font-semibold inline-flex items-center gap-1">
-                                    <i class="fas fa-external-link-alt text-[10px]"></i> Ver perfil no Instagram
-                                </a>
-                            </p>
-                        @endif
+                @if(empty($isParceiro))
+                    <input type="hidden" name="social_handles_managed" value="1">
+                    <div class="bg-indigo-50 border border-indigo-200 text-indigo-900 rounded-xl px-4 py-3 text-xs font-semibold flex items-center gap-2">
+                        <i class="fas fa-layer-group text-indigo-600"></i>
+                        <span>Você pode anexar <strong>vários @s</strong> para a mesma cliente em cada rede social (ex: 2 Instagrams diferentes + canal do YouTube + TikTok). O primeiro de cada rede é o principal.</span>
                     </div>
 
-                    <div>
-                        <label for="tiktok" class="block text-xs font-bold text-gray-500 uppercase mb-1">
-                            <i class="fab fa-tiktok text-black mr-1"></i> TikTok
-                        </label>
-                        <div class="flex">
-                            <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
-                            <input type="text" name="tiktok" id="tiktok" value="{{ old('tiktok', $cliente->tiktok) }}" placeholder="usuario"
-                                   class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        {{-- INSTAGRAM (Múltiplos) --}}
+                        <div class="bg-pink-50/40 border border-pink-200 rounded-2xl p-4 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-black text-pink-900 uppercase flex items-center gap-1.5">
+                                    <i class="fab fa-instagram text-pink-600 text-sm"></i> Instagram
+                                </span>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-pink-100 text-pink-800"
+                                      x-text="handles.instagram.filter(v => String(v || '').trim() !== '').length + ' vinculado(s)'"></span>
+                            </div>
+
+                            <div class="space-y-2">
+                                <template x-for="(val, idx) in handles.instagram" :key="'ig-' + idx">
+                                    <div class="space-y-1">
+                                        <div class="flex items-center gap-1">
+                                            <div class="flex flex-1 min-w-0">
+                                                <span class="inline-flex items-center px-2.5 rounded-l-lg border border-r-0 border-pink-200 bg-white text-pink-700 font-bold text-xs">@</span>
+                                                <input type="text"
+                                                       name="social_handles[instagram][]"
+                                                       x-model="handles.instagram[idx]"
+                                                       @input="cleanHandle('instagram', idx)"
+                                                       placeholder="usuario_instagram"
+                                                       class="w-full min-w-0 border border-pink-200 bg-white text-gray-900 rounded-r-lg px-2.5 py-2 text-xs font-semibold focus:ring-2 focus:ring-pink-300 focus:outline-none">
+                                            </div>
+                                            <template x-if="idx > 0 && String(val || '').trim() !== ''">
+                                                <button type="button" @click="makePrimary('instagram', idx)" title="Definir como Instagram principal"
+                                                        class="w-8 h-8 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center justify-center shrink-0 transition cursor-pointer">
+                                                    <i class="fas fa-star text-xs"></i>
+                                                </button>
+                                            </template>
+                                            <template x-if="String(val || '').trim() !== ''">
+                                                <a :href="handleUrl('instagram', val)" target="_blank" title="Abrir perfil no Instagram"
+                                                   class="w-8 h-8 rounded-lg bg-white hover:bg-pink-100 border border-pink-200 text-pink-700 flex items-center justify-center shrink-0 transition">
+                                                    <i class="fas fa-external-link-alt text-[10px]"></i>
+                                                </a>
+                                            </template>
+                                            <button type="button" @click="removeHandle('instagram', idx)" title="Remover este Instagram"
+                                                    class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-gray-200 text-gray-600 hover:text-red-700 flex items-center justify-center shrink-0 transition cursor-pointer">
+                                                <i class="fas fa-times text-xs"></i>
+                                            </button>
+                                        </div>
+                                        <div x-show="idx === 0 && String(val || '').trim() !== ''" class="text-[10px] font-bold text-pink-700 pl-1">
+                                            <i class="fas fa-star text-[9px] text-amber-500 mr-0.5"></i> Principal
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <button type="button" @click="addHandle('instagram')"
+                                    class="w-full py-2 px-3 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
+                                <i class="fas fa-plus"></i> Adicionar outro Instagram
+                            </button>
                         </div>
-                        @if($cliente->tiktok_url)
-                            <p class="text-xs mt-1">
-                                <a href="{{ $cliente->tiktok_url }}" target="_blank" class="text-gray-600 hover:text-gray-800 font-semibold inline-flex items-center gap-1">
-                                    <i class="fas fa-external-link-alt text-[10px]"></i> Ver perfil no TikTok
-                                </a>
-                            </p>
-                        @endif
+
+                        {{-- YOUTUBE (Múltiplos) --}}
+                        <div class="bg-red-50/40 border border-red-200 rounded-2xl p-4 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-black text-red-900 uppercase flex items-center gap-1.5">
+                                    <i class="fab fa-youtube text-red-600 text-sm"></i> YouTube
+                                </span>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-800"
+                                      x-text="handles.youtube.filter(v => String(v || '').trim() !== '').length + ' vinculado(s)'"></span>
+                            </div>
+
+                            <div class="space-y-2">
+                                <template x-for="(val, idx) in handles.youtube" :key="'yt-' + idx">
+                                    <div class="space-y-1">
+                                        <div class="flex items-center gap-1">
+                                            <div class="flex flex-1 min-w-0">
+                                                <span class="inline-flex items-center px-2.5 rounded-l-lg border border-r-0 border-red-200 bg-white text-red-700 font-bold text-xs">@</span>
+                                                <input type="text"
+                                                       name="social_handles[youtube][]"
+                                                       x-model="handles.youtube[idx]"
+                                                       @input="cleanHandle('youtube', idx)"
+                                                       placeholder="canal_ou_nome_youtube"
+                                                       class="w-full min-w-0 border border-red-200 bg-white text-gray-900 rounded-r-lg px-2.5 py-2 text-xs font-semibold focus:ring-2 focus:ring-red-300 focus:outline-none">
+                                            </div>
+                                            <template x-if="idx > 0 && String(val || '').trim() !== ''">
+                                                <button type="button" @click="makePrimary('youtube', idx)" title="Definir como YouTube principal"
+                                                        class="w-8 h-8 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center justify-center shrink-0 transition cursor-pointer">
+                                                    <i class="fas fa-star text-xs"></i>
+                                                </button>
+                                            </template>
+                                            <template x-if="String(val || '').trim() !== ''">
+                                                <a :href="handleUrl('youtube', val)" target="_blank" title="Abrir canal no YouTube"
+                                                   class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-red-200 text-red-700 flex items-center justify-center shrink-0 transition">
+                                                    <i class="fas fa-external-link-alt text-[10px]"></i>
+                                                </a>
+                                            </template>
+                                            <button type="button" @click="removeHandle('youtube', idx)" title="Remover este YouTube"
+                                                    class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-gray-200 text-gray-600 hover:text-red-700 flex items-center justify-center shrink-0 transition cursor-pointer">
+                                                <i class="fas fa-times text-xs"></i>
+                                            </button>
+                                        </div>
+                                        <div x-show="idx === 0 && String(val || '').trim() !== ''" class="text-[10px] font-bold text-red-700 pl-1">
+                                            <i class="fas fa-star text-[9px] text-amber-500 mr-0.5"></i> Principal
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <button type="button" @click="addHandle('youtube')"
+                                    class="w-full py-2 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
+                                <i class="fas fa-plus"></i> Adicionar outro YouTube
+                            </button>
+                        </div>
+
+                        {{-- TIKTOK (Múltiplos) --}}
+                        <div class="bg-gray-50 border border-gray-200 rounded-2xl p-4 space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-black text-gray-900 uppercase flex items-center gap-1.5">
+                                    <i class="fab fa-tiktok text-gray-900 text-sm"></i> TikTok
+                                </span>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-200 text-gray-800"
+                                      x-text="handles.tiktok.filter(v => String(v || '').trim() !== '').length + ' vinculado(s)'"></span>
+                            </div>
+
+                            <div class="space-y-2">
+                                <template x-for="(val, idx) in handles.tiktok" :key="'tt-' + idx">
+                                    <div class="space-y-1">
+                                        <div class="flex items-center gap-1">
+                                            <div class="flex flex-1 min-w-0">
+                                                <span class="inline-flex items-center px-2.5 rounded-l-lg border border-r-0 border-gray-300 bg-white text-gray-700 font-bold text-xs">@</span>
+                                                <input type="text"
+                                                       name="social_handles[tiktok][]"
+                                                       x-model="handles.tiktok[idx]"
+                                                       @input="cleanHandle('tiktok', idx)"
+                                                       placeholder="usuario_tiktok"
+                                                       class="w-full min-w-0 border border-gray-300 bg-white text-gray-900 rounded-r-lg px-2.5 py-2 text-xs font-semibold focus:ring-2 focus:ring-gray-400 focus:outline-none">
+                                            </div>
+                                            <template x-if="idx > 0 && String(val || '').trim() !== ''">
+                                                <button type="button" @click="makePrimary('tiktok', idx)" title="Definir como TikTok principal"
+                                                        class="w-8 h-8 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center justify-center shrink-0 transition cursor-pointer">
+                                                    <i class="fas fa-star text-xs"></i>
+                                                </button>
+                                            </template>
+                                            <template x-if="String(val || '').trim() !== ''">
+                                                <a :href="handleUrl('tiktok', val)" target="_blank" title="Abrir perfil no TikTok"
+                                                   class="w-8 h-8 rounded-lg bg-white hover:bg-gray-200 border border-gray-300 text-gray-800 flex items-center justify-center shrink-0 transition">
+                                                    <i class="fas fa-external-link-alt text-[10px]"></i>
+                                                </a>
+                                            </template>
+                                            <button type="button" @click="removeHandle('tiktok', idx)" title="Remover este TikTok"
+                                                    class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-gray-200 text-gray-600 hover:text-red-700 flex items-center justify-center shrink-0 transition cursor-pointer">
+                                                <i class="fas fa-times text-xs"></i>
+                                            </button>
+                                        </div>
+                                        <div x-show="idx === 0 && String(val || '').trim() !== ''" class="text-[10px] font-bold text-gray-700 pl-1">
+                                            <i class="fas fa-star text-[9px] text-amber-500 mr-0.5"></i> Principal
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+
+                            <button type="button" @click="addHandle('tiktok')"
+                                    class="w-full py-2 px-3 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
+                                <i class="fas fa-plus"></i> Adicionar outro TikTok
+                            </button>
+                        </div>
                     </div>
-                </div>
+                @else
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="instagram" class="block text-xs font-bold text-gray-500 uppercase mb-1">
+                                <i class="fab fa-instagram text-pink-500 mr-1"></i> Instagram
+                            </label>
+                            <div class="flex">
+                                <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
+                                <input type="text" name="instagram" id="instagram" value="{{ old('instagram', $cliente->instagram) }}" placeholder="usuario"
+                                       class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                            </div>
+                            @if($cliente->instagram_url)
+                                <p class="text-xs mt-1">
+                                    <a href="{{ $cliente->instagram_url }}" target="_blank" class="text-gray-600 hover:text-gray-800 font-semibold inline-flex items-center gap-1">
+                                        <i class="fas fa-external-link-alt text-[10px]"></i> Ver perfil no Instagram
+                                    </a>
+                                </p>
+                            @endif
+                        </div>
+
+                        <div>
+                            <label for="tiktok" class="block text-xs font-bold text-gray-500 uppercase mb-1">
+                                <i class="fab fa-tiktok text-black mr-1"></i> TikTok
+                            </label>
+                            <div class="flex">
+                                <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
+                                <input type="text" name="tiktok" id="tiktok" value="{{ old('tiktok', $cliente->tiktok) }}" placeholder="usuario"
+                                       class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                            </div>
+                            @if($cliente->tiktok_url)
+                                <p class="text-xs mt-1">
+                                    <a href="{{ $cliente->tiktok_url }}" target="_blank" class="text-gray-600 hover:text-gray-800 font-semibold inline-flex items-center gap-1">
+                                        <i class="fas fa-external-link-alt text-[10px]"></i> Ver perfil no TikTok
+                                    </a>
+                                </p>
+                            @endif
+                        </div>
+                    </div>
+                @endif
             </div>
 
             {{-- TAB ENDEREÇO --}}

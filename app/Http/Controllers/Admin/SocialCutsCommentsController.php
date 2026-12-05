@@ -239,14 +239,21 @@ class SocialCutsCommentsController extends Controller
         $phone = trim((string) $request->input('phone', ''));
         $userId = $request->input('user_id');
 
-        // Tentar localizar cliente pelo username ou telefone
+        // Tentar localizar cliente pelo username ou telefone (incluindo múltiplos handles e YouTube)
         if (!$userId) {
-            $user = User::where(function($q) use ($cleanUsername, $phone) {
+            $cleanLower = \App\Models\UserSocialHandle::normalizeKey($cleanUsername);
+            $user = User::where(function($q) use ($cleanUsername, $cleanLower, $phone) {
                 if ($cleanUsername) {
                     $q->where('instagram', $cleanUsername)
                       ->orWhere('tiktok', $cleanUsername)
+                      ->orWhere('youtube', $cleanUsername)
                       ->orWhere('name', $cleanUsername)
                       ->orWhere('apelido', $cleanUsername);
+                    if (User::hasSocialHandlesTable() && $cleanLower) {
+                        $q->orWhereHas('socialHandles', function ($h) use ($cleanLower) {
+                            $h->where('username_normalized', $cleanLower);
+                        });
+                    }
                 }
                 if ($phone) {
                     $digits = preg_replace('/\D/', '', $phone);
@@ -257,6 +264,9 @@ class SocialCutsCommentsController extends Controller
 
             if ($user) {
                 $userId = $user->id;
+                if ($cleanUsername && in_array($comment->platform, ['instagram', 'tiktok', 'youtube'], true)) {
+                    $user->attachSocialHandle($comment->platform, $cleanUsername);
+                }
             } elseif ($phone) {
                 // Cadastrar cliente rápido se tiver telefone
                 $user = User::create([
@@ -265,9 +275,13 @@ class SocialCutsCommentsController extends Controller
                     'whatsapp' => $phone,
                     'instagram' => $comment->platform === 'instagram' ? $cleanUsername : null,
                     'tiktok' => $comment->platform === 'tiktok' ? $cleanUsername : null,
+                    'youtube' => $comment->platform === 'youtube' ? $cleanUsername : null,
                     'brecho_id' => 1,
                     'password' => bcrypt(uniqid()),
                 ]);
+                if ($cleanUsername && in_array($comment->platform, ['instagram', 'tiktok', 'youtube'], true)) {
+                    $user->attachSocialHandle($comment->platform, $cleanUsername, true);
+                }
                 $userId = $user->id;
             }
         }

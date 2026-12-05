@@ -512,6 +512,13 @@ Route::middleware('auth')->group(function () {
             ->name('admin.clientes.importar_mania');
 
         // ===== ADMIN CLIENTES =====
+        Route::post('clientes/{cliente}/social-handles', [ClienteController::class, 'attachSocialHandle'])
+            ->name('admin.clientes.social_handles.store');
+        Route::delete('clientes/{cliente}/social-handles/{handle}', [ClienteController::class, 'detachSocialHandle'])
+            ->name('admin.clientes.social_handles.destroy');
+        Route::patch('clientes/{cliente}/social-handles/{handle}/primary', [ClienteController::class, 'setPrimarySocialHandle'])
+            ->name('admin.clientes.social_handles.primary');
+
         Route::resource('clientes', ClienteController::class)->names([
             'index' => 'admin.clientes.index',
             'create' => 'admin.clientes.create',

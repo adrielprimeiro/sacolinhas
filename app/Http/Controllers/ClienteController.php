@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Cliente; // ✅ USAR MODEL CLIENTE
 use App\Models\User;
+use App\Models\UserSocialHandle;
 use App\Models\Sacolinhas;
 use App\Models\Brecho;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +17,7 @@ class ClienteController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Cliente::clientes()->with(['limite', 'brechosVinculados']); // ✅ USAR SCOPE E CARREGAR LIMITE E BRECHÓS
+        $query = Cliente::clientes()->with(['limite', 'brechosVinculados', 'socialHandles']); // ✅ USAR SCOPE E CARREGAR LIMITE, BRECHÓS E HANDLES SOCIAIS
 
         $isParceiro = auth()->check() && auth()->user()->isBrechoParceiro();
 
@@ -68,6 +70,8 @@ class ClienteController extends Controller
                 $query->comWhatsApp();
             } elseif ($request->rede_social === 'tiktok') {
                 $query->comTikTok();
+            } elseif ($request->rede_social === 'youtube') {
+                $query->comYoutube();
             }
         }
 
@@ -107,7 +111,8 @@ class ClienteController extends Controller
 
     public function create()
     {
-        return view('admin.clientes.create');
+        $isParceiro = auth()->check() && auth()->user()->isBrechoParceiro();
+        return view('admin.clientes.create', compact('isParceiro'));
     }
 
 	public function store(Request $request)
@@ -115,16 +120,25 @@ class ClienteController extends Controller
 		// ✅ VALIDAÇÃO COM CAMPOS CORRETOS
 		$request->validate([
 			'name' => 'nullable|string|max:255',
-			'instagram' => 'nullable|string|max:255',
-			'tiktok' => 'nullable|string|max:255',
+			'instagram' => 'nullable|string|max:500',
+			'tiktok' => 'nullable|string|max:500',
+			'youtube' => 'nullable|string|max:500',
+			'social_handles' => 'nullable|array',
+			'social_handles.instagram' => 'nullable|array',
+			'social_handles.instagram.*' => 'nullable|string|max:255',
+			'social_handles.tiktok' => 'nullable|array',
+			'social_handles.tiktok.*' => 'nullable|string|max:255',
+			'social_handles.youtube' => 'nullable|array',
+			'social_handles.youtube.*' => 'nullable|string|max:255',
 			'telefone' => 'nullable|string|max:50',
 			'whatsapp' => 'nullable|string|max:50',
 			'phone' => 'nullable|string|max:50',
 			'limite_credito' => 'nullable|numeric|min:0',
 		], [
 			'name.max' => 'O nome não pode ter mais de 255 caracteres.',
-			'instagram.max' => 'O Instagram não pode ter mais de 255 caracteres.',
-			'tiktok.max' => 'O TikTok não pode ter mais de 255 caracteres.',
+			'instagram.max' => 'O Instagram não pode ter mais de 500 caracteres.',
+			'tiktok.max' => 'O TikTok não pode ter mais de 500 caracteres.',
+			'youtube.max' => 'O YouTube não pode ter mais de 500 caracteres.',
 			'limite_credito.numeric' => 'O limite de crédito deve ser um número válido.',
 			'limite_credito.min' => 'O limite de crédito não pode ser negativo.',
 		]);
@@ -132,24 +146,48 @@ class ClienteController extends Controller
 		try {
 			DB::beginTransaction();
 
-			// ✅ LÓGICA PARA DETERMINAR O NOME (igual ao original)
-			$nomeCliente = trim($request->name);
-			$instagram = trim($request->instagram);
-			$tiktok = trim($request->tiktok);
+			$isParceiro = auth()->check() && auth()->user()->isBrechoParceiro();
+			$socialInput = (!$isParceiro && is_array($request->input('social_handles')))
+				? $request->input('social_handles')
+				: [];
+
+			$instaHandles = UserSocialHandle::parseMultipleInput(
+				!empty($socialInput['instagram']) ? $socialInput['instagram'] : ($request->input('instagram') ?: '')
+			);
+			$tiktokHandles = UserSocialHandle::parseMultipleInput(
+				!empty($socialInput['tiktok']) ? $socialInput['tiktok'] : ($request->input('tiktok') ?: '')
+			);
+			$youtubeHandles = !$isParceiro
+				? UserSocialHandle::parseMultipleInput(
+					!empty($socialInput['youtube']) ? $socialInput['youtube'] : ($request->input('youtube') ?: '')
+				)
+				: [];
+
+			$primaryInsta = $instaHandles[0] ?? null;
+			$primaryTiktok = $tiktokHandles[0] ?? null;
+			$primaryYoutube = $youtubeHandles[0] ?? null;
+
+			// ✅ LÓGICA PARA DETERMINAR O NOME
+			$nomeCliente = trim((string) $request->name);
 			
-			// Se nome estiver vazio, usar Instagram ou TikTok
+			// Se nome estiver vazio, usar Instagram, YouTube ou TikTok
 			if (empty($nomeCliente)) {
-				if (!empty($instagram)) {
-					$nomeCliente = $instagram;
-				} elseif (!empty($tiktok)) {
-					$nomeCliente = $tiktok;
+				if (!empty($primaryInsta)) {
+					$nomeCliente = $primaryInsta;
+				} elseif (!empty($primaryYoutube)) {
+					$nomeCliente = $primaryYoutube;
+				} elseif (!empty($primaryTiktok)) {
+					$nomeCliente = $primaryTiktok;
 				} else {
 					// Se todos estiverem vazios, dar erro
+					$errMsg = $isParceiro
+						? 'Preencha pelo menos o Nome, Instagram ou TikTok.'
+						: 'Preencha pelo menos o Nome, Instagram, YouTube ou TikTok.';
 					if ($request->ajax() || $request->wantsJson()) {
-						return response()->json(['success' => false, 'message' => 'Preencha pelo menos o Nome, Instagram ou TikTok.'], 422);
+						return response()->json(['success' => false, 'message' => $errMsg], 422);
 					}
 					return redirect()->back()
-								   ->withErrors(['name' => 'Preencha pelo menos o Nome, Instagram ou TikTok'])
+								   ->withErrors(['name' => $errMsg])
 								   ->withInput();
 				}
 			}
@@ -175,11 +213,18 @@ class ClienteController extends Controller
 				'role' => 'client',
 				
 				// ✅ CAMPOS CORRETOS PARA REDES SOCIAIS E CONTATO
-				'instagram' => $instagram ?: null,
-				'tiktok' => $tiktok ?: null,
+				'instagram' => $primaryInsta,
+				'tiktok' => $primaryTiktok,
+				'youtube' => $primaryYoutube,
 				'whatsapp' => $phoneDigits,
 				'phone' => $phoneDigits,
 				'telefone_principal' => $phoneDigits,
+			]);
+
+			$cliente->syncSocialHandles([
+				'instagram' => $instaHandles,
+				'tiktok' => $tiktokHandles,
+				'youtube' => $youtubeHandles,
 			]);
 
 			// Criar limite de crédito
@@ -193,7 +238,7 @@ class ClienteController extends Controller
 			]);
 
 			// Vincular ao brechó caso seja parceiro
-			if (auth()->check() && auth()->user()->isBrechoParceiro()) {
+			if ($isParceiro) {
 				DB::table('brecho_clientes')->insertOrIgnore([
 					'brecho_id' => auth()->user()->brecho_id,
 					'user_id' => $cliente->id,
@@ -204,6 +249,8 @@ class ClienteController extends Controller
 			}
 
 			DB::commit();
+			$this->bumpLiveUsersCacheVersion();
+			$cliente->load('socialHandles');
 
 			if ($request->ajax() || $request->wantsJson()) {
 				return response()->json([
@@ -214,6 +261,8 @@ class ClienteController extends Controller
 						'name' => $cliente->name,
 						'instagram' => $cliente->instagram,
 						'tiktok' => $cliente->tiktok,
+						'youtube' => $cliente->youtube,
+						'social_handles' => $cliente->getSerializedSocialHandles(),
 						'whatsapp' => $cliente->whatsapp,
 						'phone' => $cliente->phone,
 					]
@@ -240,8 +289,9 @@ class ClienteController extends Controller
     public function show($id)
     {
         try {
-            $cliente = Cliente::clientes()->with('limite')->findOrFail($id);
-            return view('admin.clientes.show', compact('cliente'));
+            $cliente = Cliente::clientes()->with(['limite', 'socialHandles'])->findOrFail($id);
+            $isParceiro = auth()->check() && auth()->user()->isBrechoParceiro();
+            return view('admin.clientes.show', compact('cliente', 'isParceiro'));
         } catch (\Exception $e) {
             Log::error('Erro em ClienteController@show: ' . $e->getMessage());
             return redirect()->route('admin.clientes.index')
@@ -252,8 +302,9 @@ class ClienteController extends Controller
     public function edit($id)
     {
         try {
-            $cliente = Cliente::clientes()->with('limite')->findOrFail($id);
-            return view('admin.clientes.edit', compact('cliente'));
+            $cliente = Cliente::clientes()->with(['limite', 'socialHandles'])->findOrFail($id);
+            $isParceiro = auth()->check() && auth()->user()->isBrechoParceiro();
+            return view('admin.clientes.edit', compact('cliente', 'isParceiro'));
         } catch (\Exception $e) {
             Log::error('Erro em ClienteController@edit: ' . $e->getMessage());
             return redirect()->route('admin.clientes.index')
@@ -277,10 +328,18 @@ class ClienteController extends Controller
 				'telefone_principal' => 'nullable|string|max:20',
 				'telefone_2' => 'nullable|string|max:20',
 				
-				// Redes Sociais (CAMPOS CORRETOS!)
+				// Redes Sociais (CAMPOS CORRETOS + MÚLTIPLOS HANDLES!)
 				'instagram' => 'nullable|string|max:255',
 				'whatsapp' => 'nullable|string|max:255',
 				'tiktok' => 'nullable|string|max:255',
+				'youtube' => 'nullable|string|max:255',
+				'social_handles' => 'nullable|array',
+				'social_handles.instagram' => 'nullable|array',
+				'social_handles.instagram.*' => 'nullable|string|max:255',
+				'social_handles.tiktok' => 'nullable|array',
+				'social_handles.tiktok.*' => 'nullable|string|max:255',
+				'social_handles.youtube' => 'nullable|array',
+				'social_handles.youtube.*' => 'nullable|string|max:255',
 				
 				// Endereço
 				'endereco' => 'nullable|string|max:500',
@@ -340,9 +399,11 @@ class ClienteController extends Controller
 			DB::beginTransaction();
 
 			$cliente = Cliente::clientes()->findOrFail($id);
+			$isParceiro = auth()->check() && auth()->user()->isBrechoParceiro();
 			
 			// Dados para atualizar
 			$updateData = $validated;
+			unset($updateData['social_handles']);
 			
 			// ✅ Tratar senha separadamente
 			if ($request->filled('password')) {
@@ -354,8 +415,43 @@ class ClienteController extends Controller
 			// ✅ Tratar checkbox bloqueado
 			$updateData['bloqueado'] = $request->has('bloqueado');
 
+			// Se a Matriz enviou o gerenciador completo de redes sociais (múltiplos handles)
+			$managedSocial = !$isParceiro && ($request->boolean('social_handles_managed') || $request->has('social_handles'));
+			if ($managedSocial) {
+				$socialInput = is_array($request->input('social_handles')) ? $request->input('social_handles') : [];
+				$instaList = UserSocialHandle::parseMultipleInput($socialInput['instagram'] ?? []);
+				$tiktokList = UserSocialHandle::parseMultipleInput($socialInput['tiktok'] ?? []);
+				$youtubeList = UserSocialHandle::parseMultipleInput($socialInput['youtube'] ?? []);
+
+				$updateData['instagram'] = $instaList[0] ?? null;
+				$updateData['tiktok'] = $tiktokList[0] ?? null;
+				$updateData['youtube'] = $youtubeList[0] ?? null;
+			} elseif ($isParceiro) {
+				// Parceiro não manipula youtube nem sobrescreve handles extras da Matriz
+				unset($updateData['youtube']);
+			}
+
 			// ✅ Executar atualização
 			$cliente->update($updateData);
+
+			if ($managedSocial) {
+				$cliente->syncSocialHandles([
+					'instagram' => $instaList,
+					'tiktok' => $tiktokList,
+					'youtube' => $youtubeList,
+				]);
+			} else {
+				// Modo legado / parceiro: preserva handles extras já existentes e garante o principal
+				if ($request->filled('instagram')) {
+					$cliente->attachSocialHandle('instagram', $request->input('instagram'), true);
+				}
+				if ($request->filled('tiktok')) {
+					$cliente->attachSocialHandle('tiktok', $request->input('tiktok'), true);
+				}
+				if (!$isParceiro && $request->filled('youtube')) {
+					$cliente->attachSocialHandle('youtube', $request->input('youtube'), true);
+				}
+			}
 
 			// Atualizar limite de crédito
 			$limiteCredito = $request->filled('limite_credito') ? (float) $request->limite_credito : 300.00;
@@ -379,6 +475,7 @@ class ClienteController extends Controller
 			}
 			
 			DB::commit();
+			$this->bumpLiveUsersCacheVersion();
 
 			return redirect()->route('admin.clientes.show', $cliente->id)
 						   ->with('success', 'Cliente atualizado com sucesso!');
@@ -399,6 +496,111 @@ class ClienteController extends Controller
 						   ->withInput();
 		}
 	}
+
+    /**
+     * Anexa rapidamente um novo handle social (Instagram, YouTube ou TikTok) ao cliente (Exclusivo Matriz).
+     */
+    public function attachSocialHandle(Request $request, $id)
+    {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Acesso exclusivo da Matriz.');
+
+        $validated = $request->validate([
+            'plataforma' => 'required|in:instagram,tiktok,youtube',
+            'username' => 'required|string|max:255',
+            'is_primary' => 'nullable|boolean',
+        ]);
+
+        $cliente = Cliente::clientes()->findOrFail($id);
+        $clean = UserSocialHandle::normalizeUsername($validated['username']);
+        if (!$clean) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'Informe um @usuário válido.'], 422);
+            }
+            return redirect()->back()->with('error', 'Informe um @usuário válido.');
+        }
+
+        $handle = $cliente->attachSocialHandle(
+            $validated['plataforma'],
+            $clean,
+            (bool) ($validated['is_primary'] ?? false)
+        );
+        $this->bumpLiveUsersCacheVersion();
+
+        $platLabel = UserSocialHandle::platformLabel($validated['plataforma']);
+
+        if ($request->expectsJson()) {
+            $cliente->refresh()->load('socialHandles');
+            return response()->json([
+                'success' => true,
+                'message' => "{$platLabel} @{$clean} anexado com sucesso!",
+                'handle' => $handle,
+                'social_handles' => $cliente->getSerializedSocialHandles(),
+            ]);
+        }
+
+        return redirect()->back()->with('success', "{$platLabel} @{$clean} anexado com sucesso!");
+    }
+
+    /**
+     * Remove um handle social específico do cliente (Exclusivo Matriz).
+     */
+    public function detachSocialHandle(Request $request, $id, $handleId)
+    {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Acesso exclusivo da Matriz.');
+
+        $cliente = Cliente::clientes()->findOrFail($id);
+        $handle = UserSocialHandle::where('user_id', $cliente->id)->where('id', $handleId)->firstOrFail();
+        $removedName = $handle->username;
+        $platLabel = UserSocialHandle::platformLabel($handle->plataforma);
+
+        $handle->delete();
+        $cliente->syncLegacySocialColumnsFromHandles();
+        $this->bumpLiveUsersCacheVersion();
+
+        if ($request->expectsJson()) {
+            $cliente->refresh()->load('socialHandles');
+            return response()->json([
+                'success' => true,
+                'message' => "{$platLabel} @{$removedName} removido.",
+                'social_handles' => $cliente->getSerializedSocialHandles(),
+            ]);
+        }
+
+        return redirect()->back()->with('success', "{$platLabel} @{$removedName} removido com sucesso!");
+    }
+
+    /**
+     * Define um handle social como principal daquela plataforma (Exclusivo Matriz).
+     */
+    public function setPrimarySocialHandle(Request $request, $id, $handleId)
+    {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Acesso exclusivo da Matriz.');
+
+        $cliente = Cliente::clientes()->findOrFail($id);
+        $handle = UserSocialHandle::where('user_id', $cliente->id)->where('id', $handleId)->firstOrFail();
+
+        $cliente->attachSocialHandle($handle->plataforma, $handle->username, true);
+        $this->bumpLiveUsersCacheVersion();
+
+        $platLabel = UserSocialHandle::platformLabel($handle->plataforma);
+
+        if ($request->expectsJson()) {
+            $cliente->refresh()->load('socialHandles');
+            return response()->json([
+                'success' => true,
+                'message' => "@{$handle->username} definido como {$platLabel} principal.",
+                'social_handles' => $cliente->getSerializedSocialHandles(),
+            ]);
+        }
+
+        return redirect()->back()->with('success', "@{$handle->username} definido como {$platLabel} principal.");
+    }
+
+    protected function bumpLiveUsersCacheVersion(): void
+    {
+        $cur = (int) Cache::get('live_chat_users_ver', 1);
+        Cache::forever('live_chat_users_ver', $cur + 1);
+    }
 
     public function destroy($id)
     {
@@ -489,18 +691,22 @@ class ClienteController extends Controller
                 });
             }
 
-            $cleanTerm = ltrim(trim($query), '@');
-            $clientes = $queryBuilder->buscar($query) // ✅ USAR SCOPE
+            $cleanTerm = trim(ltrim(trim($query), '@'));
+            $cleanTermLower = mb_strtolower($cleanTerm, 'UTF-8');
+            $clientes = $queryBuilder->with('socialHandles')
+                             ->buscar($query) // ✅ USAR SCOPE
                              ->orderByRaw("
                                 CASE
-                                    WHEN LOWER(name) = LOWER(?) OR LOWER(instagram) = LOWER(?) OR LOWER(tiktok) = LOWER(?) OR LOWER(apelido) = LOWER(?) THEN 0
-                                    WHEN LOWER(name) LIKE LOWER(?) OR LOWER(instagram) LIKE LOWER(?) OR LOWER(tiktok) LIKE LOWER(?) OR LOWER(apelido) LIKE LOWER(?) THEN 1
+                                    WHEN LOWER(name) = LOWER(?) OR LOWER(instagram) = LOWER(?) OR LOWER(tiktok) = LOWER(?) OR LOWER(youtube) = LOWER(?) OR LOWER(apelido) = LOWER(?)
+                                         OR EXISTS (SELECT 1 FROM user_social_handles ush WHERE ush.user_id = users.id AND ush.username_normalized = ?) THEN 0
+                                    WHEN LOWER(name) LIKE LOWER(?) OR LOWER(instagram) LIKE LOWER(?) OR LOWER(tiktok) LIKE LOWER(?) OR LOWER(youtube) LIKE LOWER(?) OR LOWER(apelido) LIKE LOWER(?)
+                                         OR EXISTS (SELECT 1 FROM user_social_handles ush WHERE ush.user_id = users.id AND ush.username_normalized LIKE ?) THEN 1
                                     ELSE 2
                                 END ASC,
                                 id DESC
                              ", [
-                                $cleanTerm, $cleanTerm, $cleanTerm, $cleanTerm,
-                                $cleanTerm . '%', $cleanTerm . '%', $cleanTerm . '%', $cleanTerm . '%'
+                                $cleanTerm, $cleanTerm, $cleanTerm, $cleanTerm, $cleanTerm, $cleanTermLower,
+                                $cleanTerm . '%', $cleanTerm . '%', $cleanTerm . '%', $cleanTerm . '%', $cleanTerm . '%', $cleanTermLower . '%'
                              ])
                              ->limit(20)
                              ->get([
@@ -509,7 +715,8 @@ class ClienteController extends Controller
                                 'email', 
                                 'apelido',
                                 'instagram', 
-                                'tiktok', 
+                                'tiktok',
+                                'youtube',
                                 'whatsapp',
                                 'phone',
                                 'telefone_principal',
@@ -527,6 +734,21 @@ class ClienteController extends Controller
                 $phoneVal = $c->whatsapp ?: ($c->phone ?: ($c->telefone_principal ?: ''));
                 $c->phone = $phoneVal;
                 $c->has_phone = !empty($phoneVal);
+
+                $byPlat = $c->getHandlesByPlatform();
+                $c->instagrams = $byPlat['instagram'];
+                $c->tiktoks = $byPlat['tiktok'];
+                $c->youtubes = $byPlat['youtube'];
+                $c->social_handles_list = $c->getSerializedSocialHandles();
+                if (empty($c->instagram) && !empty($byPlat['instagram'][0])) {
+                    $c->instagram = $byPlat['instagram'][0];
+                }
+                if (empty($c->tiktok) && !empty($byPlat['tiktok'][0])) {
+                    $c->tiktok = $byPlat['tiktok'][0];
+                }
+                if (empty($c->youtube) && !empty($byPlat['youtube'][0])) {
+                    $c->youtube = $byPlat['youtube'][0];
+                }
 
                 if ($isParceiro && $isColaborativa) {
                     $vinculado = DB::table('brecho_clientes')
@@ -627,11 +849,20 @@ class ClienteController extends Controller
 
             $candidates = User::where('role', 'client')
                 ->where(function ($q) use ($query, $cleanPhone) {
+                    $cleanHandle = trim(ltrim($query, '@'));
                     $q->where('name', 'like', "%{$query}%")
                       ->orWhere('nome_cliente', 'like', "%{$query}%")
                       ->orWhere('apelido', 'like', "%{$query}%")
-                      ->orWhere('instagram', 'like', "%{$query}%")
+                      ->orWhere('instagram', 'like', "%{$cleanHandle}%")
+                      ->orWhere('tiktok', 'like', "%{$cleanHandle}%")
+                      ->orWhere('youtube', 'like', "%{$cleanHandle}%")
                       ->orWhere('cpf', 'like', "%{$query}%");
+
+                    if (User::hasSocialHandlesTable()) {
+                        $q->orWhereHas('socialHandles', function ($h) use ($cleanHandle) {
+                            $h->where('username_normalized', 'like', '%' . mb_strtolower($cleanHandle, 'UTF-8') . '%');
+                        });
+                    }
 
                     if (!empty($cleanPhone) && strlen($cleanPhone) >= 4) {
                         $q->orWhere('whatsapp', 'like', "%{$cleanPhone}%")

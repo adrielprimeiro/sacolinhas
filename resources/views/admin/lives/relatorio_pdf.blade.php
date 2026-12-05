@@ -306,7 +306,7 @@
                     @if(isset($msgsParceiro) && $msgsParceiro > 0)
                         MM: {{ $msgsMinhaMania }} | @{{ $topHostAccount ?: 'Parceiro' }}: {{ $msgsParceiro }}
                     @else
-                        IG: {{ $msgsInsta }} | TT: {{ $msgsTiktok }}
+                        IG: {{ $msgsInsta }} | TT: {{ $msgsTiktok }}@if(isset($msgsYoutube) && $msgsYoutube > 0) | YT: {{ $msgsYoutube }}@endif
                     @endif
                 </div>
             </td>
@@ -339,16 +339,24 @@
                     </td>
                     <td>
                         <div class="client-social">
-                            @if(!empty($cliente['instagram']))
-                                <span>IG: @{{ $cliente['instagram'] }}</span><br>
+                            @php
+                                $igList = !empty($cliente['instagrams']) ? $cliente['instagrams'] : (!empty($cliente['instagram']) ? [$cliente['instagram']] : []);
+                                $ytList = !empty($cliente['youtubes']) ? $cliente['youtubes'] : (!empty($cliente['youtube']) ? [$cliente['youtube']] : []);
+                                $ttList = !empty($cliente['tiktoks']) ? $cliente['tiktoks'] : (!empty($cliente['tiktok']) ? [$cliente['tiktok']] : []);
+                            @endphp
+                            @if(!empty($igList))
+                                <span>IG: {{ implode(', ', array_map(fn($h) => '@' . ltrim($h, '@'), $igList)) }}</span><br>
                             @endif
-                            @if(!empty($cliente['tiktok']))
-                                <span>TT: @{{ $cliente['tiktok'] }}</span><br>
+                            @if(!empty($ytList))
+                                <span>YT: {{ implode(', ', array_map(fn($h) => '@' . ltrim($h, '@'), $ytList)) }}</span><br>
+                            @endif
+                            @if(!empty($ttList))
+                                <span>TT: {{ implode(', ', array_map(fn($h) => '@' . ltrim($h, '@'), $ttList)) }}</span><br>
                             @endif
                             @if(!empty($cliente['whatsapp']))
                                 <span class="font-bold" style="color: #047857;">Zap: {{ $cliente['whatsapp'] }}</span>
                             @endif
-                            @if(empty($cliente['instagram']) && empty($cliente['tiktok']) && empty($cliente['whatsapp']))
+                            @if(empty($igList) && empty($ytList) && empty($ttList) && empty($cliente['whatsapp']))
                                 <span style="color: #94a3b8;">Não informado</span>
                             @endif
                         </div>

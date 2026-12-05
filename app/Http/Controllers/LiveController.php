@@ -260,7 +260,7 @@ class LiveController extends Controller
                 $clientesSemTelefone[] = [
                     'id' => $user->id,
                     'name' => $user->name,
-                    'username' => $user->instagram ?: ($user->tiktok ?: $user->apelido)
+                    'username' => $user->instagram ?: ($user->tiktok ?: ($user->youtube ?: $user->apelido))
                 ];
                 Log::warning('Sem telefone para envio WhatsApp', [
                     'live_id' => $liveId,
@@ -708,8 +708,10 @@ class LiveController extends Controller
 			$words = array_filter(explode(' ', $cleanWithoutAt), fn($w) => mb_strlen(trim($w)) >= 2);
 
 			$users = $usersQuery
+				->with('socialHandles')
 				->where(function($q) use ($rawQuery, $cleanWithoutAt, $onlyDigits, $words) {
 					$searchTerm = "%{$rawQuery}%";
+					$cleanLower = mb_strtolower($cleanWithoutAt, 'UTF-8');
 					
 					// Dados pessoais
 					$q->where('name', 'LIKE', $searchTerm)
@@ -717,7 +719,8 @@ class LiveController extends Controller
 					  ->orWhere('email', 'LIKE', $searchTerm)
 					  ->orWhere('apelido', 'LIKE', $searchTerm)
 					  ->orWhere('instagram', 'LIKE', $searchTerm)
-					  ->orWhere('tiktok', 'LIKE', $searchTerm);
+					  ->orWhere('tiktok', 'LIKE', $searchTerm)
+					  ->orWhere('youtube', 'LIKE', $searchTerm);
 					  
 					if ($cleanWithoutAt !== $rawQuery) {
 						$cleanTerm = "%{$cleanWithoutAt}%";
@@ -725,7 +728,14 @@ class LiveController extends Controller
 						  ->orWhere('nome_cliente', 'LIKE', $cleanTerm)
 						  ->orWhere('apelido', 'LIKE', $cleanTerm)
 						  ->orWhere('instagram', 'LIKE', $cleanTerm)
-						  ->orWhere('tiktok', 'LIKE', $cleanTerm);
+						  ->orWhere('tiktok', 'LIKE', $cleanTerm)
+						  ->orWhere('youtube', 'LIKE', $cleanTerm);
+					}
+
+					if (User::hasSocialHandlesTable() && !empty($cleanLower)) {
+						$q->orWhereHas('socialHandles', function ($h) use ($cleanLower) {
+							$h->where('username_normalized', 'LIKE', "%{$cleanLower}%");
+						});
 					}
 					
 					if (!empty($onlyDigits)) {
@@ -779,6 +789,8 @@ class LiveController extends Controller
 					// ✅ CAMPOS NOVOS
 					'instagram' => $user->instagram,
 					'tiktok' => $user->tiktok,
+					'youtube' => $user->youtube,
+					'social_handles' => $user->getSerializedSocialHandles(),
 					'whatsapp' => $user->whatsapp,
 					
 					// ✅ CAMPOS ANTIGOS (para compatibilidade)
@@ -817,6 +829,7 @@ class LiveController extends Controller
                 'whatsapp' => 'nullable|string',
                 'instagram' => 'nullable|string',
                 'tiktok' => 'nullable|string',
+                'youtube' => 'nullable|string',
                 'apelido' => 'nullable|string',
             ]);
 
@@ -836,8 +849,9 @@ class LiveController extends Controller
                 'email' => $email,
                 'phone' => $cleanPhone,
                 'whatsapp' => $cleanPhone,
-                'instagram' => $request->input('instagram') ? trim($request->input('instagram')) : null,
-                'tiktok' => $request->input('tiktok') ? trim($request->input('tiktok')) : null,
+                'instagram' => $request->input('instagram') ? trim(ltrim($request->input('instagram'), '@')) : null,
+                'tiktok' => $request->input('tiktok') ? trim(ltrim($request->input('tiktok'), '@')) : null,
+                'youtube' => $request->input('youtube') ? trim(ltrim($request->input('youtube'), '@')) : null,
                 'apelido' => $request->input('apelido') ? trim($request->input('apelido')) : null,
                 'role' => 'client',
                 'password' => bcrypt('temp123'),
@@ -1085,7 +1099,7 @@ class LiveController extends Controller
 				$clientesSemTelefone[] = [
 					'id'       => $user->id,
 					'name'     => $user->name,
-					'username' => $user->instagram ?: ($user->tiktok ?: $user->apelido),
+					'username' => $user->instagram ?: ($user->tiktok ?: ($user->youtube ?: $user->apelido)),
 				];
 				DB::table('whatsapp_messages')->insert([
 					'user_id'           => $clienteId,

@@ -42,39 +42,149 @@
                        placeholder="Ex: João Silva"
                        class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none @error('name') border-red-500 @enderror">
                 <p class="text-[10px] text-gray-400 mt-1">
-                    <i class="fas fa-info-circle"></i> Se deixado em branco, usaremos o usuário do Instagram ou TikTok como nome.
+                    <i class="fas fa-info-circle"></i>
+                    @if(empty($isParceiro))
+                        Se deixado em branco, usaremos o usuário do Instagram, YouTube ou TikTok como nome.
+                    @else
+                        Se deixado em branco, usaremos o usuário do Instagram ou TikTok como nome.
+                    @endif
                 </p>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {{-- Instagram --}}
-                <div>
-                    <label for="instagram" class="block text-xs font-bold text-gray-500 uppercase mb-1">
-                        <i class="fab fa-instagram text-pink-500 mr-1"></i> Instagram
-                    </label>
-                    <div class="flex">
-                        <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
-                        <input type="text" name="instagram" id="instagram" value="{{ old('instagram') }}"
-                               placeholder="usuario"
-                               class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
-                    </div>
-                    <p class="text-[10px] text-gray-400 mt-1">Apenas o nome de usuário (ex: maria_silva)</p>
-                </div>
+            @if(empty($isParceiro))
+                @php
+                    $oldSoc = old('social_handles', []);
+                    $createIg = is_array($oldSoc['instagram'] ?? null) ? array_values($oldSoc['instagram']) : (old('instagram') ? [old('instagram')] : ['']);
+                    $createYt = is_array($oldSoc['youtube'] ?? null) ? array_values($oldSoc['youtube']) : (old('youtube') ? [old('youtube')] : ['']);
+                    $createTt = is_array($oldSoc['tiktok'] ?? null) ? array_values($oldSoc['tiktok']) : (old('tiktok') ? [old('tiktok')] : ['']);
+                @endphp
+                <div class="space-y-3"
+                     x-data="{
+                        handles: {
+                            instagram: @js($createIg),
+                            youtube: @js($createYt),
+                            tiktok: @js($createTt)
+                        },
+                        add(p) { this.handles[p].push(''); },
+                        remove(p, i) { if (this.handles[p].length <= 1) this.handles[p][0] = ''; else this.handles[p].splice(i, 1); }
+                     }">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {{-- Instagram(s) --}}
+                        <div class="bg-pink-50/40 border border-pink-200 rounded-xl p-3 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <label class="block text-xs font-bold text-pink-900 uppercase">
+                                    <i class="fab fa-instagram text-pink-600 mr-1"></i> Instagram(s)
+                                </label>
+                                <button type="button" @click="add('instagram')"
+                                        class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-pink-600 hover:bg-pink-700 text-white transition cursor-pointer">
+                                    <i class="fas fa-plus"></i> Outro IG
+                                </button>
+                            </div>
+                            <template x-for="(val, idx) in handles.instagram" :key="'cig-' + idx">
+                                <div class="flex items-center gap-1">
+                                    <div class="flex flex-1">
+                                        <span class="inline-flex items-center px-2.5 rounded-l-lg border border-r-0 border-pink-200 bg-white text-pink-700 font-bold text-xs">@</span>
+                                        <input type="text" name="social_handles[instagram][]" x-model="handles.instagram[idx]"
+                                               @input="handles.instagram[idx] = handles.instagram[idx].replace(/^@+/, ''); updateClientPreview()"
+                                               placeholder="maria_silva"
+                                               class="social-preview-input w-full border border-pink-200 bg-white text-gray-900 rounded-r-lg px-2.5 py-2 text-sm focus:ring-2 focus:ring-pink-300 focus:outline-none">
+                                    </div>
+                                    <button type="button" x-show="handles.instagram.length > 1" @click="remove('instagram', idx); updateClientPreview()"
+                                            class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-gray-200 text-gray-600 hover:text-red-700 flex items-center justify-center cursor-pointer">
+                                        <i class="fas fa-times text-xs"></i>
+                                    </button>
+                                </div>
+                            </template>
+                        </div>
 
-                {{-- TikTok --}}
-                <div>
-                    <label for="tiktok" class="block text-xs font-bold text-gray-500 uppercase mb-1">
-                        <i class="fab fa-tiktok text-black mr-1"></i> TikTok
-                    </label>
-                    <div class="flex">
-                        <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
-                        <input type="text" name="tiktok" id="tiktok" value="{{ old('tiktok') }}"
-                               placeholder="usuario"
-                               class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                        {{-- YouTube(s) --}}
+                        <div class="bg-red-50/40 border border-red-200 rounded-xl p-3 space-y-2">
+                            <div class="flex items-center justify-between">
+                                <label class="block text-xs font-bold text-red-900 uppercase">
+                                    <i class="fab fa-youtube text-red-600 mr-1"></i> YouTube
+                                </label>
+                                <button type="button" @click="add('youtube')"
+                                        class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-red-600 hover:bg-red-700 text-white transition cursor-pointer">
+                                    <i class="fas fa-plus"></i> Outro YT
+                                </button>
+                            </div>
+                            <template x-for="(val, idx) in handles.youtube" :key="'cyt-' + idx">
+                                <div class="flex items-center gap-1">
+                                    <div class="flex flex-1">
+                                        <span class="inline-flex items-center px-2.5 rounded-l-lg border border-r-0 border-red-200 bg-white text-red-700 font-bold text-xs">@</span>
+                                        <input type="text" name="social_handles[youtube][]" x-model="handles.youtube[idx]"
+                                               @input="handles.youtube[idx] = handles.youtube[idx].replace(/^@+/, ''); updateClientPreview()"
+                                               placeholder="canal_youtube"
+                                               class="social-preview-input w-full border border-red-200 bg-white text-gray-900 rounded-r-lg px-2.5 py-2 text-sm focus:ring-2 focus:ring-red-300 focus:outline-none">
+                                    </div>
+                                    <button type="button" x-show="handles.youtube.length > 1" @click="remove('youtube', idx); updateClientPreview()"
+                                            class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-gray-200 text-gray-600 hover:text-red-700 flex items-center justify-center cursor-pointer">
+                                        <i class="fas fa-times text-xs"></i>
+                                    </button>
+                                </div>
+                            </template>
+                        </div>
                     </div>
-                    <p class="text-[10px] text-gray-400 mt-1">Apenas o nome de usuário (ex: maria_silva)</p>
+
+                    {{-- TikTok(s) --}}
+                    <div class="bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <label class="block text-xs font-bold text-gray-800 uppercase">
+                                <i class="fab fa-tiktok text-gray-900 mr-1"></i> TikTok
+                            </label>
+                            <button type="button" @click="add('tiktok')"
+                                    class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-gray-900 hover:bg-black text-white transition cursor-pointer">
+                                <i class="fas fa-plus"></i> Outro TikTok
+                            </button>
+                        </div>
+                        <template x-for="(val, idx) in handles.tiktok" :key="'ctt-' + idx">
+                            <div class="flex items-center gap-1">
+                                <div class="flex flex-1">
+                                    <span class="inline-flex items-center px-2.5 rounded-l-lg border border-r-0 border-gray-300 bg-white text-gray-700 font-bold text-xs">@</span>
+                                    <input type="text" name="social_handles[tiktok][]" x-model="handles.tiktok[idx]"
+                                           @input="handles.tiktok[idx] = handles.tiktok[idx].replace(/^@+/, ''); updateClientPreview()"
+                                           placeholder="usuario_tiktok"
+                                           class="social-preview-input w-full border border-gray-300 bg-white text-gray-900 rounded-r-lg px-2.5 py-2 text-sm focus:ring-2 focus:ring-gray-400 focus:outline-none">
+                                </div>
+                                <button type="button" x-show="handles.tiktok.length > 1" @click="remove('tiktok', idx); updateClientPreview()"
+                                        class="w-8 h-8 rounded-lg bg-white hover:bg-red-100 border border-gray-200 text-gray-600 hover:text-red-700 flex items-center justify-center cursor-pointer">
+                                    <i class="fas fa-times text-xs"></i>
+                                </button>
+                            </div>
+                        </template>
+                    </div>
                 </div>
-            </div>
+            @else
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {{-- Instagram --}}
+                    <div>
+                        <label for="instagram" class="block text-xs font-bold text-gray-500 uppercase mb-1">
+                            <i class="fab fa-instagram text-pink-500 mr-1"></i> Instagram
+                        </label>
+                        <div class="flex">
+                            <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
+                            <input type="text" name="instagram" id="instagram" value="{{ old('instagram') }}"
+                                   placeholder="usuario"
+                                   class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-1">Apenas o nome de usuário (ex: maria_silva)</p>
+                    </div>
+
+                    {{-- TikTok --}}
+                    <div>
+                        <label for="tiktok" class="block text-xs font-bold text-gray-500 uppercase mb-1">
+                            <i class="fab fa-tiktok text-black mr-1"></i> TikTok
+                        </label>
+                        <div class="flex">
+                            <span class="inline-flex items-center px-3 rounded-l-lg border border-r-0 border-gray-200 bg-gray-50 text-gray-500 text-sm">@</span>
+                            <input type="text" name="tiktok" id="tiktok" value="{{ old('tiktok') }}"
+                                   placeholder="usuario"
+                                   class="w-full border border-gray-200 rounded-r-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-300 focus:outline-none">
+                        </div>
+                        <p class="text-[10px] text-gray-400 mt-1">Apenas o nome de usuário (ex: maria_silva)</p>
+                    </div>
+                </div>
+            @endif
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {{-- Telefone / WhatsApp --}}
@@ -132,45 +242,45 @@
 </div>
 
 <script>
-    document.addEventListener('DOMContentLoaded', function () {
+    function updateClientPreview() {
         const inputName = document.getElementById('name');
-        const inputInsta = document.getElementById('instagram');
-        const inputTiktok = document.getElementById('tiktok');
         const previewBox = document.getElementById('preview-box');
         const previewNome = document.getElementById('preview-nome');
         const previewEmail = document.getElementById('preview-email');
+        if (!inputName || !previewBox) return;
 
-        function updatePreview() {
-            const nameVal = inputName.value.trim();
-            const instaVal = inputInsta.value.trim();
-            const tiktokVal = inputTiktok.value.trim();
-
-            let finalName = '';
-            
-            if (nameVal) {
-                finalName = nameVal;
-            } else if (instaVal) {
-                finalName = instaVal;
-            } else if (tiktokVal) {
-                finalName = tiktokVal;
+        const nameVal = inputName.value.trim();
+        const firstVal = (selector) => {
+            const nodes = document.querySelectorAll(selector);
+            for (const n of nodes) {
+                const v = (n.value || '').replace(/^@+/, '').trim();
+                if (v) return v;
             }
+            return '';
+        };
 
-            if (finalName) {
-                const safeEmailName = finalName.toLowerCase().replace(/[^a-z0-9]/g, '');
-                previewNome.textContent = finalName;
-                previewEmail.textContent = safeEmailName ? `${safeEmailName}@mania.com` : '—';
-                previewBox.classList.remove('hidden');
-            } else {
-                previewBox.classList.add('hidden');
-            }
+        const instaVal = firstVal('input[name="social_handles[instagram][]"], #instagram');
+        const ytVal = firstVal('input[name="social_handles[youtube][]"]');
+        const tiktokVal = firstVal('input[name="social_handles[tiktok][]"], #tiktok');
+
+        const finalName = nameVal || instaVal || ytVal || tiktokVal;
+
+        if (finalName) {
+            const safeEmailName = finalName.toLowerCase().replace(/[^a-z0-9]/g, '');
+            previewNome.textContent = finalName;
+            previewEmail.textContent = safeEmailName ? `${safeEmailName}@mania.com` : '—';
+            previewBox.classList.remove('hidden');
+        } else {
+            previewBox.classList.add('hidden');
         }
+    }
 
-        [inputName, inputInsta, inputTiktok].forEach(el => {
-            el.addEventListener('input', updatePreview);
+    document.addEventListener('DOMContentLoaded', function () {
+        ['#name', '#instagram', '#tiktok'].forEach(sel => {
+            const el = document.querySelector(sel);
+            if (el) el.addEventListener('input', updateClientPreview);
         });
-
-        // Executar prévia inicial caso haja valores preenchidos (ex: com old_input)
-        updatePreview();
+        updateClientPreview();
     });
 </script>
 @endsection

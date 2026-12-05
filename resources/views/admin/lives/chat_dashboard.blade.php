@@ -329,9 +329,27 @@
             <button onclick="closeLinkModal()" class="text-gray-400 hover:text-gray-600 text-xl font-bold">&times;</button>
         </div>
         
-        <p class="text-xs text-gray-500 mb-4 leading-relaxed">
-            Associe o username <strong id="modal-display-username" class="text-indigo-600">@usuario</strong> da plataforma <strong id="modal-display-platform" class="text-gray-800">plataforma</strong> a um cliente cadastrado no sistema para salvar os pedidos dele na sacolinha dele.
+        <p class="text-xs text-gray-600 mb-3 leading-relaxed">
+            Anexe o username <strong id="modal-display-username" class="text-indigo-700">@usuario</strong> (<strong id="modal-display-platform" class="text-gray-900">INSTAGRAM</strong>) a uma cliente cadastrada.
         </p>
+
+        <!-- Seletor de Plataforma -->
+        <div class="mb-3">
+            <div class="grid grid-cols-3 gap-2">
+                <button type="button" id="link-plat-btn-instagram" onclick="setLinkModalPlatform('instagram')" class="px-2 py-1.5 rounded-lg text-xs font-extrabold border transition cursor-pointer flex items-center justify-center gap-1" style="background-color: #db2777; color: #ffffff; border-color: #be185d;">
+                    <i class="fab fa-instagram"></i> Instagram
+                </button>
+                <button type="button" id="link-plat-btn-youtube" onclick="setLinkModalPlatform('youtube')" class="px-2 py-1.5 rounded-lg text-xs font-extrabold border transition cursor-pointer flex items-center justify-center gap-1" style="background-color: #f3f4f6; color: #374151; border-color: #d1d5db;">
+                    <i class="fab fa-youtube"></i> YouTube
+                </button>
+                <button type="button" id="link-plat-btn-tiktok" onclick="setLinkModalPlatform('tiktok')" class="px-2 py-1.5 rounded-lg text-xs font-extrabold border transition cursor-pointer flex items-center justify-center gap-1" style="background-color: #f3f4f6; color: #374151; border-color: #d1d5db;">
+                    <i class="fab fa-tiktok"></i> TikTok
+                </button>
+            </div>
+            <p class="text-[10.5px] font-semibold mt-1.5 px-2.5 py-1 rounded-lg" style="background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe;">
+                <i class="fas fa-layer-group mr-1"></i> Adiciona este @ sem apagar outros @s já salvos na cliente.
+            </p>
+        </div>
         
         <input type="hidden" id="modal-input-username">
         <input type="hidden" id="modal-input-platform">
@@ -562,29 +580,40 @@
             <div>
                 <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">Nome Completo</label>
                 <input type="text" id="quick-client-name" placeholder="Ex: Maria Eduarda Silva" style="width: 100%; padding: 8px 12px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 10px; outline: none; box-sizing: border-box;">
-                <p style="color: #64748b !important; font-size: 10.5px; margin: 4px 0 0 0;">Se vazio, usará o @ do Instagram/TikTok.</p>
+                <p style="color: #64748b !important; font-size: 10.5px; margin: 4px 0 0 0;">Se vazio, usará o @ do Instagram, YouTube ou TikTok.</p>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
                 <div>
                     <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">
-                        <i class="fab fa-instagram" style="color: #e1306c; margin-right: 2px;"></i> Instagram
+                        <i class="fab fa-instagram" style="color: #e1306c; margin-right: 2px;"></i> Instagram(s)
                     </label>
                     <div style="display: flex;">
                         <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #e2e8f0; border: 1.5px solid #cbd5e1; border-right: none; border-radius: 10px 0 0 10px; color: #475569; font-size: 12px; font-weight: 800;">@</span>
-                        <input type="text" id="quick-client-instagram" placeholder="usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
+                        <input type="text" id="quick-client-instagram" placeholder="ig1, ig2" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
                     </div>
                 </div>
 
                 <div>
                     <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">
-                        <i class="fab fa-tiktok" style="color: #000000; margin-right: 2px;"></i> TikTok
+                        <i class="fab fa-youtube" style="color: #dc2626; margin-right: 2px;"></i> YouTube
                     </label>
                     <div style="display: flex;">
-                        <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #e2e8f0; border: 1.5px solid #cbd5e1; border-right: none; border-radius: 10px 0 0 10px; color: #475569; font-size: 12px; font-weight: 800;">@</span>
-                        <input type="text" id="quick-client-tiktok" placeholder="usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
+                        <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #fee2e2; border: 1.5px solid #fca5a5; border-right: none; border-radius: 10px 0 0 10px; color: #991b1b; font-size: 12px; font-weight: 800;">@</span>
+                        <input type="text" id="quick-client-youtube" placeholder="canal / usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
                     </div>
                 </div>
+            </div>
+
+            <div>
+                <label style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #1e293b !important; margin-bottom: 4px;">
+                    <i class="fab fa-tiktok" style="color: #000000; margin-right: 2px;"></i> TikTok
+                </label>
+                <div style="display: flex;">
+                    <span style="display: inline-flex; align-items: center; padding: 0 10px; background-color: #e2e8f0; border: 1.5px solid #cbd5e1; border-right: none; border-radius: 10px 0 0 10px; color: #475569; font-size: 12px; font-weight: 800;">@</span>
+                    <input type="text" id="quick-client-tiktok" placeholder="usuario" style="width: 100%; padding: 8px 10px; font-size: 13px; font-weight: 700; color: #0f172a !important; background-color: #f8fafc !important; border: 1.5px solid #cbd5e1 !important; border-radius: 0 10px 10px 0; outline: none; box-sizing: border-box;">
+                </div>
+                <p style="color: #64748b !important; font-size: 10px; margin: 3px 0 0 0;">Dica: pode separar vários @s da mesma rede por vírgula.</p>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
@@ -1154,7 +1183,10 @@
         let html = '';
         messages.forEach(msg => {
             const isTikTok = msg.plataforma === 'tiktok';
-            const icon = isTikTok ? '<i class="fab fa-tiktok text-pink-500"></i>' : '<i class="fab fa-instagram text-purple-500"></i>';
+            const isYouTube = msg.plataforma === 'youtube';
+            const icon = isYouTube
+                ? '<i class="fab fa-youtube text-red-500"></i>'
+                : (isTikTok ? '<i class="fab fa-tiktok text-pink-500"></i>' : '<i class="fab fa-instagram text-purple-500"></i>');
             const time = new Date(msg.created_at).toLocaleTimeString();
             const cleanUser = msg.username || 'usuario';
             const initials = cleanUser.slice(0, 2).toUpperCase();
@@ -1279,7 +1311,10 @@
         let html = '';
         displayUsers.forEach(u => {
             const isTikTok = u.plataforma === 'tiktok';
-            const icon = isTikTok ? '<i class="fab fa-tiktok text-pink-500 text-xs"></i>' : '<i class="fab fa-instagram text-purple-500 text-xs"></i>';
+            const isYouTube = u.plataforma === 'youtube';
+            const icon = isYouTube
+                ? '<i class="fab fa-youtube text-red-600 text-xs"></i>'
+                : (isTikTok ? '<i class="fab fa-tiktok text-pink-500 text-xs"></i>' : '<i class="fab fa-instagram text-purple-500 text-xs"></i>');
             const initials = u.username.slice(0,2).toUpperCase();
             const cleanOnlineUser = u.username || 'usuario';
             const illustratedOnlineAvatar = `https://api.dicebear.com/7.x/lorelei/svg?seed=${encodeURIComponent(cleanOnlineUser)}&backgroundColor=b6e3f4,c0aede,d1d4f9,ffd5dc,ffdfbf`;
@@ -1389,7 +1424,7 @@
                         </span>
                     `;
                     actionBtn = `
-                        <button onclick="openLinkModal('${escapeHtml(qItem.username)}', 'instagram')" class="bg-amber-500 hover:bg-amber-600 text-white font-bold px-3 py-1 rounded-lg text-xs transition duration-150 shadow-sm">
+                        <button onclick="openLinkModal('${escapeHtml(qItem.username)}', '')" class="bg-amber-500 hover:bg-amber-600 text-white font-bold px-3 py-1 rounded-lg text-xs transition duration-150 shadow-sm">
                             <i class="fas fa-link mr-1"></i> Vincular
                         </button>
                     `;
@@ -1492,12 +1527,58 @@
         .catch(err => console.error(err));
     }
 
+    function setLinkModalPlatform(platform) {
+        const normalized = ['instagram', 'tiktok', 'youtube'].includes(String(platform || '').toLowerCase())
+            ? String(platform).toLowerCase()
+            : 'instagram';
+        const inputEl = document.getElementById("modal-input-platform");
+        const displayEl = document.getElementById("modal-display-platform");
+        if (inputEl) inputEl.value = normalized;
+        if (displayEl) displayEl.textContent = normalized.toUpperCase();
+
+        const styles = {
+            instagram: { bg: '#db2777', color: '#ffffff', border: '#be185d' },
+            youtube:   { bg: '#dc2626', color: '#ffffff', border: '#b91c1c' },
+            tiktok:    { bg: '#111827', color: '#ffffff', border: '#000000' }
+        };
+        const inactive = { bg: '#f3f4f6', color: '#374151', border: '#d1d5db' };
+
+        ['instagram', 'youtube', 'tiktok'].forEach(p => {
+            const btn = document.getElementById(`link-plat-btn-${p}`);
+            if (!btn) return;
+            const st = (p === normalized) ? styles[p] : inactive;
+            btn.style.backgroundColor = st.bg;
+            btn.style.color = st.color;
+            btn.style.borderColor = st.border;
+        });
+    }
+
     // Controladores do Modal de Vincular Usuário
     function openLinkModal(username, platform) {
-        document.getElementById("modal-display-username").textContent = `@${username}`;
-        document.getElementById("modal-display-platform").textContent = platform.toUpperCase();
-        document.getElementById("modal-input-username").value = username;
-        document.getElementById("modal-input-platform").value = platform;
+        const cleanUser = String(username || '').replace(/^@/, '').trim();
+        let resolvedPlatform = (platform && ['instagram', 'tiktok', 'youtube'].includes(String(platform).toLowerCase()))
+            ? String(platform).toLowerCase()
+            : '';
+
+        if (!resolvedPlatform && cleanUser) {
+            const lowerU = cleanUser.toLowerCase();
+            if (typeof onlineUsersByUsername === 'object' && onlineUsersByUsername[lowerU]?.plataforma) {
+                resolvedPlatform = onlineUsersByUsername[lowerU].plataforma;
+            } else if (Array.isArray(allLiveMessages)) {
+                for (let i = allLiveMessages.length - 1; i >= 0; i--) {
+                    const m = allLiveMessages[i];
+                    if (m && m.username && String(m.username).replace(/^@/, '').trim().toLowerCase() === lowerU && m.plataforma) {
+                        resolvedPlatform = m.plataforma;
+                        break;
+                    }
+                }
+            }
+        }
+        resolvedPlatform = resolvedPlatform || 'instagram';
+
+        document.getElementById("modal-display-username").textContent = `@${cleanUser}`;
+        document.getElementById("modal-input-username").value = cleanUser;
+        setLinkModalPlatform(resolvedPlatform);
         document.getElementById("modal-search-input").value = "";
         document.getElementById("modal-search-results").innerHTML = `<p class="text-xs text-gray-400 text-center py-4">Comece a digitar para pesquisar clientes.</p>`;
         
@@ -1663,7 +1744,10 @@
 
         pendingPhoneClients.forEach(client => {
             const isTikTok = client.platform === 'tiktok';
-            const icon = isTikTok ? '<i class="fab fa-tiktok" style="color: #22d3ee !important;"></i>' : '<i class="fab fa-instagram" style="color: #f472b6 !important;"></i>';
+            const isYouTube = client.platform === 'youtube';
+            const icon = isYouTube
+                ? '<i class="fab fa-youtube" style="color: #f87171 !important;"></i>'
+                : (isTikTok ? '<i class="fab fa-tiktok" style="color: #22d3ee !important;"></i>' : '<i class="fab fa-instagram" style="color: #f472b6 !important;"></i>');
             const cleanUser = escapeHtml(client.username);
             const safeUser = cleanUser.replace(/'/g, "\\'");
 
@@ -1871,14 +1955,24 @@
                 if (data.success && data.data.length > 0) {
                     let html = '';
                     data.data.forEach(user => {
+                        const instas = Array.isArray(user.instagrams) && user.instagrams.length ? user.instagrams : (user.instagram ? [user.instagram] : []);
+                        const yts = Array.isArray(user.youtubes) && user.youtubes.length ? user.youtubes : (user.youtube ? [user.youtube] : []);
+                        const tts = Array.isArray(user.tiktoks) && user.tiktoks.length ? user.tiktoks : (user.tiktok ? [user.tiktok] : []);
+                        const socialTags = [
+                            ...instas.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold" style="background-color:#fce7f3; color:#9d174d;"><i class="fab fa-instagram text-[8.5px]"></i> @${escapeHtml(h)}</span>`),
+                            ...yts.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold" style="background-color:#fee2e2; color:#991b1b;"><i class="fab fa-youtube text-[8.5px]"></i> @${escapeHtml(h)}</span>`),
+                            ...tts.map(h => `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold" style="background-color:#e2e8f0; color:#0f172a;"><i class="fab fa-tiktok text-[8.5px]"></i> @${escapeHtml(h)}</span>`),
+                        ].join('');
+
                         html += `
-                            <div onclick="linkUserToProfile('${user.id}')" class="p-2.5 rounded-lg border border-gray-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 transition duration-150 cursor-pointer flex justify-between items-center">
-                                <div>
-                                    <h4 class="font-bold text-xs text-gray-800">${escapeHtml(user.name)}</h4>
-                                    <span class="text-[10px] text-gray-500">${user.whatsapp ? 'WhatsApp: ' + escapeHtml(user.whatsapp) : 'Sem número'}</span>
-                                    ${user.apelido ? `<span class="text-[10px] text-indigo-600 block">Apelido: ${escapeHtml(user.apelido)}</span>` : ''}
+                            <div onclick="linkUserToProfile('${user.id}')" class="p-2.5 rounded-lg border border-gray-200 bg-white hover:bg-indigo-50 hover:border-indigo-300 transition duration-150 cursor-pointer flex justify-between items-center gap-2">
+                                <div class="min-w-0">
+                                    <h4 class="font-bold text-xs text-gray-800 truncate">${escapeHtml(user.name)}</h4>
+                                    <span class="text-[10px] text-gray-500 block">${user.whatsapp ? 'WhatsApp: ' + escapeHtml(user.whatsapp) : 'Sem número'}</span>
+                                    ${socialTags ? `<div class="flex flex-wrap gap-1 mt-1">${socialTags}</div>` : ''}
+                                    ${user.apelido ? `<span class="text-[10px] text-indigo-600 block mt-0.5">Apelido: ${escapeHtml(user.apelido)}</span>` : ''}
                                 </div>
-                                <i class="fas fa-plus text-indigo-500 text-xs"></i>
+                                <i class="fas fa-plus text-indigo-500 text-xs shrink-0"></i>
                             </div>
                         `;
                     });
@@ -1910,14 +2004,18 @@
                     currentAvulsoFocus = -1; // Reset focus na nova busca
                     let html = '';
                     data.data.forEach(user => {
-                        const identifier = user.instagram || user.tiktok || user.whatsapp || user.id;
+                        const instas = Array.isArray(user.instagrams) && user.instagrams.length ? user.instagrams : (user.instagram ? [user.instagram] : []);
+                        const yts = Array.isArray(user.youtubes) && user.youtubes.length ? user.youtubes : (user.youtube ? [user.youtube] : []);
+                        const tts = Array.isArray(user.tiktoks) && user.tiktoks.length ? user.tiktoks : (user.tiktok ? [user.tiktok] : []);
+                        const primarySocial = instas[0] || yts[0] || tts[0] || '';
                         html += `
-                            <div onclick="selectAvulsoClient('${user.id}', '${escapeHtml(user.name)}', '${escapeHtml(user.instagram || user.tiktok || '')}')" class="avulso-search-item p-3 border-b border-gray-100 bg-white hover:bg-indigo-50 cursor-pointer transition flex justify-between items-center group">
+                            <div onclick="selectAvulsoClient('${user.id}', '${escapeHtml(user.name)}', '${escapeHtml(primarySocial)}')" class="avulso-search-item p-3 border-b border-gray-100 bg-white hover:bg-indigo-50 cursor-pointer transition flex justify-between items-center group">
                                 <div>
                                     <h4 class="font-bold text-sm text-gray-800 group-hover:text-indigo-700">${escapeHtml(user.name)}</h4>
                                     <div class="text-[11px] text-gray-500 mt-1 flex flex-wrap gap-2">
-                                        ${user.instagram ? `<span class="text-pink-600"><i class="fab fa-instagram"></i> @${escapeHtml(user.instagram)}</span>` : ''}
-                                        ${user.tiktok ? `<span class="text-black"><i class="fab fa-tiktok"></i> @${escapeHtml(user.tiktok)}</span>` : ''}
+                                        ${instas.map(h => `<span class="text-pink-600 font-semibold"><i class="fab fa-instagram"></i> @${escapeHtml(h)}</span>`).join('')}
+                                        ${yts.map(h => `<span class="text-red-600 font-semibold"><i class="fab fa-youtube"></i> @${escapeHtml(h)}</span>`).join('')}
+                                        ${tts.map(h => `<span class="text-black font-semibold"><i class="fab fa-tiktok"></i> @${escapeHtml(h)}</span>`).join('')}
                                         ${user.whatsapp ? `<span class="text-green-600"><i class="fab fa-whatsapp"></i> ${escapeHtml(user.whatsapp)}</span>` : ''}
                                         ${user.apelido ? `<span class="text-indigo-600"><i class="fas fa-tag"></i> ${escapeHtml(user.apelido)}</span>` : ''}
                                     </div>
@@ -1978,11 +2076,11 @@
         .then(res => res.json())
         .then(data => {
             if (data.success) {
-                showToast("Vinculação realizada com sucesso!");
+                showToast(data.message || "Vinculação realizada com sucesso!");
                 closeLinkModal();
                 fetchChatData();
                 // Seleciona automaticamente para bipagem com leitor
-                selectOnlineParticipant(userId, username, username, platform, '');
+                selectOnlineParticipant(userId, username, data.user?.name || username, platform, '');
             } else {
                 alert("Erro ao vincular: " + data.message);
             }
@@ -3010,12 +3108,14 @@
 
         const nameEl = document.getElementById('quick-client-name');
         const instaEl = document.getElementById('quick-client-instagram');
+        const youtubeEl = document.getElementById('quick-client-youtube');
         const tiktokEl = document.getElementById('quick-client-tiktok');
         const phoneEl = document.getElementById('quick-client-phone');
         const limiteEl = document.getElementById('quick-client-limite');
 
         if (nameEl) nameEl.value = '';
         if (instaEl) instaEl.value = '';
+        if (youtubeEl) youtubeEl.value = '';
         if (tiktokEl) tiktokEl.value = '';
         if (phoneEl) phoneEl.value = '';
         if (limiteEl) limiteEl.value = '300.00';
@@ -3047,6 +3147,7 @@
 
         const name = (document.getElementById('quick-client-name')?.value || '').trim();
         const instagram = (document.getElementById('quick-client-instagram')?.value || '').trim().replace(/^@/, '');
+        const youtube = (document.getElementById('quick-client-youtube')?.value || '').trim().replace(/^@/, '');
         const tiktok = (document.getElementById('quick-client-tiktok')?.value || '').trim().replace(/^@/, '');
         const phone = (document.getElementById('quick-client-phone')?.value || '').trim();
         const limite = (document.getElementById('quick-client-limite')?.value || '').trim();
@@ -3062,6 +3163,7 @@
                 body: JSON.stringify({
                     name: name,
                     instagram: instagram,
+                    youtube: youtube,
                     tiktok: tiktok,
                     phone: phone,
                     limite_credito: limite,
@@ -3076,9 +3178,9 @@
                 closeQuickClientModal();
 
                 const newClient = data.client;
-                const socialUser = (newClient.instagram || newClient.tiktok || '').replace(/^@/, '').trim();
+                const socialUser = (newClient.instagram || newClient.youtube || newClient.tiktok || '').replace(/^@/, '').trim();
                 const primaryUsername = socialUser || newClient.name || 'cliente';
-                const platform = newClient.tiktok ? 'tiktok' : 'instagram';
+                const platform = newClient.instagram ? 'instagram' : (newClient.youtube ? 'youtube' : (newClient.tiktok ? 'tiktok' : 'instagram'));
                 selectOnlineParticipant(newClient.id, primaryUsername, newClient.name, platform, '');
 
                 // Atualiza dados da live/chat

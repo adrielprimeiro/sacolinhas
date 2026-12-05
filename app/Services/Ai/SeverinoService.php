@@ -1546,17 +1546,22 @@ class SeverinoService
                         return ["clientes_encontrados" => []];
                     }
                     $words = array_filter(preg_split('/\s+/', $termo));
-                    $query = User::query();
+                    $query = User::with('socialHandles');
                     foreach ($words as $word) {
-                        $query->where(function($q) use ($word) {
+                        $cleanWord = mb_strtolower(trim(ltrim($word, '@')), 'UTF-8');
+                        $query->where(function($q) use ($word, $cleanWord) {
                             $q->where("name", "like", "%{$word}%")
                                 ->orWhere("cidade", "like", "%{$word}%")
                                 ->orWhere("bairro", "like", "%{$word}%")
                                 ->orWhere("endereco", "like", "%{$word}%")
                                 ->orWhere("email", "like", "%{$word}%")
                                 ->orWhere("apelido", "like", "%{$word}%")
-                                ->orWhere("instagram", "like", "%{$word}%")
-                                ->orWhere("tiktok", "like", "%{$word}%")
+                                ->orWhere("instagram", "like", "%{$cleanWord}%")
+                                ->orWhere("tiktok", "like", "%{$cleanWord}%")
+                                ->orWhere("youtube", "like", "%{$cleanWord}%")
+                                ->orWhereHas("socialHandles", function($hq) use ($cleanWord) {
+                                    $hq->where("username_normalized", "like", "%{$cleanWord}%");
+                                })
                                 ->orWhere("nome_cliente", "like", "%{$word}%")
                                 ->orWhere("phone", "like", "%{$word}%")
                                 ->orWhere("whatsapp", "like", "%{$word}%")
@@ -1566,10 +1571,16 @@ class SeverinoService
                     $users = $query->select(
                             "id", "name", "email", "cidade", "estado", 
                             "bairro", "endereco", "numero_endereco", 
-                            "phone", "whatsapp", "apelido", "instagram"
+                            "phone", "whatsapp", "apelido", "instagram", "tiktok", "youtube"
                         )
                         ->limit(15)
-                        ->get();
+                        ->get()
+                        ->map(function($u) {
+                            $arr = $u->toArray();
+                            $arr['redes_sociais'] = $u->getHandlesByPlatform();
+                            unset($arr['social_handles']);
+                            return $arr;
+                        });
                     return ["clientes_encontrados" => $users->toArray()];
 
                 case "resumo_financeiro_cliente":
