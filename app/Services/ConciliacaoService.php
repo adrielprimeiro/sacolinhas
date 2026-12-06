@@ -233,9 +233,8 @@ class ConciliacaoService
 
             $valorLiquido = $valorBruto - $valorTaxa;
 
-            // Descrição: usa o nome do estabelecimento / beneficiário quando disponível
-            $descricao = $payment['description']
-                ?? $payment['additional_info']['items'][0]['title']
+            // Descrição: usa o nome do estabelecimento / beneficiário / banco quando disponível
+            $descricao = $this->extrairDescricaoMercadoPago($payment, $isSaida)
                 ?? ($isSaida ? 'Pagamento via Mercado Pago' : 'Recebimento Mercado Pago');
 
             $transacao = TransacaoExtrato::updateOrCreate(
@@ -992,6 +991,24 @@ class ConciliacaoService
             $existingExtrato = TransacaoExtrato::where('fitid', (string) $fitid)->first();
             $statusToKeep = ($existingExtrato && in_array($existingExtrato->status, ['conciliado', 'ignorado'])) ? $existingExtrato->status : 'pendente';
 
+            // Preservar descrição real já existente (ex: vinda do /v1/payments/search) e enriquecer via API se vier genérica do CSV
+            if ($this->isDescricaoGenericaMercadoPago($description)) {
+                if ($existingExtrato && !$this->isDescricaoGenericaMercadoPago($existingExtrato->descricao)) {
+                    $description = $existingExtrato->descricao;
+                } else {
+                    $enriched = $this->buscarDescricaoPagamentoMercadoPago($sourceId, $tipo === 'saida');
+                    if (!empty($enriched)) {
+                        $description = $enriched;
+                    }
+                }
+            }
+
+            // Preservar payload_original detalhado da API se já existir no registro
+            $payloadToSave = $payloadOriginal;
+            if ($existingExtrato && is_array($existingExtrato->payload_original) && isset($existingExtrato->payload_original['point_of_interaction'])) {
+                $payloadToSave = $existingExtrato->payload_original;
+            }
+
             $transacao = TransacaoExtrato::updateOrCreate(
                 ['fitid' => (string) $fitid],
                 [
@@ -1005,7 +1022,7 @@ class ConciliacaoService
                     'status' => $statusToKeep,
                     'origem' => 'mercadopago',
                     'conta_bancaria_id' => $contaBancariaId,
-                    'payload_original' => $payloadOriginal
+                    'payload_original' => $payloadToSave
                 ]
             );
 
@@ -1025,6 +1042,117 @@ class ConciliacaoService
         }
 
         return $count;
+    }
+
+    /**
+     * Verifica se a descrição de uma transação do Mercado Pago é genérica/vazia.
+     */
+    private function isDescricaoGenericaMercadoPago(?string $desc): bool
+    {
+        $norm = mb_strtolower(trim((string) $desc), 'UTF-8');
+        if ($norm === '') {
+            return true;
+        }
+
+        return in_array($norm, [
+            'pagamento com saldo da conta',
+            'recebimento em conta',
+            'pagamento mercado pago',
+            'recebimento mercado pago',
+            'pagamento via mercado pago',
+            'pix enviado',
+            'pix recebido',
+            'settlement',
+            'payout',
+            'payouts',
+            'payment',
+            'regular_payment',
+        ], true);
+    }
+
+    /**
+     * Extrai a descrição mais informativa possível de um pagamento da API do Mercado Pago.
+     */
+    private function extrairDescricaoMercadoPago(array $payment, bool $isSaida): ?string
+    {
+        $desc = trim((string) ($payment['description'] ?? ''));
+        if ($desc !== '' && !$this->isDescricaoGenericaMercadoPago($desc)) {
+            return $desc;
+        }
+
+        $commerceName = trim((string) ($payment['point_of_interaction']['transaction_data']['commerce']['name'] ?? ''));
+        if ($commerceName !== '') {
+            return $commerceName;
+        }
+
+        $descriptor = trim((string) ($payment['statement_descriptor'] ?? ''));
+        if ($descriptor !== '') {
+            return $descriptor;
+        }
+
+        $itemTitle = trim((string) ($payment['additional_info']['items'][0]['title'] ?? ''));
+        if ($itemTitle !== '') {
+            return $itemTitle;
+        }
+
+        $paymentType = (string) ($payment['payment_type_id'] ?? '');
+        $bankInfo = $payment['point_of_interaction']['transaction_data']['bank_info'] ?? [];
+        if ($isSaida) {
+            $counterpartyBank = trim((string) ($bankInfo['collector']['long_name'] ?? ''));
+            $counterpartyName = trim(trim((string) ($payment['collector']['first_name'] ?? '')) . ' ' . trim((string) ($payment['collector']['last_name'] ?? '')));
+        } else {
+            $counterpartyBank = trim((string) ($bankInfo['payer']['long_name'] ?? ''));
+            $counterpartyName = trim(trim((string) ($payment['payer']['first_name'] ?? '')) . ' ' . trim((string) ($payment['payer']['last_name'] ?? '')));
+        }
+
+        $labelPrefix = ($paymentType === 'bank_transfer')
+            ? ($isSaida ? 'Pix enviado' : 'Pix recebido')
+            : ($isSaida ? 'Pagamento MP' : 'Recebimento MP');
+
+        if ($counterpartyName !== '' && $counterpartyBank !== '') {
+            return "{$labelPrefix} - {$counterpartyName} ({$counterpartyBank})";
+        }
+        if ($counterpartyName !== '') {
+            return "{$labelPrefix} - {$counterpartyName}";
+        }
+        if ($counterpartyBank !== '') {
+            return "{$labelPrefix} - {$counterpartyBank}";
+        }
+
+        return null;
+    }
+
+    /**
+     * Consulta /v1/payments/{id} no Mercado Pago para enriquecer descrições vazias vindas do CSV.
+     */
+    public function buscarDescricaoPagamentoMercadoPago(string $paymentId, bool $isSaida): ?string
+    {
+        if (!is_numeric($paymentId)) {
+            return null;
+        }
+
+        $accessToken = config('services.mercadopago.access_token');
+        if (empty($accessToken)) {
+            return null;
+        }
+
+        try {
+            $response = Http::withoutVerifying()
+                ->timeout(5)
+                ->withToken($accessToken)
+                ->get("https://api.mercadopago.com/v1/payments/{$paymentId}");
+
+            if ($response->successful()) {
+                $payment = $response->json();
+                if (is_array($payment)) {
+                    return $this->extrairDescricaoMercadoPago($payment, $isSaida);
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning("Falha ao enriquecer descrição MP para payment #{$paymentId}: " . $e->getMessage());
+        }
+
+        return null;
     }
 
     /**
