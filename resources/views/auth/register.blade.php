@@ -54,10 +54,17 @@
                 <form method="POST" action="{{ route('register') }}" class="space-y-4">
                     @csrf
                     <input type="hidden" name="redirect_to" value="{{ old('redirect_to', $redirectTo ?? request('redirect_to')) }}">
+                    <input type="hidden" name="form_token" value="{{ $formToken ?? '' }}">
+
+                    {{-- Campo honeypot anti-bot (invisível para usuários reais) --}}
+                    <div style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none;" aria-hidden="true">
+                        <label for="website_url">Não preencha este campo</label>
+                        <input type="text" id="website_url" name="website_url" value="" tabindex="-1" autocomplete="off">
+                    </div>
 
                     <div>
                         <label for="name" class="block text-xs font-bold uppercase tracking-wide text-gray-700 mb-1.5">Nome completo *</label>
-                        <input type="text" id="name" name="name" value="{{ old('name') }}" required autocomplete="name"
+                        <input type="text" id="name" name="name" value="{{ old('name') }}" required maxlength="100" autocomplete="name"
                                placeholder="Seu nome completo"
                                class="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 placeholder:text-gray-400 focus:border-pink-500 focus:ring-2 focus:ring-pink-200 outline-none">
                     </div>

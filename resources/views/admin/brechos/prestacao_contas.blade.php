@@ -72,7 +72,7 @@
 
             {{-- Devolver Peças Não Vendidas (Dar Baixa de Sobras) --}}
             @if(($pecasEstoque ?? 0) > 0)
-            <form action="{{ route('brechos.devolver_sobras', $brecho) }}" method="POST" class="inline" onsubmit="return confirm('ATENÇÃO: Confirma a devolução e baixa de {{ $pecasEstoque }} peça(s) não vendida(s) para o parceiro {{ $brecho->nome }}?\n\nElas serão marcadas como \'Devolvido\', liberadas das prateleiras e retiradas do estoque da loja.');">
+            <form action="{{ route('admin.brechos.devolver_sobras', $brecho) }}" method="POST" class="inline" onsubmit="return confirm('ATENÇÃO: Confirma a devolução e baixa de {{ $pecasEstoque }} peça(s) não vendida(s) para o parceiro {{ $brecho->nome }}?\n\nElas serão marcadas como \'Devolvido\', liberadas das prateleiras e retiradas do estoque da loja.');">
                 @csrf
                 <button type="submit" class="inline-flex items-center px-3.5 py-2 bg-amber-50 text-amber-950 hover:bg-amber-100 border-2 border-amber-600 rounded-lg text-xs font-black shadow-xs transition" title="Dar baixa em todas as peças não vendidas e retirar do estoque físico">
                     <i class="fas fa-undo-alt mr-2 text-amber-700"></i> Devolver Sobras ({{ $pecasEstoque }} pcs)
