@@ -44,6 +44,17 @@ return [
 		'initial_template' => env('TWILIO_WHATSAPP_TEMPLATE_INICIAL_SID'),
 		'portal_template' => env('TWILIO_WHATSAPP_PORTAL_TEMPLATE_SID', 'HX683ab296fb0256860ac186db30c9462c'),
 	],	
+
+    'whatsapp_cloud' => [
+        'api_version'      => env('META_WA_API_VERSION', 'v21.0'),
+        'phone_number_id'  => env('META_WA_PHONE_NUMBER_ID'),
+        'waba_id'          => env('META_WA_WABA_ID'),
+        'access_token'     => env('META_WA_ACCESS_TOKEN'),
+        'verify_token'     => env('META_WA_VERIFY_TOKEN', 'minhamania_wa_cloud_2026'),
+        'app_secret'       => env('META_WA_APP_SECRET'),
+        'closing_template' => env('META_WA_CLOSING_TEMPLATE', 'fechamento_live_resumo'),
+        'closing_lang'     => env('META_WA_CLOSING_LANG', 'pt_BR'),
+    ],
 	
 	'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),

@@ -53,6 +53,11 @@ Route::post('/api/webhooks/inter', [\App\Http\Controllers\Api\InterWebhookContro
 Route::post('/api/webhooks/evolution', [\App\Http\Controllers\Api\EvolutionWebhookController::class, 'handle'])
     ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class]);
 
+// Webhook Oficial WhatsApp Cloud API Direta da Meta (Matriz)
+Route::get('/api/webhooks/whatsapp-cloud', [\App\Http\Controllers\Api\MetaWhatsappWebhookController::class, 'verify']);
+Route::post('/api/webhooks/whatsapp-cloud', [\App\Http\Controllers\Api\MetaWhatsappWebhookController::class, 'handle'])
+    ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class]);
+
 // Live Chat Webhook (recebe mensagens do browser)
 Route::match(['POST', 'OPTIONS'], '/api/live-chat/message', [\App\Http\Controllers\Admin\LiveChatController::class, 'receiveMessage'])
     ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class]);

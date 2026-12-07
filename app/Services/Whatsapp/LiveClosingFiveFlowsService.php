@@ -1,0 +1,500 @@
+<?php
+
+namespace App\Services\Whatsapp;
+
+use App\Http\Controllers\LiveController;
+use App\Http\Controllers\PortalClienteController;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+
+/**
+ * Motor de Fechamento de Live em 2 Etapas com os 5 Perfis de Cliente
+ * direto no WhatsApp Oficial (Meta Cloud API) + atalho opcional autologin para o Portal.
+ *
+ * Perfis (PortalClienteController::resolveUserWelcomeFlow):
+ * 1. first_purchase — Primeira Compra
+ * 2. no_bag         — Cliente Recorrente sem sacolinha aberta
+ * 3. regular        — Cliente Recorrente com sacolinha aberta
+ * 4. clube          — Membro do Clube Mania
+ * 5. pendencies     — Sacolinha Vencida / Bloqueada / Pendências
+ */
+class LiveClosingFiveFlowsService
+{
+    public const PIX_KEY_MATRIZ = 'mania@maniademelissa.com';
+
+    protected MetaWhatsappCloudService $cloud;
+
+    public function __construct(MetaWhatsappCloudService $cloud)
+    {
+        $this->cloud = $cloud;
+    }
+
+    /**
+     * ETAPA 1 — Dispara o Template Utilitário Oficial (com botão clicável "Ver meu resumo").
+     * Custa apenas 1 mensagem Utility (~R$ 0,04) e abre janela GRATUITA de 24h assim que a cliente toca no botão.
+     */
+    public function sendStage1Template(int $userId, int $liveId, ?string $overridePhone = null): array
+    {
+        $user = User::find($userId);
+        if (!$user) {
+            return ['success' => false, 'error' => 'Cliente não encontrada.'];
+        }
+
+        $targetPhone = $overridePhone ?: ($user->whatsapp ?: ($user->phone ?: ($user->telefone_principal ?: $user->telefone_2)));
+        $to = MetaWhatsappCloudService::normalizeBrazilPhone((string) $targetPhone);
+        if (strlen($to) < 10) {
+            return ['success' => false, 'error' => 'Cliente sem telefone WhatsApp válido.'];
+        }
+
+        $dadosLive = DB::table('sacolinhas')
+            ->where('user_id', $userId)
+            ->where('live_id', $liveId)
+            ->where('status', '!=', 'pedido')
+            ->selectRaw('COUNT(*) as total_rows, SUM(COALESCE(quantity, 1)) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
+            ->first();
+
+        $totalItens = (int) ($dadosLive?->num_items ?: ($dadosLive?->total_rows ?? 0));
+        if ($totalItens === 0) {
+            $dadosLive = DB::table('sacolinhas')
+                ->where('user_id', $userId)
+                ->where('live_id', $liveId)
+                ->selectRaw('COUNT(*) as total_rows, SUM(COALESCE(quantity, 1)) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
+                ->first();
+            $totalItens = (int) ($dadosLive?->num_items ?: ($dadosLive?->total_rows ?? 0));
+        }
+
+        $valorTotalFmt = number_format((float) ($dadosLive?->valor_total ?? 0), 2, ',', '.');
+        $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+
+        // Garante que o PDF da live já fique gerado e salvo em live_pdfs
+        $this->ensureLivePdfReady($userId, $liveId);
+
+        $templateName = (string) config('services.whatsapp_cloud.closing_template', 'fechamento_live_resumo');
+        $lang = (string) config('services.whatsapp_cloud.closing_lang', 'pt_BR');
+
+        // Parâmetros {{1}}=Nome, {{2}}=Live#, {{3}}=Qtd peças, {{4}}=Valor
+        $res = $this->cloud->sendTemplate(
+            $to,
+            $templateName,
+            [$primeiroNome, (string) $liveId, (string) $totalItens, $valorTotalFmt],
+            $lang
+        );
+
+        $this->logOutboundMessage(
+            $userId,
+            $liveId,
+            $to,
+            "Template {$templateName}: Oi {$primeiroNome}! Seu resumo da Live #{$liveId} ({$totalItens} peça(s) — R$ {$valorTotalFmt}) está pronto.",
+            'first',
+            $res
+        );
+
+        return array_merge($res, [
+            'user_id' => $userId,
+            'live_id' => $liveId,
+            'to'      => $to,
+        ]);
+    }
+
+    /**
+     * ETAPA 2 — Disparada gratuitamente (janela 24h) quando a cliente toca no botão do Template 1
+     * (ou sob demanda em testes). Envia o PDF + mensagem sob medida para o perfil (1 a 5) + botões interativos nativos.
+     */
+    public function sendStage2Flow(
+        int $userId,
+        int $liveId,
+        string $toPhone,
+        ?string $forceFlow = null
+    ): array {
+        $user = User::find($userId);
+        if (!$user) {
+            return ['success' => false, 'error' => 'Cliente não encontrada.'];
+        }
+
+        $to = MetaWhatsappCloudService::normalizeBrazilPhone($toPhone);
+        $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+
+        $resolved = PortalClienteController::resolveUserWelcomeFlow($userId, $liveId);
+        $flow = ($forceFlow && in_array($forceFlow, ['first_purchase', 'no_bag', 'regular', 'clube', 'pendencies'], true))
+            ? $forceFlow
+            : $resolved['flow'];
+
+        // Resumo dos itens da live atual
+        $dadosLive = DB::table('sacolinhas')
+            ->where('user_id', $userId)
+            ->where('live_id', $liveId)
+            ->selectRaw('COUNT(*) as total_rows, SUM(COALESCE(quantity, 1)) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
+            ->first();
+        $qtdLive = (int) ($dadosLive?->num_items ?: ($dadosLive?->total_rows ?? 0));
+        $valLive = (float) ($dadosLive?->valor_total ?? 0);
+        $valLiveFmt = number_format($valLive, 2, ',', '.');
+
+        // Resumo da sacolinha total (incluindo live atual)
+        $dadosSacolaTotal = DB::table('sacolinhas')
+            ->where('user_id', $userId)
+            ->where('status', '!=', 'pedido')
+            ->selectRaw('MIN(add_at) as abertura, COUNT(*) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
+            ->first();
+        $aberturaFmt = !empty($dadosSacolaTotal?->abertura)
+            ? Carbon::parse($dadosSacolaTotal->abertura)->format('d/m/Y')
+            : date('d/m/Y');
+        $qtdSacolaTotal = (int) ($dadosSacolaTotal?->num_items ?? $qtdLive);
+        $valSacolaTotal = (float) ($dadosSacolaTotal?->valor_total ?? $valLive);
+        $valSacolaTotalFmt = number_format($valSacolaTotal, 2, ',', '.');
+
+        $saldoCliente = (float) ($resolved['saldoCliente'] ?? 0);
+        $saldoFmt = number_format(abs($saldoCliente), 2, ',', '.');
+        $oldestDateFmt = $resolved['oldestItemDateFmt'] ?? $aberturaFmt;
+        $isExpired = !empty($resolved['isExpired']);
+
+        // Link autologin sem senha (atalho opcional para cartão, frete ou regularização)
+        $portalLink = URL::temporarySignedRoute(
+            'portal.autologin',
+            now()->addDays(30),
+            [
+                'user' => $userId,
+                'redirect' => "/portal/boas-vindas?flow={$flow}",
+            ]
+        );
+
+        // 1) Garante e envia o PDF da live
+        $pdfInfo = $this->ensureLivePdfReady($userId, $liveId);
+        $pdfRes = null;
+        if ($pdfInfo && !empty($pdfInfo['url'])) {
+            $fileSlug = Str::slug($primeiroNome, '_');
+            $pdfFilename = "Fechamento_Live_{$liveId}_{$fileSlug}.pdf";
+            $pdfRes = $this->cloud->sendDocument(
+                $to,
+                $pdfInfo['url'],
+                $pdfFilename,
+                "📄 Fechamento da Live #{$liveId} — {$qtdLive} peça(s) (R$ {$valLiveFmt})"
+            );
+            $this->logOutboundMessage(
+                $userId,
+                $liveId,
+                $to,
+                "📄 Fechamento da Live #{$liveId} — {$qtdLive} peça(s) (R$ {$valLiveFmt})",
+                'second',
+                $pdfRes,
+                $pdfInfo['url'],
+                'application/pdf'
+            );
+
+            if (!empty($pdfRes['success'])) {
+                DB::table('live_pdfs')
+                    ->where('live_id', $liveId)
+                    ->where('user_id', $userId)
+                    ->update(['status' => 'sent', 'sent_at' => now(), 'updated_at' => now()]);
+            }
+        }
+
+        // 2) Monta o texto + botões nativos clicáveis sob medida para cada um dos 5 fluxos
+        $built = $this->buildFlowMessageAndButtons(
+            $flow,
+            $primeiroNome,
+            $liveId,
+            $qtdLive,
+            $valLiveFmt,
+            $qtdSacolaTotal,
+            $valSacolaTotalFmt,
+            $aberturaFmt,
+            $saldoCliente,
+            $saldoFmt,
+            $oldestDateFmt,
+            $isExpired,
+            $portalLink
+        );
+
+        $msgRes = $this->cloud->sendInteractiveButtons(
+            $to,
+            $built['body'],
+            $built['buttons'],
+            $built['header'] ?? null,
+            $built['footer'] ?? 'Minha Mania Brechó 💖'
+        );
+
+        $this->logOutboundMessage(
+            $userId,
+            $liveId,
+            $to,
+            $built['body'],
+            'second',
+            $msgRes
+        );
+
+        return [
+            'success' => !empty($msgRes['success']),
+            'flow'    => $flow,
+            'label'   => $resolved['label'] ?? $flow,
+            'pdf_res' => $pdfRes,
+            'msg_res' => $msgRes,
+        ];
+    }
+
+    /**
+     * ETAPA 3 — Trata o clique da cliente nos botões interativos nativos da Mensagem 2.
+     */
+    public function handleInteractiveButtonTap(
+        int $userId,
+        ?int $liveId,
+        string $toPhone,
+        string $buttonId
+    ): array {
+        $user = User::find($userId);
+        $primeiroNome = trim(explode(' ', trim((string) ($user?->name ?? '')))[0] ?? '') ?: 'amiga';
+        $pix = self::PIX_KEY_MATRIZ;
+
+        $portalLink = URL::temporarySignedRoute(
+            'portal.autologin',
+            now()->addDays(30),
+            ['user' => $userId]
+        );
+
+        // Parse formato "acao:liveId" ou "acao"
+        $parts = explode(':', $buttonId);
+        $action = $parts[0] ?? $buttonId;
+        if (!$liveId && !empty($parts[1]) && is_numeric($parts[1])) {
+            $liveId = (int) $parts[1];
+        }
+
+        if ($action === 'confirmar_resumo' || $action === 'ver_resumo') {
+            $targetLiveId = $liveId ?: (int) DB::table('sacolinhas')
+                ->where('user_id', $userId)
+                ->whereNotNull('live_id')
+                ->orderByDesc('live_id')
+                ->value('live_id');
+            if ($targetLiveId > 0) {
+                return $this->sendStage2Flow($userId, $targetLiveId, $toPhone);
+            }
+        }
+
+        $replyText = match ($action) {
+            'guardar_sacolinha' => "Perfeito, *{$primeiroNome}*! 🛍️ Suas peças estão reservadas na sua sacolinha (você pode juntar por até 30 dias).\n\n"
+                . "Para confirmar o pagamento:\n"
+                . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
+                . "• *Cartão de crédito:* me avisa aqui que já te passo o link, ou pague direto no seu portal sem senha:\n{$portalLink}",
+
+            'confirmar_clube' => "Tudo certinho, *{$primeiroNome}*! 👑 Suas peças já foram somadas à sua sacolinha do *Clube Mania*.\n\n"
+                . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui ou acessar:\n{$portalLink}",
+
+            'quero_envio' => "Ótimo, *{$primeiroNome}*! 📦 Vamos preparar o seu envio.\n\n"
+                . "Me manda aqui o seu *CEP* para eu cotar as opções de frete, ou se preferir já calcular e fechar tudo sozinha (PIX ou cartão), acesse direto sem senha:\n{$portalLink}",
+
+            'pagar_cartao' => "Claro, *{$primeiroNome}*! 💳 Você pode pagar no cartão de crédito direto pelo seu portal (entra sem senha) ou aguardar um instante que nossa equipe te manda o link aqui:\n{$portalLink}",
+
+            'regularizar_pendencia' => "Obrigado, *{$primeiroNome}*! 💛 Você pode regularizar pelo *PIX* (`{$pix}` e mandar o comprovante aqui), pedir link do cartão ou resolver em 1 clique no seu portal sem senha:\n{$portalLink}",
+
+            'falar_equipe' => "Combinado, *{$primeiroNome}*! 💬 Pode escrever aqui o que você precisa ajustar ou qual peça deseja revisar que nossa equipe já vai te atender!",
+
+            default => null,
+        };
+
+        if ($replyText === null) {
+            return ['success' => false, 'handled' => false];
+        }
+
+        $res = $this->cloud->sendText($toPhone, $replyText, false);
+        $this->logOutboundMessage($userId, $liveId, $toPhone, $replyText, 'chat', $res);
+
+        return array_merge($res, ['handled' => true, 'action' => $action]);
+    }
+
+    /**
+     * Retorna os textos e até 3 botões nativos de cada um dos 5 fluxos.
+     */
+    public function buildFlowMessageAndButtons(
+        string $flow,
+        string $primeiroNome,
+        int $liveId,
+        int $qtdLive,
+        string $valLiveFmt,
+        int $qtdSacolaTotal,
+        string $valSacolaTotalFmt,
+        string $aberturaFmt,
+        float $saldoCliente,
+        string $saldoFmt,
+        string $oldestDateFmt,
+        bool $isExpired,
+        string $portalLink
+    ): array {
+        $pix = self::PIX_KEY_MATRIZ;
+        $pecasTxt = $qtdLive === 1 ? '1 peça' : "{$qtdLive} peças";
+        $saldoLinha = $saldoCliente > 0
+            ? "💰 *Seu saldo/crédito:* R$ {$saldoFmt}\n"
+            : ($saldoCliente < 0 ? "⚠️ *Saldo pendente anterior:* R$ {$saldoFmt}\n" : '');
+
+        return match ($flow) {
+            // OPÇÃO 1 — Primeira Compra
+            'first_purchase' => [
+                'header' => "🎉 Bem-vinda à Minha Mania, {$primeiroNome}!",
+                'body' => "Acima está o PDF com seu pedido da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                    . "Como é sua *primeira compra*, funciona assim:\n"
+                    . "• Você pode *guardar na sacolinha* e juntar peças por até *30 dias* para economizar no frete, ou *pedir envio agora*.\n"
+                    . "• *PIX:* {$pix}\n"
+                    . "• *Cartão de crédito:* toque em *Pagar / Envio* ou peça o link aqui.\n\n"
+                    . "📲 Prefere ver fotos, simular frete ou pagar no cartão sozinha? Acesse (sem senha):\n{$portalLink}\n\n"
+                    . "Como prefere seguir?",
+                'buttons' => [
+                    ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Guardar Sacolinha'],
+                    ['id' => "quero_envio:{$liveId}",       'title' => 'Envio / Cartão'],
+                    ['id' => "falar_equipe:{$liveId}",      'title' => 'Ajustar / Dúvida'],
+                ],
+                'footer' => 'Sem retorno em 24h as peças voltam ao estoque',
+            ],
+
+            // OPÇÃO 2 — Cliente Recorrente sem sacolinha aberta
+            'no_bag' => [
+                'header' => "✨ Que bom te ver de novo, {$primeiroNome}!",
+                'body' => "Acima está o PDF da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n"
+                    . $saldoLinha . "\n"
+                    . "Agora é hora de escolher:\n"
+                    . "• *PIX:* {$pix}\n"
+                    . "• *Cartão de crédito:* me pede aqui que te envio o link\n"
+                    . "• *Sacolinha:* você pode abrir uma nova e juntar peças por até *30 dias*.\n\n"
+                    . "📲 Atalho pro seu portal (cartão/frete sem senha):\n{$portalLink}",
+                'buttons' => [
+                    ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Abrir Sacolinha'],
+                    ['id' => "quero_envio:{$liveId}",       'title' => 'Cotar Frete/Envio'],
+                    ['id' => "falar_equipe:{$liveId}",      'title' => 'Ajustar Pedido'],
+                ],
+                'footer' => 'Toque na sua opção abaixo',
+            ],
+
+            // OPÇÃO 3 — Cliente Recorrente com sacolinha aberta
+            'regular' => [
+                'header' => "🛍️ Resumo da sua Sacolinha, {$primeiroNome}",
+                'body' => "Acima está o PDF da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                    . "*Sua sacolinha atualizada:*\n"
+                    . "• Aberta em: *{$aberturaFmt}*\n"
+                    . "• Total acumulado: *{$qtdSacolaTotal} peça(s)* — *R$ {$valSacolaTotalFmt}*\n"
+                    . $saldoLinha . "\n"
+                    . "• *PIX:* {$pix} | *Cartão:* peça o link ou acesse:\n{$portalLink}\n\n"
+                    . "Quer continuar juntando na sacolinha ou já fechar o envio?",
+                'buttons' => [
+                    ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Manter Sacolinha'],
+                    ['id' => "quero_envio:{$liveId}",       'title' => 'Fechar e Enviar'],
+                    ['id' => "falar_equipe:{$liveId}",      'title' => 'Ajustar Pedido'],
+                ],
+                'footer' => 'Você pode juntar peças por até 30 dias',
+            ],
+
+            // OPÇÃO 4 — Membro do Clube Mania
+            'clube' => [
+                'header' => "👑 Clube Mania — Resumo da Live #{$liveId}",
+                'body' => "Oi *{$primeiroNome}*! Acima está o PDF das suas peças de hoje ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                    . "*Sua sacolinha do Clube:*\n"
+                    . "• Aberta em: *{$aberturaFmt}*\n"
+                    . "• Total na sacolinha: *{$qtdSacolaTotal} peça(s)* — *R$ {$valSacolaTotalFmt}*\n"
+                    . $saldoLinha . "\n"
+                    . "Como membro do *Clube Mania*, seus itens já entram direto na sacolinha sem trava! ✨\n"
+                    . "📲 Seu portal do Clube (sem senha):\n{$portalLink}",
+                'buttons' => [
+                    ['id' => "confirmar_clube:{$liveId}", 'title' => 'Somar na Sacolinha'],
+                    ['id' => "quero_envio:{$liveId}",     'title' => 'Pedir Envio Agora'],
+                    ['id' => "falar_equipe:{$liveId}",    'title' => 'Ajustar Pedido'],
+                ],
+                'footer' => 'Benefício exclusivo Clube Mania',
+            ],
+
+            // OPÇÃO 5 — Sacolinha Vencida / Bloqueada / Pendências
+            'pendencies' => [
+                'header' => "⚠️ Atenção na sua Sacolinha, {$primeiroNome}",
+                'body' => "Acima está o PDF da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                    . ($isExpired
+                        ? "Notamos que sua sacolinha está aberta desde *{$oldestDateFmt}* (passou do prazo de 30 dias).\n"
+                        : "Notamos um valor em aberto na sua sacolinha acumulada (*{$qtdSacolaTotal} peças* — *R$ {$valSacolaTotalFmt}*).\n")
+                    . $saldoLinha . "\n"
+                    . "Para liberar as peças de hoje sem risco de cancelamento, escolha uma opção abaixo ou regularize direto no seu portal (sem senha):\n{$portalLink}\n\n"
+                    . "• *PIX:* {$pix}",
+                'buttons' => [
+                    ['id' => "regularizar_pendencia:{$liveId}", 'title' => 'Regularizar / PIX'],
+                    ['id' => "quero_envio:{$liveId}",           'title' => 'Quitar e Enviar'],
+                    ['id' => "falar_equipe:{$liveId}",          'title' => 'Falar com Equipe'],
+                ],
+                'footer' => 'Regularize em até 24h para garantir suas peças',
+            ],
+
+            default => [
+                'header' => "✨ Fechamento da Live #{$liveId}",
+                'body' => "Acima está o PDF do seu pedido ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                    . "• *PIX:* {$pix}\n"
+                    . "• *Cartão de crédito:* peça o link aqui ou acesse:\n{$portalLink}",
+                'buttons' => [
+                    ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Guardar Sacolinha'],
+                    ['id' => "quero_envio:{$liveId}",       'title' => 'Quero Envio'],
+                    ['id' => "falar_equipe:{$liveId}",      'title' => 'Ajustar Pedido'],
+                ],
+                'footer' => 'Minha Mania Brechó 💖',
+            ],
+        };
+    }
+
+    protected function ensureLivePdfReady(int $userId, int $liveId): ?array
+    {
+        try {
+            $pdfInfo = app(LiveController::class)->gerarPdfSacolinhaLiveSalvar($userId, $liveId);
+            DB::table('live_pdfs')->updateOrInsert(
+                ['live_id' => $liveId, 'user_id' => $userId],
+                [
+                    'pdf_path'   => $pdfInfo['path'],
+                    'pdf_url'    => $pdfInfo['url'],
+                    'status'     => 'ready',
+                    'sent_at'    => null,
+                    'updated_at' => now(),
+                    'created_at' => now(),
+                ]
+            );
+            return $pdfInfo;
+        } catch (\Throwable $e) {
+            Log::warning('LiveClosingFiveFlowsService erro ao gerar PDF: ' . $e->getMessage(), [
+                'user_id' => $userId,
+                'live_id' => $liveId,
+            ]);
+            return null;
+        }
+    }
+
+    protected function logOutboundMessage(
+        int $userId,
+        ?int $liveId,
+        string $to,
+        string $body,
+        string $messageType,
+        array $res,
+        ?string $mediaUrl = null,
+        ?string $mediaContentType = null
+    ): void {
+        try {
+            $wamid = $res['message_id'] ?? null;
+            $status = !empty($res['success']) ? 'sent' : 'failed';
+            DB::table('whatsapp_messages')->insert([
+                'user_id'            => $userId,
+                'live_id'            => $liveId,
+                'direction'          => 'outbound',
+                'status'             => $status,
+                'error_code'         => $res['error_code'] ?? null,
+                'message_sid'        => $wamid,
+                'account_sid'        => 'meta_cloud',
+                'from'               => 'meta:' . $this->cloud->getPhoneNumberId(),
+                'to'                 => 'whatsapp:+' . MetaWhatsappCloudService::normalizeBrazilPhone($to),
+                'body'               => $body,
+                'num_media'          => $mediaUrl ? 1 : 0,
+                'media_url'          => $mediaUrl,
+                'media_content_type' => $mediaContentType,
+                'message_type'       => $messageType,
+                'wa_id'              => MetaWhatsappCloudService::normalizeBrazilPhone($to),
+                'failed_reason'      => $status === 'failed' ? mb_substr((string) ($res['error'] ?? 'Falha Meta Cloud API'), 0, 250) : null,
+                'raw_payload'        => json_encode($res['raw'] ?? $res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'status_updated_at'  => now(),
+                'created_at'         => now(),
+                'updated_at'         => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('LiveClosingFiveFlowsService logOutboundMessage erro: ' . $e->getMessage());
+        }
+    }
+}
