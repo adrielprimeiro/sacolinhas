@@ -47,6 +47,7 @@ class LiveDashboardController extends Controller
                 'baggedItems' => collect(),
                 'channelStats' => null,
                 'statusCounts' => [],
+                'recurrenceStats' => $this->emptyRecurrenceStats(),
             ]);
         }
 
@@ -288,6 +289,7 @@ class LiveDashboardController extends Controller
         $topBuyers = collect();
         $baggedItems = collect();
         $statusCounts = [];
+        $recurrenceStats = $this->emptyRecurrenceStats();
         $channelStats = [
             'instagram_messages' => 0,
             'tiktok_messages' => 0,
@@ -448,6 +450,9 @@ class LiveDashboardController extends Controller
                 ->orderBy('sacolinhas.id', 'desc')
                 ->limit(100)
                 ->get();
+
+            // Relatório de Recorrência de Peças (1ª Live, 2ª Live, 3ª Live...)
+            $recurrenceStats = $this->buildRecurrenceStats((int) $liveId);
         }
 
         return view('admin.lives.dashboard', [
@@ -463,6 +468,258 @@ class LiveDashboardController extends Controller
             'baggedItems' => $baggedItems,
             'channelStats' => $channelStats,
             'statusCounts' => $statusCounts,
+            'recurrenceStats' => $recurrenceStats,
         ]);
+    }
+
+    /**
+     * Estrutura vazia padrão para estatísticas de recorrência de peças.
+     */
+    private function emptyRecurrenceStats(): array
+    {
+        return [
+            'total_items' => 0,
+            'total_sold' => 0,
+            'total_unsold' => 0,
+            'total_revenue' => 0.0,
+            'overall_conversion' => 0.0,
+            'new_count' => 0,
+            'new_pct' => 0.0,
+            'new_sold' => 0,
+            'new_conversion' => 0.0,
+            'returning_count' => 0,
+            'returning_pct' => 0.0,
+            'returning_sold' => 0,
+            'returning_conversion' => 0.0,
+            'max_appearances' => 0,
+            'buckets' => [],
+            'items' => [],
+        ];
+    }
+
+    /**
+     * Calcula a recorrência de cada item apresentado na live (1ª Live, 2ª Live, 3ª Live...)
+     * considerando o histórico de participações em `live_items` até a live selecionada.
+     */
+    private function buildRecurrenceStats(int $liveId): array
+    {
+        $empty = $this->emptyRecurrenceStats();
+
+        if (!Schema::hasTable('live_items')) {
+            return $empty;
+        }
+
+        $liveItemsRows = DB::table('live_items')
+            ->leftJoin('items', 'live_items.item_id', '=', 'items.id')
+            ->where('live_items.live_id', $liveId)
+            ->select(
+                'live_items.id as live_item_id',
+                'live_items.item_id',
+                'live_items.codigo_live',
+                'items.codigo as item_code',
+                'items.nome_do_produto as item_name',
+                'items.marca as item_brand',
+                'items.tamanho as item_size',
+                'items.cor as item_color',
+                'items.preco as item_price'
+            )
+            ->orderByRaw('CAST(live_items.codigo_live AS UNSIGNED) ASC')
+            ->orderBy('live_items.id', 'asc')
+            ->get();
+
+        if ($liveItemsRows->isEmpty()) {
+            return $empty;
+        }
+
+        $itemIds = $liveItemsRows->pluck('item_id')->filter()->unique()->values()->all();
+
+        $historyRows = collect();
+        if (!empty($itemIds)) {
+            $historyRows = DB::table('live_items')
+                ->whereIn('item_id', $itemIds)
+                ->where('live_id', '<=', $liveId)
+                ->selectRaw('item_id, COUNT(DISTINCT live_id) as appearances, GROUP_CONCAT(DISTINCT live_id ORDER BY live_id ASC) as live_ids')
+                ->groupBy('item_id')
+                ->get()
+                ->keyBy('item_id');
+        }
+
+        // Vendas reais desta live na tabela sacolinhas (mesma regra dos KPIs principais)
+        $soldMap = DB::table('sacolinhas')
+            ->where('live_id', $liveId)
+            ->where('status', '!=', 'cancelada')
+            ->selectRaw('item_id, SUM(quantity) as qty, SUM(price * quantity) as total_val')
+            ->groupBy('item_id')
+            ->get()
+            ->keyBy('item_id');
+
+        $palette = [
+            1 => [
+                'label' => '1ª Live (Inédita)',
+                'short_label' => '1ª Live',
+                'color' => '#10b981',
+                'bg' => '#ecfdf5',
+                'text' => '#065f46',
+                'border' => '#a7f3d0',
+            ],
+            2 => [
+                'label' => '2ª Live',
+                'short_label' => '2ª Live',
+                'color' => '#4f46e5',
+                'bg' => '#eef2ff',
+                'text' => '#3730a3',
+                'border' => '#c7d2fe',
+            ],
+            3 => [
+                'label' => '3ª Live',
+                'short_label' => '3ª Live',
+                'color' => '#f59e0b',
+                'bg' => '#fffbeb',
+                'text' => '#92400e',
+                'border' => '#fde68a',
+            ],
+            4 => [
+                'label' => '4ª Live',
+                'short_label' => '4ª Live',
+                'color' => '#f97316',
+                'bg' => '#fff7ed',
+                'text' => '#9a3412',
+                'border' => '#fed7aa',
+            ],
+            5 => [
+                'label' => '5ª Live',
+                'short_label' => '5ª Live',
+                'color' => '#ef4444',
+                'bg' => '#fef2f2',
+                'text' => '#991b1b',
+                'border' => '#fecaca',
+            ],
+            6 => [
+                'label' => '6ª+ Live',
+                'short_label' => '6ª+ Live',
+                'color' => '#9333ea',
+                'bg' => '#faf5ff',
+                'text' => '#6b21a8',
+                'border' => '#e9d5ff',
+            ],
+        ];
+
+        $buckets = [];
+        $itemsList = [];
+        $totalItems = $liveItemsRows->count();
+        $totalSold = 0;
+        $totalRevenue = 0.0;
+        $maxAppearances = 1;
+
+        foreach ($liveItemsRows as $row) {
+            $hist = $row->item_id ? $historyRows->get($row->item_id) : null;
+            $appearances = max(1, (int) ($hist->appearances ?? 1));
+            if ($appearances > $maxAppearances) {
+                $maxAppearances = $appearances;
+            }
+
+            $bucketKey = $appearances >= 6 ? 6 : $appearances;
+            $style = $palette[$bucketKey];
+
+            $allLives = ($hist && !empty($hist->live_ids))
+                ? array_map('intval', explode(',', $hist->live_ids))
+                : [$liveId];
+            $previousLives = array_values(array_filter($allLives, fn ($id) => $id < $liveId));
+
+            $soldRow = $row->item_id ? $soldMap->get($row->item_id) : null;
+            $isSold = $soldRow !== null;
+            $soldVal = $isSold ? (float) $soldRow->total_val : 0.0;
+            $itemPrice = $isSold ? $soldVal : (float) ($row->item_price ?? 0);
+
+            if (!isset($buckets[$bucketKey])) {
+                $buckets[$bucketKey] = [
+                    'key' => $bucketKey,
+                    'label' => $style['label'],
+                    'short_label' => $style['short_label'],
+                    'color' => $style['color'],
+                    'bg' => $style['bg'],
+                    'text' => $style['text'],
+                    'border' => $style['border'],
+                    'total' => 0,
+                    'sold' => 0,
+                    'unsold' => 0,
+                    'revenue' => 0.0,
+                    'pct' => 0.0,
+                    'sold_share_pct' => 0.0,
+                    'conversion_pct' => 0.0,
+                ];
+            }
+
+            $buckets[$bucketKey]['total']++;
+            if ($isSold) {
+                $buckets[$bucketKey]['sold']++;
+                $buckets[$bucketKey]['revenue'] += $soldVal;
+                $totalSold++;
+                $totalRevenue += $soldVal;
+            } else {
+                $buckets[$bucketKey]['unsold']++;
+            }
+
+            $itemsList[] = [
+                'live_item_id' => (int) $row->live_item_id,
+                'item_id' => $row->item_id ? (int) $row->item_id : null,
+                'codigo_live' => (string) ($row->codigo_live ?? ''),
+                'item_code' => (string) ($row->item_code ?? ''),
+                'name' => (string) ($row->item_name ?: ('Item #' . ($row->item_id ?? $row->codigo_live))),
+                'brand' => (string) ($row->item_brand ?? ''),
+                'size' => (string) ($row->item_size ?? ''),
+                'color' => (string) ($row->item_color ?? ''),
+                'price' => round($itemPrice, 2),
+                'appearances' => $appearances,
+                'bucket' => $bucketKey,
+                'bucket_label' => $appearances >= 6 ? "{$appearances}ª Live" : $style['short_label'],
+                'bucket_color' => $style['color'],
+                'bucket_bg' => $style['bg'],
+                'bucket_text' => $style['text'],
+                'bucket_border' => $style['border'],
+                'is_sold' => $isSold,
+                'previous_lives' => $previousLives,
+            ];
+        }
+
+        ksort($buckets);
+
+        foreach ($buckets as &$b) {
+            $b['pct'] = $totalItems > 0 ? round(($b['total'] / $totalItems) * 100, 1) : 0.0;
+            $b['sold_share_pct'] = $totalSold > 0 ? round(($b['sold'] / $totalSold) * 100, 1) : 0.0;
+            $b['conversion_pct'] = $b['total'] > 0 ? round(($b['sold'] / $b['total']) * 100, 1) : 0.0;
+            $b['revenue'] = round($b['revenue'], 2);
+        }
+        unset($b);
+
+        $newBucket = $buckets[1] ?? null;
+        $newCount = $newBucket ? $newBucket['total'] : 0;
+        $newSold = $newBucket ? $newBucket['sold'] : 0;
+        $newPct = $totalItems > 0 ? round(($newCount / $totalItems) * 100, 1) : 0.0;
+        $newConversion = $newCount > 0 ? round(($newSold / $newCount) * 100, 1) : 0.0;
+
+        $returningCount = $totalItems - $newCount;
+        $returningSold = $totalSold - $newSold;
+        $returningPct = $totalItems > 0 ? round(($returningCount / $totalItems) * 100, 1) : 0.0;
+        $returningConversion = $returningCount > 0 ? round(($returningSold / $returningCount) * 100, 1) : 0.0;
+
+        return [
+            'total_items' => $totalItems,
+            'total_sold' => $totalSold,
+            'total_unsold' => $totalItems - $totalSold,
+            'total_revenue' => round($totalRevenue, 2),
+            'overall_conversion' => $totalItems > 0 ? round(($totalSold / $totalItems) * 100, 1) : 0.0,
+            'new_count' => $newCount,
+            'new_pct' => $newPct,
+            'new_sold' => $newSold,
+            'new_conversion' => $newConversion,
+            'returning_count' => $returningCount,
+            'returning_pct' => $returningPct,
+            'returning_sold' => $returningSold,
+            'returning_conversion' => $returningConversion,
+            'max_appearances' => $maxAppearances,
+            'buckets' => array_values($buckets),
+            'items' => $itemsList,
+        ];
     }
 }

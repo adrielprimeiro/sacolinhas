@@ -379,7 +379,12 @@
                         </p>
                     </div>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        @if(($recurrenceStats['total_items'] ?? 0) > 0)
+                            <a href="#recorrencia-live" style="background-color: #ecfdf5 !important; color: #065f46 !important; border: 1.5px solid #6ee7b7;" class="hover:opacity-90 font-extrabold text-xs px-3.5 py-2 rounded-xl transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+                                <i class="fas fa-chart-pie" style="color: #059669 !important;"></i> Recorrência (1ª, 2ª, 3ª...)
+                            </a>
+                        @endif
                         <a href="{{ route('admin.live-chat.feed', ['live_id' => $selectedLive->id]) }}" style="background-color: #4f46e5; color: #ffffff;" class="hover:bg-indigo-700 font-extrabold text-xs px-3.5 py-2 rounded-xl transition shadow flex items-center gap-1.5 cursor-pointer">
                             <i class="fas fa-play text-xs text-indigo-200"></i> Ir para Chat da Live
                         </a>
@@ -504,6 +509,353 @@
                             </span>
                         </div>
                     </div>
+                </div>
+
+                <!-- ===================================================================== -->
+                <!-- RELATÓRIO VISUAL DE RECORRÊNCIA DE PEÇAS (1ª, 2ª, 3ª, 4ª+ LIVE)       -->
+                <!-- ===================================================================== -->
+                <div id="recorrencia-live" style="background-color: #ffffff !important; border: 1.5px solid #cbd5e1;" class="rounded-3xl shadow-sm overflow-hidden">
+                    <div style="background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;" class="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h3 style="color: #0f172a !important;" class="text-sm sm:text-base font-black flex items-center gap-2">
+                                    <i class="fas fa-chart-pie" style="color: #059669;"></i>
+                                    Relatório de Recorrência das Peças &bull; Live #{{ $selectedLive->id }}
+                                </h3>
+                                @if(($recurrenceStats['total_items'] ?? 0) > 0)
+                                    <span style="background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; font-size: 11px; font-weight: 800;" class="px-2.5 py-0.5 rounded-full">
+                                        {{ $recurrenceStats['total_items'] }} peças analisadas
+                                    </span>
+                                @endif
+                            </div>
+                            <p style="color: #475569 !important;" class="text-xs mt-1">
+                                Quantas peças entraram pela <strong>1ª vez (inéditas)</strong> vs. <strong>2ª, 3ª, 4ª+ live</strong>, com taxa de conversão por rodada.
+                            </p>
+                        </div>
+
+                        @if(($recurrenceStats['total_items'] ?? 0) > 0)
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <button type="button" onclick="setRecurrenceChartMode('total')" id="rec-mode-total"
+                                    style="background-color: #0f172a; color: #ffffff; border: 1.5px solid #0f172a; font-size: 11px; font-weight: 800;"
+                                    class="px-3 py-1.5 rounded-xl transition cursor-pointer shadow-sm">
+                                    <i class="fas fa-chart-pie mr-1"></i> Total na Live
+                                </button>
+                                <button type="button" onclick="setRecurrenceChartMode('sold')" id="rec-mode-sold"
+                                    style="background-color: #ffffff; color: #334155; border: 1.5px solid #cbd5e1; font-size: 11px; font-weight: 800;"
+                                    class="px-3 py-1.5 rounded-xl transition cursor-pointer hover:bg-gray-50">
+                                    <i class="fas fa-shopping-bag mr-1"></i> Vendidas
+                                </button>
+                                <button type="button" onclick="setRecurrenceChartMode('conversion')" id="rec-mode-conversion"
+                                    style="background-color: #ffffff; color: #334155; border: 1.5px solid #cbd5e1; font-size: 11px; font-weight: 800;"
+                                    class="px-3 py-1.5 rounded-xl transition cursor-pointer hover:bg-gray-50">
+                                    <i class="fas fa-percentage mr-1"></i> Conversão (%)
+                                </button>
+                            </div>
+                        @endif
+                    </div>
+
+                    @if(($recurrenceStats['total_items'] ?? 0) === 0)
+                        <div class="p-8 text-center">
+                            <i class="fas fa-chart-pie text-3xl mb-2" style="color: #cbd5e1;"></i>
+                            <p style="color: #475569 !important;" class="text-xs font-bold">
+                                Esta live não possui itens bipados registrados para cálculo de recorrência (1ª, 2ª, 3ª live).
+                            </p>
+                            <p style="color: #64748b !important;" class="text-xs mt-1">
+                                Selecione uma live com bipagem de arara (como a Live #400) na tabela acima para ver o gráfico completo.
+                            </p>
+                        </div>
+                    @else
+                        <div class="p-4 sm:p-5 space-y-5">
+                            <!-- 3 Cards Resumo: Inéditas vs Repetidas vs Geral -->
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <div style="background-color: #ecfdf5; border: 1.5px solid #a7f3d0;" class="p-3.5 rounded-2xl flex items-center justify-between gap-3">
+                                    <div>
+                                        <span style="color: #065f46 !important; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em;" class="block">
+                                            Inéditas (1ª Live)
+                                        </span>
+                                        <div class="mt-1 flex items-baseline gap-2">
+                                            <strong style="color: #064e3b !important; font-size: 22px; font-weight: 900;">
+                                                {{ $recurrenceStats['new_count'] }}
+                                            </strong>
+                                            <span style="color: #047857 !important; font-size: 12px; font-weight: 800;">
+                                                ({{ number_format($recurrenceStats['new_pct'], 1, ',', '.') }}% da live)
+                                            </span>
+                                        </div>
+                                        <span style="color: #065f46 !important; font-size: 11px; font-weight: 700;" class="block mt-0.5">
+                                            {{ $recurrenceStats['new_sold'] }} vendidas &bull; <strong>{{ number_format($recurrenceStats['new_conversion'], 1, ',', '.') }}%</strong> conversão
+                                        </span>
+                                    </div>
+                                    <div style="background-color: #10b981; color: #ffffff; width: 40px; height: 40px;" class="rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
+                                        <i class="fas fa-star"></i>
+                                    </div>
+                                </div>
+
+                                <div style="background-color: #eef2ff; border: 1.5px solid #c7d2fe;" class="p-3.5 rounded-2xl flex items-center justify-between gap-3">
+                                    <div>
+                                        <span style="color: #3730a3 !important; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em;" class="block">
+                                            Repetidas (2ª+ Live)
+                                        </span>
+                                        <div class="mt-1 flex items-baseline gap-2">
+                                            <strong style="color: #1e1b4b !important; font-size: 22px; font-weight: 900;">
+                                                {{ $recurrenceStats['returning_count'] }}
+                                            </strong>
+                                            <span style="color: #4338ca !important; font-size: 12px; font-weight: 800;">
+                                                ({{ number_format($recurrenceStats['returning_pct'], 1, ',', '.') }}% da live)
+                                            </span>
+                                        </div>
+                                        <span style="color: #3730a3 !important; font-size: 11px; font-weight: 700;" class="block mt-0.5">
+                                            {{ $recurrenceStats['returning_sold'] }} vendidas &bull; <strong>{{ number_format($recurrenceStats['returning_conversion'], 1, ',', '.') }}%</strong> conversão
+                                        </span>
+                                    </div>
+                                    <div style="background-color: #4f46e5; color: #ffffff; width: 40px; height: 40px;" class="rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
+                                        <i class="fas fa-redo-alt"></i>
+                                    </div>
+                                </div>
+
+                                <div style="background-color: #f8fafc; border: 1.5px solid #cbd5e1;" class="p-3.5 rounded-2xl flex items-center justify-between gap-3">
+                                    <div>
+                                        <span style="color: #334155 !important; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.04em;" class="block">
+                                            Aproveitamento Geral
+                                        </span>
+                                        <div class="mt-1 flex items-baseline gap-2">
+                                            <strong style="color: #0f172a !important; font-size: 22px; font-weight: 900;">
+                                                {{ number_format($recurrenceStats['overall_conversion'], 1, ',', '.') }}%
+                                            </strong>
+                                            <span style="color: #475569 !important; font-size: 12px; font-weight: 800;">
+                                                ({{ $recurrenceStats['total_sold'] }}/{{ $recurrenceStats['total_items'] }})
+                                            </span>
+                                        </div>
+                                        <span style="color: #047857 !important; font-size: 11px; font-weight: 800;" class="block mt-0.5">
+                                            R$ {{ number_format($recurrenceStats['total_revenue'], 2, ',', '.') }} vendidos na arara
+                                        </span>
+                                    </div>
+                                    <div style="background-color: #0f172a; color: #ffffff; width: 40px; height: 40px;" class="rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm">
+                                        <i class="fas fa-bullseye"></i>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Gráfico de Pizza + Tabela Detalhada por Rodada -->
+                            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                                <!-- Coluna Esquerda: Gráfico de Pizza Interativo -->
+                                <div class="lg:col-span-5 flex flex-col items-center">
+                                    <div style="position: relative; width: 100%; max-width: 320px; height: 280px;">
+                                        <canvas id="liveRecurrenceChart"></canvas>
+                                    </div>
+
+                                    <!-- Legenda Clicável -->
+                                    <div class="mt-3 flex flex-wrap justify-center gap-2">
+                                        @foreach($recurrenceStats['buckets'] as $b)
+                                            <button type="button"
+                                                onclick="openRecurrenceBucket({{ $b['key'] }})"
+                                                style="background-color: {{ $b['bg'] }}; color: {{ $b['text'] }}; border: 1px solid {{ $b['border'] }}; font-size: 11px; font-weight: 800;"
+                                                class="px-2.5 py-1 rounded-full flex items-center gap-1.5 cursor-pointer hover:opacity-80 transition"
+                                                title="Clique para ver as {{ $b['total'] }} peças de {{ $b['label'] }}">
+                                                <span style="background-color: {{ $b['color'] }}; width: 9px; height: 9px; border-radius: 9999px; display: inline-block;"></span>
+                                                <span>{{ $b['short_label'] }}: {{ $b['total'] }} ({{ number_format($b['pct'], 1, ',', '.') }}%)</span>
+                                            </button>
+                                        @endforeach
+                                    </div>
+                                    <p style="color: #64748b !important; font-size: 11px;" class="mt-2 text-center">
+                                        Clique em uma fatia ou legenda para listar as peças daquela rodada.
+                                    </p>
+                                </div>
+
+                                <!-- Coluna Direita: Tabela Analítica por Rodada -->
+                                <div class="lg:col-span-7 space-y-3">
+                                    <div style="border: 1px solid #e2e8f0;" class="rounded-2xl overflow-hidden">
+                                        <div class="overflow-x-auto">
+                                            <table class="w-full text-left border-collapse text-xs">
+                                                <thead>
+                                                    <tr style="background-color: #f8fafc; border-bottom: 2px solid #e2e8f0; color: #475569; font-size: 10px; font-weight: 900; text-transform: uppercase;">
+                                                        <th class="p-3">Rodada</th>
+                                                        <th class="p-3 text-center">Peças</th>
+                                                        <th class="p-3" style="min-width: 110px;">% da Live</th>
+                                                        <th class="p-3 text-center">Vendidas</th>
+                                                        <th class="p-3 text-center">Sobraram</th>
+                                                        <th class="p-3 text-center">Conversão</th>
+                                                        <th class="p-3 text-right">Faturamento</th>
+                                                        <th class="p-3 text-center">Lista</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody style="color: #0f172a;">
+                                                    @foreach($recurrenceStats['buckets'] as $b)
+                                                        @php
+                                                            if ($b['conversion_pct'] >= 35) {
+                                                                $convBg = '#d1fae5'; $convTxt = '#065f46'; $convBorder = '#6ee7b7';
+                                                            } elseif ($b['conversion_pct'] >= 20) {
+                                                                $convBg = '#e0e7ff'; $convTxt = '#3730a3'; $convBorder = '#a5b4fc';
+                                                            } elseif ($b['conversion_pct'] > 0) {
+                                                                $convBg = '#fef3c7'; $convTxt = '#92400e'; $convBorder = '#fcd34d';
+                                                            } else {
+                                                                $convBg = '#fee2e2'; $convTxt = '#991b1b'; $convBorder = '#fca5a5';
+                                                            }
+                                                        @endphp
+                                                        <tr style="border-bottom: 1px solid #f1f5f9;" class="hover:bg-gray-50 transition cursor-pointer" onclick="openRecurrenceBucket({{ $b['key'] }})">
+                                                            <td class="p-3 whitespace-nowrap">
+                                                                <div class="flex items-center gap-2">
+                                                                    <span style="background-color: {{ $b['color'] }}; width: 11px; height: 11px; border-radius: 9999px; display: inline-block; flex-shrink: 0;"></span>
+                                                                    <strong style="color: #0f172a !important; font-weight: 800;">{{ $b['label'] }}</strong>
+                                                                </div>
+                                                            </td>
+                                                            <td class="p-3 text-center font-black" style="color: #0f172a !important;">
+                                                                {{ $b['total'] }}
+                                                            </td>
+                                                            <td class="p-3">
+                                                                <div class="flex items-center gap-2">
+                                                                    <div style="background-color: #f1f5f9; height: 7px; border-radius: 9999px; overflow: hidden; flex: 1; min-width: 50px;">
+                                                                        <div style="background-color: {{ $b['color'] }}; width: {{ min(100, $b['pct']) }}%; height: 100%; border-radius: 9999px;"></div>
+                                                                    </div>
+                                                                    <span style="color: #334155 !important; font-weight: 800; font-size: 11px; min-width: 38px; text-align: right;">
+                                                                        {{ number_format($b['pct'], 1, ',', '.') }}%
+                                                                    </span>
+                                                                </div>
+                                                            </td>
+                                                            <td class="p-3 text-center font-black" style="color: #047857 !important;">
+                                                                {{ $b['sold'] }}
+                                                            </td>
+                                                            <td class="p-3 text-center font-bold" style="color: #64748b !important;">
+                                                                {{ $b['unsold'] }}
+                                                            </td>
+                                                            <td class="p-3 text-center whitespace-nowrap">
+                                                                <span style="background-color: {{ $convBg }}; color: {{ $convTxt }}; border: 1px solid {{ $convBorder }}; font-size: 11px; font-weight: 900;" class="px-2 py-0.5 rounded-lg inline-block">
+                                                                    {{ number_format($b['conversion_pct'], 1, ',', '.') }}%
+                                                                </span>
+                                                            </td>
+                                                            <td class="p-3 text-right font-black whitespace-nowrap" style="color: #047857 !important;">
+                                                                R$ {{ number_format($b['revenue'], 2, ',', '.') }}
+                                                            </td>
+                                                            <td class="p-3 text-center">
+                                                                <button type="button"
+                                                                    onclick="event.stopPropagation(); openRecurrenceBucket({{ $b['key'] }})"
+                                                                    style="background-color: {{ $b['bg'] }}; color: {{ $b['text'] }}; border: 1px solid {{ $b['border'] }}; font-size: 11px; font-weight: 800;"
+                                                                    class="px-2.5 py-1 rounded-lg hover:opacity-80 transition cursor-pointer">
+                                                                    Ver
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    @endforeach
+                                                </tbody>
+                                                <tfoot>
+                                                    <tr style="background-color: #f8fafc; border-top: 2px solid #cbd5e1; color: #0f172a;">
+                                                        <td class="p-3 font-black">Total da Live</td>
+                                                        <td class="p-3 text-center font-black">{{ $recurrenceStats['total_items'] }}</td>
+                                                        <td class="p-3 font-black" style="color: #334155;">100,0%</td>
+                                                        <td class="p-3 text-center font-black" style="color: #047857;">{{ $recurrenceStats['total_sold'] }}</td>
+                                                        <td class="p-3 text-center font-bold" style="color: #64748b;">{{ $recurrenceStats['total_unsold'] }}</td>
+                                                        <td class="p-3 text-center">
+                                                            <span style="background-color: #0f172a; color: #ffffff; font-size: 11px; font-weight: 900;" class="px-2 py-0.5 rounded-lg inline-block">
+                                                                {{ number_format($recurrenceStats['overall_conversion'], 1, ',', '.') }}%
+                                                            </span>
+                                                        </td>
+                                                        <td class="p-3 text-right font-black" style="color: #047857;">
+                                                            R$ {{ number_format($recurrenceStats['total_revenue'], 2, ',', '.') }}
+                                                        </td>
+                                                        <td class="p-3 text-center">
+                                                            <button type="button"
+                                                                onclick="openRecurrenceBucket('all')"
+                                                                style="background-color: #e2e8f0; color: #0f172a; font-size: 11px; font-weight: 800;"
+                                                                class="px-2.5 py-1 rounded-lg hover:opacity-80 transition cursor-pointer">
+                                                                Todas
+                                                            </button>
+                                                        </td>
+                                                    </tr>
+                                                </tfoot>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    @if($recurrenceStats['new_count'] > 0 && $recurrenceStats['returning_count'] > 0)
+                                        @php
+                                            $diffConv = round($recurrenceStats['new_conversion'] - $recurrenceStats['returning_conversion'], 1);
+                                        @endphp
+                                        <div style="background-color: #f0fdfa; border: 1px solid #99f6e4; color: #115e59;" class="p-3 rounded-2xl text-xs flex items-start gap-2.5">
+                                            <i class="fas fa-lightbulb mt-0.5" style="color: #0d9488;"></i>
+                                            <div>
+                                                <strong style="color: #134e4a;">Leitura Rápida:</strong>
+                                                Peças <strong>inéditas (1ª Live)</strong> tiveram conversão de <strong>{{ number_format($recurrenceStats['new_conversion'], 1, ',', '.') }}%</strong>,
+                                                enquanto peças <strong>repetidas (2ª+ Live)</strong> converteram <strong>{{ number_format($recurrenceStats['returning_conversion'], 1, ',', '.') }}%</strong>
+                                                @if($diffConv > 0)
+                                                    (<strong>+{{ number_format($diffConv, 1, ',', '.') }} p.p.</strong> a favor das novidades).
+                                                @elseif($diffConv < 0)
+                                                    (<strong>+{{ number_format(abs($diffConv), 1, ',', '.') }} p.p.</strong> a favor das peças repetidas).
+                                                @else
+                                                    (mesmo desempenho nos dois grupos).
+                                                @endif
+                                            </div>
+                                        </div>
+                                    @endif
+                                </div>
+                            </div>
+
+                            <!-- Explorador Interativo de Peças por Recorrência -->
+                            <div style="border: 1px solid #e2e8f0; background-color: #f8fafc;" class="rounded-2xl overflow-hidden">
+                                <button type="button" onclick="toggleRecurrenceItemsPanel()"
+                                    style="background-color: #f8fafc; color: #0f172a; width: 100%;"
+                                    class="p-3.5 px-4 flex items-center justify-between text-left hover:bg-gray-100 transition cursor-pointer">
+                                    <span class="text-xs sm:text-sm font-black flex items-center gap-2" style="color: #0f172a !important;">
+                                        <i class="fas fa-list-ul" style="color: #4f46e5;"></i>
+                                        Explorar Lista Completa das {{ $recurrenceStats['total_items'] }} Peças por Recorrência
+                                        <span id="rec-active-filter-badge" style="background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; font-size: 10px; font-weight: 800; display: none;" class="px-2 py-0.5 rounded-full"></span>
+                                    </span>
+                                    <i id="rec-panel-chevron" class="fas fa-chevron-down text-xs" style="color: #475569;"></i>
+                                </button>
+
+                                <div id="recurrence-items-panel" style="display: none; background-color: #ffffff; border-top: 1px solid #e2e8f0;" class="p-4 space-y-3">
+                                    <!-- Filtros de Rodada, Status e Busca -->
+                                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                                        <div class="flex items-center gap-1.5 flex-wrap" id="rec-bucket-filters">
+                                            <button type="button" data-bucket="all" onclick="filterRecurrenceItems('all')"
+                                                style="background-color: #0f172a; color: #ffffff; border: 1px solid #0f172a; font-size: 11px; font-weight: 800;"
+                                                class="rec-bucket-btn px-2.5 py-1 rounded-xl cursor-pointer transition">
+                                                Todas ({{ $recurrenceStats['total_items'] }})
+                                            </button>
+                                            @foreach($recurrenceStats['buckets'] as $b)
+                                                <button type="button" data-bucket="{{ $b['key'] }}" onclick="filterRecurrenceItems({{ $b['key'] }})"
+                                                    data-bg="{{ $b['bg'] }}" data-text="{{ $b['text'] }}" data-border="{{ $b['border'] }}" data-color="{{ $b['color'] }}"
+                                                    style="background-color: {{ $b['bg'] }}; color: {{ $b['text'] }}; border: 1px solid {{ $b['border'] }}; font-size: 11px; font-weight: 800;"
+                                                    class="rec-bucket-btn px-2.5 py-1 rounded-xl cursor-pointer transition">
+                                                    {{ $b['short_label'] }} ({{ $b['total'] }})
+                                                </button>
+                                            @endforeach
+                                        </div>
+
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <select id="rec-status-filter" onchange="renderRecurrenceItemsTable()"
+                                                style="background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; font-size: 11px; font-weight: 700;"
+                                                class="rounded-xl px-2.5 py-1.5">
+                                                <option value="all">Status: Todos</option>
+                                                <option value="sold">Apenas Vendidas</option>
+                                                <option value="unsold">Apenas Sobraram</option>
+                                            </select>
+                                            <input type="text" id="rec-search-input" oninput="renderRecurrenceItemsTable()"
+                                                placeholder="Buscar #cód, peça, marca..."
+                                                style="background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; font-size: 11px; width: 200px;"
+                                                class="rounded-xl px-3 py-1.5" />
+                                        </div>
+                                    </div>
+
+                                    <div style="color: #64748b; font-size: 11px; font-weight: 700;" id="rec-items-counter"></div>
+
+                                    <div style="max-height: 420px; overflow-y: auto; border: 1px solid #e2e8f0;" class="rounded-xl">
+                                        <table class="w-full text-left border-collapse text-xs">
+                                            <thead style="position: sticky; top: 0; z-index: 5; background-color: #f8fafc; border-bottom: 1.5px solid #e2e8f0; color: #475569; font-size: 10px; font-weight: 900; text-transform: uppercase;">
+                                                <tr>
+                                                    <th class="p-2.5 pl-3">Cód. Live</th>
+                                                    <th class="p-2.5">Produto</th>
+                                                    <th class="p-2.5 text-center">Rodada</th>
+                                                    <th class="p-2.5">Lives Anteriores</th>
+                                                    <th class="p-2.5 text-right">Valor</th>
+                                                    <th class="p-2.5 pr-3 text-center">Status</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="rec-items-tbody" style="color: #0f172a;"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
                 </div>
 
                 <!-- DIVISÃO POR CANAIS & STATUS DAS SACOLAS DA LIVE -->
@@ -790,4 +1142,398 @@
         });
     }
 </script>
+
+@if($selectedLive && ($recurrenceStats['total_items'] ?? 0) > 0)
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+    (function () {
+        const RECURRENCE_DATA = @json($recurrenceStats);
+        const DASHBOARD_BASE_URL = @json(route('admin.lives.dashboard'));
+        let recurrenceChart = null;
+        let currentChartMode = 'total';
+        let currentBucketFilter = 'all';
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatBRL(val) {
+            return Number(val || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        }
+
+        // Plugin nativo do Chart.js para desenhar o total no centro do gráfico de rosca e % nas fatias >= 5%
+        const recurrenceLabelsPlugin = {
+            id: 'recurrenceLabelsPlugin',
+            afterDatasetsDraw(chart) {
+                const { ctx } = chart;
+                const type = chart.config.type;
+
+                if (type === 'doughnut') {
+                    const meta = chart.getDatasetMeta(0);
+                    if (!meta || !meta.data || !meta.data.length) return;
+
+                    const dataArr = chart.data.datasets[0].data || [];
+                    const sum = dataArr.reduce((a, b) => a + Number(b || 0), 0);
+
+                    // Texto central dentro da rosca
+                    const firstArc = meta.data[0];
+                    const cx = firstArc.x;
+                    const cy = firstArc.y;
+
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+
+                    ctx.fillStyle = '#0f172a';
+                    ctx.font = '900 28px system-ui, -apple-system, sans-serif';
+                    ctx.fillText(String(sum), cx, cy - 8);
+
+                    ctx.fillStyle = '#64748b';
+                    ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+                    ctx.fillText(currentChartMode === 'sold' ? 'PEÇAS VENDIDAS' : 'PEÇAS NA LIVE', cx, cy + 16);
+
+                    // Rótulos de % sobre fatias >= 5%
+                    if (sum > 0) {
+                        meta.data.forEach((arc, i) => {
+                            const val = Number(dataArr[i] || 0);
+                            const pct = (val / sum) * 100;
+                            if (pct < 5) return;
+
+                            const angle = (arc.startAngle + arc.endAngle) / 2;
+                            const r = (arc.innerRadius + arc.outerRadius) / 2;
+                            const x = cx + Math.cos(angle) * r;
+                            const y = cy + Math.sin(angle) * r;
+
+                            ctx.fillStyle = '#ffffff';
+                            ctx.font = '900 12px system-ui, -apple-system, sans-serif';
+                            ctx.shadowColor = 'rgba(15, 23, 42, 0.45)';
+                            ctx.shadowBlur = 4;
+                            ctx.fillText(Math.round(pct) + '%', x, y);
+                            ctx.shadowBlur = 0;
+                        });
+                    }
+                    ctx.restore();
+                } else if (type === 'bar') {
+                    const meta = chart.getDatasetMeta(0);
+                    if (!meta || !meta.data) return;
+                    const dataArr = chart.data.datasets[0].data || [];
+
+                    ctx.save();
+                    ctx.font = '800 11px system-ui, -apple-system, sans-serif';
+                    ctx.fillStyle = '#0f172a';
+                    ctx.textBaseline = 'middle';
+                    ctx.textAlign = 'left';
+
+                    meta.data.forEach((bar, i) => {
+                        const val = Number(dataArr[i] || 0);
+                        ctx.fillText(val.toFixed(1).replace('.', ',') + '%', bar.x + 6, bar.y);
+                    });
+                    ctx.restore();
+                }
+            }
+        };
+
+        function updateModeButtons(mode) {
+            const modes = ['total', 'sold', 'conversion'];
+            modes.forEach(m => {
+                const btn = document.getElementById('rec-mode-' + m);
+                if (!btn) return;
+                if (m === mode) {
+                    btn.style.backgroundColor = '#0f172a';
+                    btn.style.color = '#ffffff';
+                    btn.style.borderColor = '#0f172a';
+                } else {
+                    btn.style.backgroundColor = '#ffffff';
+                    btn.style.color = '#334155';
+                    btn.style.borderColor = '#cbd5e1';
+                }
+            });
+        }
+
+        function renderRecurrenceChart(mode) {
+            currentChartMode = mode || 'total';
+            updateModeButtons(currentChartMode);
+
+            const canvas = document.getElementById('liveRecurrenceChart');
+            if (!canvas || typeof window.Chart === 'undefined') return;
+
+            if (recurrenceChart) {
+                recurrenceChart.destroy();
+                recurrenceChart = null;
+            }
+
+            const buckets = RECURRENCE_DATA.buckets || [];
+            const labels = buckets.map(b => b.label);
+            const colors = buckets.map(b => b.color);
+
+            if (currentChartMode === 'conversion') {
+                const values = buckets.map(b => Number(b.conversion_pct || 0));
+                const maxVal = Math.max(50, Math.ceil((Math.max(...values, 10) + 12) / 10) * 10);
+
+                recurrenceChart = new window.Chart(canvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: buckets.map(b => b.short_label),
+                        datasets: [{
+                            label: 'Taxa de Conversão (%)',
+                            data: values,
+                            backgroundColor: colors,
+                            borderRadius: 8,
+                            barThickness: 26,
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        layout: {
+                            padding: { right: 46 }
+                        },
+                        onClick: function (evt, elements) {
+                            if (elements && elements.length > 0) {
+                                const b = buckets[elements[0].index];
+                                if (b) window.openRecurrenceBucket(b.key);
+                            }
+                        },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: function (ctx) {
+                                        const b = buckets[ctx.dataIndex];
+                                        return ` Conversão: ${Number(b.conversion_pct).toFixed(1).replace('.', ',')}% (${b.sold} de ${b.total} peças)`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                beginAtZero: true,
+                                max: Math.min(100, maxVal),
+                                grid: { color: '#f1f5f9' },
+                                ticks: {
+                                    color: '#475569',
+                                    font: { size: 11, weight: 'bold' },
+                                    callback: v => v + '%'
+                                }
+                            },
+                            y: {
+                                grid: { display: false },
+                                ticks: {
+                                    color: '#0f172a',
+                                    font: { size: 11, weight: 'bold' }
+                                }
+                            }
+                        }
+                    },
+                    plugins: [recurrenceLabelsPlugin]
+                });
+                return;
+            }
+
+            const isSoldMode = currentChartMode === 'sold';
+            const values = buckets.map(b => isSoldMode ? Number(b.sold || 0) : Number(b.total || 0));
+
+            recurrenceChart = new window.Chart(canvas.getContext('2d'), {
+                type: 'doughnut',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: values,
+                        backgroundColor: colors,
+                        borderColor: '#ffffff',
+                        borderWidth: 3,
+                        hoverOffset: 8,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '56%',
+                    onClick: function (evt, elements) {
+                        if (elements && elements.length > 0) {
+                            const b = buckets[elements[0].index];
+                            if (b) window.openRecurrenceBucket(b.key);
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function (ctx) {
+                                    const b = buckets[ctx.dataIndex];
+                                    if (!b) return '';
+                                    if (isSoldMode) {
+                                        return ` ${b.sold} vendidas (${Number(b.sold_share_pct).toFixed(1).replace('.', ',')}% das vendas) • Conv: ${Number(b.conversion_pct).toFixed(1).replace('.', ',')}%`;
+                                    }
+                                    return ` ${b.total} peças (${Number(b.pct).toFixed(1).replace('.', ',')}%) • ${b.sold} vendidas (${Number(b.conversion_pct).toFixed(1).replace('.', ',')}% conv.)`;
+                                }
+                            }
+                        }
+                    }
+                },
+                plugins: [recurrenceLabelsPlugin]
+            });
+        }
+
+        function updateBucketFilterButtons() {
+            const buttons = document.querySelectorAll('.rec-bucket-btn');
+            buttons.forEach(btn => {
+                const key = btn.getAttribute('data-bucket');
+                const isActive = String(currentBucketFilter) === String(key);
+
+                if (key === 'all') {
+                    btn.style.backgroundColor = isActive ? '#0f172a' : '#ffffff';
+                    btn.style.color = isActive ? '#ffffff' : '#334155';
+                    btn.style.borderColor = isActive ? '#0f172a' : '#cbd5e1';
+                } else {
+                    const bg = btn.getAttribute('data-bg');
+                    const text = btn.getAttribute('data-text');
+                    const border = btn.getAttribute('data-border');
+                    const color = btn.getAttribute('data-color');
+
+                    btn.style.backgroundColor = isActive ? color : bg;
+                    btn.style.color = isActive ? '#ffffff' : text;
+                    btn.style.borderColor = isActive ? color : border;
+                }
+            });
+
+            const badge = document.getElementById('rec-active-filter-badge');
+            if (badge) {
+                if (currentBucketFilter === 'all') {
+                    badge.style.display = 'none';
+                } else {
+                    const b = (RECURRENCE_DATA.buckets || []).find(x => String(x.key) === String(currentBucketFilter));
+                    badge.textContent = b ? ('Filtro: ' + b.short_label) : '';
+                    badge.style.display = b ? 'inline-block' : 'none';
+                }
+            }
+        }
+
+        window.renderRecurrenceItemsTable = function () {
+            const tbody = document.getElementById('rec-items-tbody');
+            const counter = document.getElementById('rec-items-counter');
+            if (!tbody) return;
+
+            const statusFilter = (document.getElementById('rec-status-filter')?.value) || 'all';
+            const search = ((document.getElementById('rec-search-input')?.value) || '').trim().toLowerCase();
+
+            const filtered = (RECURRENCE_DATA.items || []).filter(item => {
+                if (currentBucketFilter !== 'all' && String(item.bucket) !== String(currentBucketFilter)) {
+                    return false;
+                }
+                if (statusFilter === 'sold' && !item.is_sold) return false;
+                if (statusFilter === 'unsold' && item.is_sold) return false;
+                if (search) {
+                    const hay = (
+                        '#' + item.codigo_live + ' ' +
+                        item.item_code + ' ' +
+                        item.name + ' ' +
+                        item.brand + ' ' +
+                        item.size
+                    ).toLowerCase();
+                    if (!hay.includes(search)) return false;
+                }
+                return true;
+            });
+
+            if (counter) {
+                counter.textContent = `Exibindo ${filtered.length} de ${RECURRENCE_DATA.total_items} peças`;
+            }
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center" style="color: #64748b; font-weight: 700;">Nenhuma peça encontrada com os filtros atuais.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(item => {
+                const prevLivesHtml = (item.previous_lives && item.previous_lives.length > 0)
+                    ? item.previous_lives.map(lid =>
+                        `<a href="${DASHBOARD_BASE_URL}?live_id=${lid}#recorrencia-live" style="background-color: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; font-size: 10px; font-weight: 800; text-decoration: none;" class="px-1.5 py-0.5 rounded inline-block mr-1 mb-0.5 hover:bg-indigo-50">#${lid}</a>`
+                    ).join('')
+                    : '<span style="color: #059669; font-size: 11px; font-weight: 700;">Estreia nesta live</span>';
+
+                const metaParts = [];
+                if (item.brand) metaParts.push(escapeHtml(item.brand));
+                if (item.size) metaParts.push('Tam: ' + escapeHtml(item.size));
+                if (item.item_code) metaParts.push('SKU: ' + escapeHtml(item.item_code));
+
+                const statusBadge = item.is_sold
+                    ? '<span style="background-color: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; font-size: 10px; font-weight: 900;" class="px-2 py-0.5 rounded-md inline-block">Vendida</span>'
+                    : '<span style="background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-size: 10px; font-weight: 800;" class="px-2 py-0.5 rounded-md inline-block">Sobrou</span>';
+
+                return `
+                    <tr style="border-bottom: 1px solid #f1f5f9;" class="hover:bg-gray-50">
+                        <td class="p-2.5 pl-3 whitespace-nowrap">
+                            <span style="background-color: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; font-size: 11px; font-weight: 900;" class="font-mono px-2 py-0.5 rounded-lg inline-block">
+                                #${escapeHtml(item.codigo_live || '-')}
+                            </span>
+                        </td>
+                        <td class="p-2.5">
+                            <div style="color: #0f172a; font-weight: 800;">${escapeHtml(item.name)}</div>
+                            ${metaParts.length ? `<div style="color: #64748b; font-size: 10px; font-weight: 600;">${metaParts.join(' &bull; ')}</div>` : ''}
+                        </td>
+                        <td class="p-2.5 text-center whitespace-nowrap">
+                            <span style="background-color: ${item.bucket_bg}; color: ${item.bucket_text}; border: 1px solid ${item.bucket_border}; font-size: 10px; font-weight: 900;" class="px-2 py-0.5 rounded-full inline-block">
+                                ${escapeHtml(item.bucket_label)}
+                            </span>
+                        </td>
+                        <td class="p-2.5">${prevLivesHtml}</td>
+                        <td class="p-2.5 text-right whitespace-nowrap" style="color: #0f172a; font-weight: 800;">
+                            ${formatBRL(item.price)}
+                        </td>
+                        <td class="p-2.5 pr-3 text-center whitespace-nowrap">${statusBadge}</td>
+                    </tr>
+                `;
+            }).join('');
+        };
+
+        window.setRecurrenceChartMode = function (mode) {
+            renderRecurrenceChart(mode);
+        };
+
+        window.filterRecurrenceItems = function (bucketKey) {
+            currentBucketFilter = bucketKey;
+            updateBucketFilterButtons();
+            window.renderRecurrenceItemsTable();
+        };
+
+        window.toggleRecurrenceItemsPanel = function (forceOpen) {
+            const panel = document.getElementById('recurrence-items-panel');
+            const chevron = document.getElementById('rec-panel-chevron');
+            if (!panel) return;
+
+            const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : (panel.style.display === 'none');
+            panel.style.display = shouldOpen ? 'block' : 'none';
+            if (chevron) {
+                chevron.className = shouldOpen ? 'fas fa-chevron-up text-xs' : 'fas fa-chevron-down text-xs';
+            }
+            if (shouldOpen) {
+                updateBucketFilterButtons();
+                window.renderRecurrenceItemsTable();
+            }
+        };
+
+        window.openRecurrenceBucket = function (bucketKey) {
+            currentBucketFilter = bucketKey;
+            window.toggleRecurrenceItemsPanel(true);
+            const panel = document.getElementById('recurrence-items-panel');
+            if (panel) {
+                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => renderRecurrenceChart('total'));
+        } else {
+            renderRecurrenceChart('total');
+        }
+    })();
+</script>
+@endif
 @endsection
