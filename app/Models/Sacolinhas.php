@@ -40,6 +40,13 @@ class Sacolinhas extends Model
             $builder->where('status', '!=', 'pedido');
         });
 
+        static::saving(function ($sacolinha) {
+            // Peças de brechó são únicas: nunca permitir quantidade maior que 1 na sacolinha
+            if ((int) ($sacolinha->quantity ?? 1) !== 1) {
+                $sacolinha->quantity = 1;
+            }
+        });
+
         static::creating(function ($sacolinha) {
             // 1. Se brecho_id já foi definido explicitamente, mantém e não sobrescreve
             if (!empty($sacolinha->brecho_id)) {

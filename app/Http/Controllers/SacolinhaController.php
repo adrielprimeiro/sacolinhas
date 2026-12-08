@@ -855,11 +855,11 @@ class SacolinhaController extends Controller
 					->first();
 
 				if ($sacolinhaItem) {
-					$sacolinhaItem->quantity += $quantity;
+					$sacolinhaItem->quantity = 1;
 					if (array_key_exists('obs', $validated)) $sacolinhaItem->obs = $validated['obs'];
 					if (array_key_exists('price', $validated) && $validated['price'] !== null) $sacolinhaItem->price = $price;
 					$sacolinhaItem->save();
-					$message = 'Quantidade atualizada.';
+					$message = 'Item já estava na sacolinha (quantidade mantida em 1).';
 				} else {
 					$itemObj = DB::table('items')->where('id', $itemId)->first(['id', 'brecho_id']);
 					$brechoId = (!empty($itemObj->brecho_id) && $itemObj->brecho_id > 1)
@@ -870,7 +870,7 @@ class SacolinhaController extends Controller
 						'user_id' => $userId,
 						'item_id' => $itemId,
 						'live_id' => $liveId,
-						'quantity' => $quantity,
+						'quantity' => 1,
 						'price' => $price,
 						'add_at' => now(),
 						'tray' => $validated['tray'] ?? null,
