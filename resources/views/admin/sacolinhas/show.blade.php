@@ -198,6 +198,9 @@
                                         <div>
                                             <p class="text-sm font-semibold text-gray-800 leading-tight">
                                                 {{ $item->nome_do_produto }}
+                                                @if(($item->quantity ?? 1) > 1)
+                                                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 ml-1">×{{ $item->quantity }}</span>
+                                                @endif
                                             </p>
                                             <p class="text-xs text-gray-500 mt-0.5">
                                                 Cod: <span class="font-bold">{{ $item->codigo }}</span>
@@ -220,7 +223,10 @@
                                 </td>
 
                                 <td class="px-4 py-3 text-sm font-bold text-gray-800">
-                                    R$ {{ number_format($item->price ?? 0, 2, ',', '.') }}
+                                    R$ {{ number_format(($item->price ?? 0) * ($item->quantity ?? 1), 2, ',', '.') }}
+                                    @if(($item->quantity ?? 1) > 1)
+                                        <span class="block text-[10px] font-normal text-gray-500">({{ $item->quantity }} × R$ {{ number_format($item->price ?? 0, 2, ',', '.') }})</span>
+                                    @endif
                                 </td>
 
                                 <td class="px-4 py-3 text-center">
@@ -244,7 +250,7 @@
                                     <input type="checkbox" 
                                            value="{{ $item->sacolinha_id }}" 
                                            data-item-id="{{ $item->item_id }}"
-                                           data-price="{{ $item->price }}"
+                                           data-price="{{ ($item->price ?? 0) * ($item->quantity ?? 1) }}"
                                            @change="updateSelection($event)"
                                            :checked="selectedIds.includes({{ $item->sacolinha_id }})"
                                            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-5 w-5 cursor-pointer">
@@ -619,7 +625,7 @@ function sacolinhaAdmin() {
         selectedTotal: 0,
         allItems: [
             @foreach($itens as $item)
-                { id: {{ $item->sacolinha_id }}, itemId: {{ $item->item_id }}, price: {{ $item->price ?? 0 }} },
+                { id: {{ $item->sacolinha_id }}, itemId: {{ $item->item_id }}, price: {{ ($item->price ?? 0) * ($item->quantity ?? 1) }} },
             @endforeach
         ],
         cepInput: '{{ $user->cep ?? '' }}',

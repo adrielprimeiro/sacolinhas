@@ -28,7 +28,7 @@ class AdminSacolinhaController extends Controller
                 DB::raw('COALESCE(s.brecho_id, 1) as brecho_id'),
                 DB::raw('COALESCE(b.nome, "Minha Mania") as brecho_nome'),
                 DB::raw('MIN(s.add_at) as aberto_em'),
-                DB::raw('SUM(s.price) as total_valor'),
+                DB::raw('SUM(s.price * COALESCE(s.quantity, 1)) as total_valor'),
                 DB::raw('COUNT(s.item_id) as total_itens')
             ]);
 
@@ -164,6 +164,7 @@ class AdminSacolinhaController extends Controller
                 's.id as sacolinha_id',
                 's.item_id',
                 's.live_id',
+                's.quantity',
                 's.price',
                 's.preco_manual',
                 's.add_at',
@@ -202,7 +203,7 @@ class AdminSacolinhaController extends Controller
             }
         }
 
-        $total = (float) $itens->sum('price');
+        $total = (float) $itens->sum(fn($it) => (float) $it->price * (int) ($it->quantity ?? 1));
         $brechos = \App\Models\Brecho::where('ativo', 1)->orderBy('id')->get();
         $brechoAtual = DB::table('brechos')->where('id', $brechoId)->first();
 
@@ -633,6 +634,7 @@ class AdminSacolinhaController extends Controller
                 's.id as sacolinha_id',
                 's.item_id',
                 's.live_id',
+                's.quantity',
                 's.price',
                 's.preco_manual',
                 's.add_at',
@@ -666,7 +668,7 @@ class AdminSacolinhaController extends Controller
             }
         }
 
-        $total = (float) $itens->sum('price');
+        $total = (float) $itens->sum(fn($it) => (float) $it->price * (int) ($it->quantity ?? 1));
 
         if ($brechoId > 1) {
             $valorPago = 0.0;

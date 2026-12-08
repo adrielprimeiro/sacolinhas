@@ -1204,8 +1204,8 @@ class LiveChatController extends Controller
                     ->first();
 
                 if ($userExistingSac) {
-                    $userExistingSac->increment('quantity');
                     $userExistingSac->update([
+                        'quantity' => 1,
                         'price' => $price,
                         'updated_at' => now()
                     ]);
@@ -3592,12 +3592,12 @@ class LiveChatController extends Controller
                     ->first();
 
                 if ($userExisting) {
-                    $userExisting->increment('quantity');
                     $userExisting->update([
+                        'quantity' => 1,
                         'price' => $price,
                         'updated_at' => now()
                     ]);
-                    $msgSuccess = 'Mais 1 unidade adicionada à sacola desta cliente!';
+                    $msgSuccess = 'Este item já estava na sacola desta cliente (quantidade mantida em 1).';
                 } else {
                     // 1. Criar a sacolinha do cliente nesta live (permite colocar o mesmo item em sacolinhas de clientes diferentes)
                     Sacolinhas::create([

@@ -532,7 +532,7 @@ class LojaController extends Controller
                     ->first();
 
                 if ($sacolinhaItem) {
-                    $sacolinhaItem->quantity += $quantity;
+                    $sacolinhaItem->quantity = 1;
                     if (array_key_exists('obs', $validated)) {
                         $sacolinhaItem->obs = $validated['obs'];
                     }

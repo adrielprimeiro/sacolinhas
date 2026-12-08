@@ -52,13 +52,12 @@ class SacolinhaController extends Controller
                 ])->first();
 
                 if ($sacolaExistente) {
-                    $sacolaExistente->increment('quantity');
                     return [
                         'success' => true,
                         'sacolinha' => $sacolaExistente,
                         'status' => $sacolaExistente->status,
-                        'price' => $priceToStore,
-                        'incremented' => true
+                        'price' => $sacolaExistente->price,
+                        'already_in_bag' => true
                     ];
                 }
 
