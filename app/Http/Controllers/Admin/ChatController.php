@@ -78,7 +78,7 @@ class ChatController extends Controller
 		$conversations = $query->get();
 
 		// Adiciona contagem de não lidas e calcula window_expires_at
-		$conversations->each(function ($conv) {
+		$conversations->each(function ($conv) use ($isMaster) {
 			$conv->unread_count = DB::table('whatsapp_messages')
 				->where('user_id', $conv->user_id)
 				->where('direction', 'inbound')
