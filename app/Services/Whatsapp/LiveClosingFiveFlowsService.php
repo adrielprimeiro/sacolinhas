@@ -392,15 +392,18 @@ class LiveClosingFiveFlowsService
     }
 
     /**
-     * Calcula opções reais de frete via ShippingCalculatorService (modelo histórico) + MelhorEnvioService
-     * para responder instantaneamente no botão "Quitar e Enviar" / "Fechar e Enviar" / envio de CEP.
+     * Calcula o frete (Jadlog .Package) sobre TODA a sacolinha aberta da cliente via
+     * ShippingCalculatorService (modelo histórico) + MelhorEnvioService, somando o total da sacolinha
+     * (considerando crédito/débito em conta corrente) para responder na hora.
      */
     protected function buildShippingQuoteReply(?User $user, string $primeiroNome, ?int $liveId, ?string $cepOverride = null): array
     {
+        $pix = self::PIX_KEY_MATRIZ;
+
         $fallback = [
             'body' => "Ótimo, *{$primeiroNome}*!\n"
                 . "📦 Vamos preparar o seu envio.\n\n"
-                . "• Me manda aqui o seu *CEP* que eu calculo as opções de frete na hora, ou\n"
+                . "• Me manda aqui o seu *CEP* que eu calculo o frete na hora, ou\n"
                 . "• Toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
             'cta_text' => 'Calcular e Enviar',
             'footer'   => 'Acesso direto sem senha • Minha Mania',
@@ -425,85 +428,123 @@ class LiveClosingFiveFlowsService
             return $fallback;
         }
 
-        // Busca itens abertos na sacolinha (ou fallback itens da live atual se já viraram pedido em teste)
-        $itemIds = DB::table('sacolinhas')
+        // Busca TODA a sacolinha aberta da cliente (todas as lives com status != 'pedido')
+        $sacolaRows = DB::table('sacolinhas')
             ->where('user_id', $user->id)
             ->where('status', '!=', 'pedido')
-            ->pluck('item_id')
-            ->filter()
-            ->unique()
-            ->values()
-            ->toArray();
+            ->get(['item_id', 'quantity', 'price']);
 
-        if (empty($itemIds) && $liveId) {
-            $itemIds = DB::table('sacolinhas')
+        // Fallback apenas para testes onde os itens da live já viraram pedido
+        if ($sacolaRows->isEmpty() && $liveId) {
+            $sacolaRows = DB::table('sacolinhas')
                 ->where('user_id', $user->id)
                 ->where('live_id', $liveId)
-                ->pluck('item_id')
-                ->filter()
-                ->unique()
-                ->values()
-                ->toArray();
+                ->get(['item_id', 'quantity', 'price']);
         }
 
+        $itemIds = $sacolaRows->pluck('item_id')->filter()->unique()->values()->toArray();
         if (empty($itemIds)) {
             return $fallback;
+        }
+
+        $valorSacolinha = 0.0;
+        foreach ($sacolaRows as $row) {
+            $valorSacolinha += max(1, (int) ($row->quantity ?? 1)) * (float) ($row->price ?? 0);
         }
 
         try {
             $calculator = app(ShippingCalculatorService::class);
             $melhorEnvio = app(MelhorEnvioService::class);
             $packageData = $calculator->calculateForItems($itemIds);
-            $quote = $melhorEnvio->calculateShipping($cepRaw, $packageData);
+            // Garante que o valor segurado cubra o valor real da sacolinha aberta
+            if ($valorSacolinha > 0) {
+                $packageData['insurance_value'] = round(max(10.0, $valorSacolinha), 2);
+            }
 
+            $quote = $melhorEnvio->calculateShipping($cepRaw, $packageData);
             if (empty($quote['success']) || empty($quote['options'])) {
                 return $fallback;
             }
 
-            // Seleciona até 3 opções mais interessantes (evitando repetir mesma modalidade)
-            $validOptions = array_values(array_filter($quote['options'], fn($o) => isset($o['price']) && (float) $o['price'] > 0));
-            usort($validOptions, fn($a, $b) => (float) $a['price'] <=> (float) $b['price']);
-
-            $picked = [];
-            $seenNames = [];
-            foreach ($validOptions as $opt) {
-                $company = trim((string) ($opt['company']['name'] ?? ''));
-                $name = trim((string) ($opt['name'] ?? ''));
-                $label = trim($company !== '' && !str_contains(mb_strtolower($name), mb_strtolower($company)) ? "{$company} {$name}" : $name);
-                if ($label === '' || isset($seenNames[$label])) {
-                    continue;
-                }
-                $seenNames[$label] = true;
-                $picked[] = [
-                    'label' => $label,
-                    'price' => number_format((float) $opt['price'], 2, ',', '.'),
-                    'days'  => isset($opt['delivery_time']) ? (int) $opt['delivery_time'] : null,
-                ];
-                if (count($picked) >= 3) {
-                    break;
-                }
-            }
-
-            if (empty($picked)) {
+            $validOptions = array_values(array_filter(
+                $quote['options'],
+                fn($o) => isset($o['price']) && (float) $o['price'] > 0
+            ));
+            if (empty($validOptions)) {
                 return $fallback;
             }
 
-            $cepFmt = substr($cepRaw, 0, 5) . '-' . substr($cepRaw, 5, 3);
-            $linhas = [];
-            foreach ($picked as $p) {
-                $prazo = $p['days'] ? " _({$p['days']} dias úteis)_" : '';
-                $linhas[] = "• *{$p['label']}:* R$ {$p['price']}{$prazo}";
+            // Prioridade absoluta: Jadlog .Package (padrão da expedição Minha Mania)
+            $chosen = null;
+            foreach ($validOptions as $opt) {
+                $company = mb_strtolower((string) ($opt['company']['name'] ?? ''));
+                $name = mb_strtolower((string) ($opt['name'] ?? ''));
+                if (str_contains($name, 'package') && (str_contains($company, 'jadlog') || str_contains($name, '.package'))) {
+                    $chosen = $opt;
+                    break;
+                }
             }
-            $linhas[] = "• *Retirar na Loja:* Grátis";
+            // Fallback 1: qualquer outra modalidade Jadlog (ex: .Com) caso .Package não atenda o CEP
+            if (!$chosen) {
+                foreach ($validOptions as $opt) {
+                    $company = mb_strtolower((string) ($opt['company']['name'] ?? ''));
+                    if (str_contains($company, 'jadlog')) {
+                        $chosen = $opt;
+                        break;
+                    }
+                }
+            }
+            // Fallback 2: opção mais econômica disponível (ex: PAC)
+            if (!$chosen) {
+                usort($validOptions, fn($a, $b) => (float) $a['price'] <=> (float) $b['price']);
+                $chosen = $validOptions[0];
+            }
+
+            $valorFrete = round((float) $chosen['price'], 2);
+            $cepFmt = substr($cepRaw, 0, 5) . '-' . substr($cepRaw, 5, 3);
+
+            // Consulta saldo em conta corrente (crédito já pago ou débito pendente anterior)
+            $saldoCliente = (float) (DB::table('conta_corrente')
+                ->where('user_id', $user->id)
+                ->orderByDesc('data_movimentacao')
+                ->orderByDesc('id')
+                ->value('saldo_atual') ?? 0);
+
+            $totalBruto = round($valorSacolinha + $valorFrete, 2);
+            $resumoLinhas = [
+                'Valor da Sacolinha: R$ ' . number_format($valorSacolinha, 2, ',', '.'),
+            ];
+
+            if ($saldoCliente < -0.009) {
+                $debitoAnterior = round(abs($saldoCliente), 2);
+                $valorTotal = round($totalBruto + $debitoAnterior, 2);
+                $resumoLinhas[] = 'Saldo Pendente Anterior: R$ ' . number_format($debitoAnterior, 2, ',', '.');
+                $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
+                $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
+            } elseif ($saldoCliente > 0.009) {
+                $creditoAplicado = round(min($totalBruto, $saldoCliente), 2);
+                $valorTotal = round(max(0.0, $totalBruto - $creditoAplicado), 2);
+                $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
+                $resumoLinhas[] = 'Crédito em Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
+                $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
+            } else {
+                $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
+                $resumoLinhas[] = '*Valor Total: R$ ' . number_format($totalBruto, 2, ',', '.') . '*';
+            }
+
+            $freteFmt = number_format($valorFrete, 2, ',', '.');
 
             $body = "Ótimo, *{$primeiroNome}*!\n"
-                . "📦 Já calculei o frete para o CEP *{$cepFmt}* (" . count($itemIds) . " peça(s)):\n\n"
-                . implode("\n", $linhas) . "\n\n"
-                . "• Toque no botão abaixo para escolher a opção e fechar tudo sozinha (PIX ou cartão), ou me manda outro CEP se quiser alterar:";
+                . "📦 Já calculei o valor do frete para o CEP *{$cepFmt}*: *R$ {$freteFmt}*\n\n"
+                . implode("\n", $resumoLinhas) . "\n\n"
+                . "Pagamento:\n"
+                . "• Pelo *PIX* (`{$pix}` e mandar o comprovante aqui),\n"
+                . "• Pedir o link do cartão ou\n"
+                . "• Resolver sozinha no site em 1 toque no botão abaixo:";
 
             return [
                 'body'     => $body,
-                'cta_text' => 'Calcular e Enviar',
+                'cta_text' => 'Fechar no Site',
                 'footer'   => 'Acesso direto sem senha • Minha Mania',
             ];
         } catch (\Throwable $e) {
