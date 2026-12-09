@@ -807,7 +807,13 @@
                         $hasCutTimes = $item['cut_start_sec'] !== null && $item['cut_end_sec'] !== null;
                         $isEdited = ($item['video_cut_status'] ?? '') === 'edited';
                         $cutSt = $item['video_cut_status'] ?? '';
+                        $isReused = ($cutSt === 'reused');
+                        $isSoldCleaned = ($cutSt === 'sold_cleaned');
+                        $isReplaced = ($cutSt === 'replaced');
                         $isRendered = ($cutSt !== 'pending') && (in_array($cutSt, ['recorded', 'edited']) || !empty($item['video_cut_url']));
+                        $isAlreadyResolved = $isRendered || $isReused || $isSoldCleaned || $isReplaced;
+                        $cutElig = $item['cut_eligibility'] ?? 'cut';
+                        $reusedFromLiveId = $item['reused_from_live_id'] ?? null;
                         $isInvalidTime = !empty($item['is_past_video']);
                         $auditSt = $item['audit_status'] ?? '';
                         $auditScore = $item['audit_score'] ?? null;
@@ -821,6 +827,8 @@
                     <div id="item-card-{{ $item['live_item_id'] }}" 
                          data-has-cut="{{ $hasCutTimes ? '1' : '0' }}"
                          data-is-rendered="{{ $isRendered ? '1' : '0' }}"
+                         data-is-resolved="{{ $isAlreadyResolved ? '1' : '0' }}"
+                         data-cut-eligibility="{{ $cutElig }}"
                          data-is-edited="{{ $isEdited ? '1' : '0' }}"
                          data-is-invalid-time="{{ $isInvalidTime ? '1' : '0' }}"
                          data-has-thumbnail="{{ $hasThumb ? '1' : '0' }}"
@@ -829,7 +837,7 @@
                          data-code="{{ $item['codigo_live'] }}"
                          data-search="{{ strtolower($item['codigo_live'] . ' ' . $item['item_codigo'] . ' ' . $item['item_name'] . ' ' . ($item['buyer_name'] ?? '')) }}"
                          onclick="selectActiveItem({{ $item['live_item_id'] }}, '{{ $item['cut_start_formatted'] ?: ($item['cut_start_sec'] ?? 0) }}')"
-                         class="item-card bg-white hover:bg-gray-50 rounded-2xl border {{ $isAuditBad ? 'border-red-500 bg-red-50/40' : ($isEdited ? 'border-purple-400 bg-purple-50/20' : ($isRendered ? 'border-green-400 bg-green-50/20' : ($isInvalidTime ? 'border-rose-400 bg-rose-50/20' : ($hasCutTimes ? 'border-indigo-300' : 'border-amber-300 bg-amber-50/30')))) }} p-4 transition duration-150 shadow-sm cursor-pointer relative group">
+                         class="item-card bg-white hover:bg-gray-50 rounded-2xl border {{ $isAuditBad ? 'border-red-500 bg-red-50/40' : ($isEdited ? 'border-purple-400 bg-purple-50/20' : ($isRendered ? 'border-green-400 bg-green-50/20' : ($isReused ? 'border-blue-300 bg-blue-50/20' : ($isInvalidTime ? 'border-rose-400 bg-rose-50/20' : ($hasCutTimes ? 'border-indigo-300' : 'border-amber-300 bg-amber-50/30'))))) }} p-4 transition duration-150 shadow-sm cursor-pointer relative group">
                         
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             
@@ -862,7 +870,7 @@
                                                 Sem preço (fora do site)
                                             </span>
                                         @endif
-                                        @if(!$hasThumb && $cutSt !== 'sold_cleaned' && $auditSt !== 'rejected')
+                                        @if(!$hasThumb && !in_array($cutSt, ['sold_cleaned', 'reused', 'replaced'], true) && $auditSt !== 'rejected')
                                             <span class="px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-xs" style="background-color: #fee2e2; color: #991b1b; border: 1px solid #fca5a5;" title="Peça sem capa vinculada (items.image / item_media) — bloqueada na Loja Online">
                                                 <i class="fas fa-image"></i> Sem capa (fora do site)
                                             </span>
@@ -898,6 +906,26 @@
                                         @elseif($isRendered)
                                             <span id="badge-status-{{ $item['live_item_id'] }}" class="px-2 py-0.5 rounded-lg text-[10px] font-black bg-green-600 text-white flex items-center gap-1 shadow-xs" style="background-color: #16a34a; color: #ffffff !important;" title="Corte fatiado em MP4">
                                                 <i class="fas fa-check-circle"></i> Fatiado
+                                            </span>
+                                        @elseif($isReused)
+                                            <span id="badge-status-{{ $item['live_item_id'] }}" class="px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-xs" style="background-color: #e0f2fe; color: #075985; border: 1px solid #7dd3fc;" title="{{ $item['cut_eligibility_reason'] ?? 'Vídeo válido reaproveitado de live anterior' }} — clique na tesoura individual se quiser substituir">
+                                                <i class="fas fa-recycle"></i> Reaproveitado {{ $reusedFromLiveId ? "(Live #{$reusedFromLiveId})" : '' }}
+                                            </span>
+                                        @elseif($isSoldCleaned)
+                                            <span id="badge-status-{{ $item['live_item_id'] }}" class="px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-xs" style="background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;" title="Corte pulado/limpo pois o item já possui pedido fechado ou status definitivo">
+                                                <i class="fas fa-box-check"></i> Pedido / Limpo
+                                            </span>
+                                        @elseif($isReplaced)
+                                            <span id="badge-status-{{ $item['live_item_id'] }}" class="px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-xs" style="background-color: #f3e8ff; color: #6b21a8; border: 1px solid #d8b4fe;" title="Corte antigo substituído por vídeo mais recente de outra live">
+                                                <i class="fas fa-exchange-alt"></i> Substituído
+                                            </span>
+                                        @elseif($cutElig === 'reuse')
+                                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 shadow-xs" style="background-color: #f0f9ff; color: #0369a1; border: 1px solid #bae6fd;" title="{{ $item['cut_eligibility_reason'] ?? 'Já possui vídeo válido de live anterior — será reaproveitado no Modo Inteligente' }}">
+                                                <i class="fas fa-recycle"></i> Já tem vídeo {{ $reusedFromLiveId ? "(Live #{$reusedFromLiveId})" : '' }}
+                                            </span>
+                                        @elseif($cutElig === 'skip_pedido')
+                                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-1 shadow-xs" style="background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;" title="{{ $item['cut_eligibility_reason'] ?? 'Item já em pedido fechado — será pulado no Modo Inteligente' }}">
+                                                <i class="fas fa-box"></i> Em Pedido
                                             </span>
                                         @endif
                                     </div>
@@ -1508,16 +1536,44 @@
                         <span class="font-mono text-emerald-800 font-extrabold">{{ $stats['items_rendered'] }} / {{ $stats['total_items'] }} prontos</span>
                     </div>
                     @php
-                        $pendingCuts = max(0, $stats['total_items'] - $stats['items_rendered']);
+                        $resolvedCount = ($stats['items_rendered'] ?? 0) + ($stats['items_reused'] ?? 0) + ($stats['items_skipped_sold'] ?? 0);
+                        $pendingCuts = max(0, ($stats['total_items'] ?? 0) - $resolvedCount);
+                        $smartPendingCuts = (int) ($stats['items_smart_pending'] ?? $pendingCuts);
+                        $wouldReuseTotal = (int) ($stats['items_would_reuse'] ?? 0) + (int) ($stats['items_reused'] ?? 0);
+                        $wouldSkipPedidoTotal = (int) ($stats['items_would_skip_pedido'] ?? 0) + (int) ($stats['items_skipped_sold'] ?? 0);
                     @endphp
-                    <div class="text-[11px] text-gray-600">
+                    <div class="text-[11px] text-gray-700 space-y-1">
                         @if($pendingCuts > 0)
-                            Restam <strong>{{ $pendingCuts }} vídeo(s)</strong> pendentes de renderização.
+                            <div>Restam <strong>{{ $pendingCuts }} item(ns)</strong> pendente(s) na fila ({{ $smartPendingCuts }} corte(s) novo(s) no Modo Inteligente).</div>
                         @else
-                            ✓ Todos os vídeos desta live já foram fatiados e salvos em disco!
+                            <div>✓ Todos os vídeos desta live já foram resolvidos (fatiados, reaproveitados ou pulados)!</div>
+                        @endif
+                        @if($wouldReuseTotal > 0 || $wouldSkipPedidoTotal > 0)
+                            <div class="flex flex-wrap gap-1.5 pt-1">
+                                @if($wouldReuseTotal > 0)
+                                    <span style="background-color: #e0f2fe; color: #075985; border: 1px solid #7dd3fc; font-size: 10px; font-weight: 800;" class="px-2 py-0.5 rounded-md">
+                                        ♻️ {{ $wouldReuseTotal }} já têm vídeo válido (reaproveitados)
+                                    </span>
+                                @endif
+                                @if($wouldSkipPedidoTotal > 0)
+                                    <span style="background-color: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; font-size: 10px; font-weight: 800;" class="px-2 py-0.5 rounded-md">
+                                        📦 {{ $wouldSkipPedidoTotal }} em pedido fechado (pulados)
+                                    </span>
+                                @endif
+                            </div>
                         @endif
                     </div>
                 </div>
+
+                <!-- Modo Inteligente de Economia (Reaproveitamento + Pedidos) -->
+                <label class="p-3 rounded-xl flex items-start gap-2.5 cursor-pointer" style="background-color: #ecfdf5; border: 1px solid #a7f3d0;">
+                    <input type="checkbox" id="toggle-smart-cut-mode" checked class="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500">
+                    <div style="color: #065f46;" class="text-[11px] leading-snug">
+                        <strong style="color: #064e3b;">Modo Inteligente (Recomendado):</strong>
+                        reaproveita vídeos válidos de lives anteriores (exceto se &lt;12s, rejeitado ou se o preço mudou) e pula peças já fechadas em <strong>pedido</strong>.
+                        <span style="color: #047857; display: block; margin-top: 2px;">✓ Peças em <strong>sacolinha aberta</strong> continuam sendo fatiadas normalmente para a cliente ver no portal.</span>
+                    </div>
+                </label>
 
                 <!-- Configuração de Sincronia de Áudio (Compensação de Lip-Sync) -->
                 <div class="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
@@ -3016,7 +3072,9 @@
                     cut_start_sec: startVal,
                     cut_end_sec: endVal,
                     apply_overlays: applyOverlays,
-                    audio_offset_sec: getSelectedAudioOffset()
+                    audio_offset_sec: getSelectedAudioOffset(),
+                    force_cut: true,
+                    smart_mode: false
                 })
             });
             const data = await res.json();
@@ -3249,6 +3307,9 @@
         const allMinuted = [];
         const pendingOnly = [];
 
+        const smartToggleEl = document.getElementById("toggle-smart-cut-mode");
+        const useSmartMode = !forceAll && (smartToggleEl ? smartToggleEl.checked : true);
+
         itemCards.forEach(card => {
             const idMatch = card.id ? card.id.match(/^item-card-(\d+)$/) : null;
             if (!idMatch) return;
@@ -3256,6 +3317,7 @@
             const startInput = document.getElementById(`input-start-${itemId}`);
             const endInput = document.getElementById(`input-end-${itemId}`);
             const isRendered = card.getAttribute('data-is-rendered') === '1';
+            const isResolved = card.getAttribute('data-is-resolved') === '1';
             const codeBadge = card.querySelector('.bg-indigo-600')?.textContent?.trim() || (`#${itemId}`);
             const rawCode = parseInt(codeBadge.replace(/[^0-9]/g, '')) || 0;
             const titleEl = card.querySelector('h4');
@@ -3272,10 +3334,11 @@
                     name: itemName,
                     start: startInput.value.trim(),
                     end: endInput.value.trim(),
-                    isRendered: isRendered 
+                    isRendered: isRendered,
+                    isResolved: isResolved
                 };
                 allMinuted.push(itemObj);
-                if (!isRendered) {
+                if (useSmartMode ? !isResolved : !isRendered) {
                     pendingOnly.push(itemObj);
                 }
             }
@@ -3365,6 +3428,8 @@
         }
 
         let successCount = 0;
+        let reusedCount = 0;
+        let skippedPedidoCount = 0;
         let failCount = 0;
 
         for (let i = 0; i < itemsToProcess.length; i++) {
@@ -3382,7 +3447,7 @@
             if (itemNameEl) itemNameEl.textContent = item.name;
             if (timeRangeEl) timeRangeEl.textContent = `${item.start} ➔ ${item.end}`;
             if (itemSpinner) {
-                itemSpinner.innerHTML = `<i class="fas fa-circle-notch fa-spin text-[10px]"></i> Processando corte com FFmpeg...`;
+                itemSpinner.innerHTML = `<i class="fas fa-circle-notch fa-spin text-[10px]"></i> ${useSmartMode ? 'Verificando reaproveitamento / fatiando...' : 'Processando corte com FFmpeg...'}`;
             }
 
             try {
@@ -3396,18 +3461,32 @@
                     },
                     body: JSON.stringify({
                         apply_overlays: applyOverlays,
-                        audio_offset_sec: getSelectedAudioOffset()
+                        audio_offset_sec: getSelectedAudioOffset(),
+                        smart_mode: useSmartMode,
+                        force_cut: forceAll
                     })
                 });
                 const data = await res.json();
                 
                 if (data.success) {
                     successCount++;
+                    if (data.skip_action === 'reuse') reusedCount++;
+                    if (data.skip_action === 'skip_pedido') skippedPedidoCount++;
                     const card = document.getElementById(`item-card-${item.id}`);
                     if (card) {
-                        card.setAttribute('data-is-rendered', '1');
-                        card.classList.remove('border-gray-200', 'border-indigo-300', 'border-rose-400', 'bg-rose-50/20');
-                        card.classList.add('border-green-400', 'bg-green-50/20');
+                        card.setAttribute('data-is-resolved', '1');
+                        if (!data.skipped) {
+                            card.setAttribute('data-is-rendered', '1');
+                            card.classList.remove('border-gray-200', 'border-indigo-300', 'border-rose-400', 'bg-rose-50/20');
+                            card.classList.add('border-green-400', 'bg-green-50/20');
+                        } else if (data.skip_action === 'reuse') {
+                            card.classList.remove('border-gray-200', 'border-indigo-300', 'border-rose-400', 'bg-rose-50/20');
+                            card.classList.add('border-blue-300', 'bg-blue-50/20');
+                        }
+                    }
+                    if (modalSubtitle && (reusedCount > 0 || skippedPedidoCount > 0)) {
+                        const cutNow = Math.max(0, successCount - reusedCount - skippedPedidoCount);
+                        modalSubtitle.textContent = `Passo 4 • ${cutNow} fatiado(s), ${reusedCount} reaproveitado(s), ${skippedPedidoCount} pedido(s) pulado(s)`;
                     }
                 } else {
                     failCount++;

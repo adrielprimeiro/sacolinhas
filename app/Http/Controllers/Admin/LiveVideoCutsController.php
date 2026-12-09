@@ -103,6 +103,7 @@ class LiveVideoCutsController extends Controller
             'items.descricao as item_descricao',
             'items.codigo as item_codigo',
             'items.preco as item_price',
+            'items.status as item_status',
             'items.image as item_image',
             'users.name as user_full_name'
         ];
@@ -298,6 +299,7 @@ class LiveVideoCutsController extends Controller
             'items.descricao as item_descricao',
             'items.codigo as item_codigo',
             'items.preco as item_price',
+            'items.status as item_status',
             'items.image as item_image',
             'items.marca as item_marca',
             'items.cor as item_cor',
@@ -385,7 +387,9 @@ class LiveVideoCutsController extends Controller
                 ->all();
         }
 
-        $liveItems = $rawRows->map(function ($row) use ($videoDurationSec, $itemCoverIds) {
+        $eligibilityCtx = $this->preloadCutEligibilityContext($rawRows, (int) $liveId);
+
+        $liveItems = $rawRows->map(function ($row) use ($videoDurationSec, $itemCoverIds, $eligibilityCtx, $liveId) {
             // Nome do produto
             $name = $row->item_nome ?: ($row->item_descricao ?: 'Produto #' . $row->item_id);
 
@@ -436,10 +440,17 @@ class LiveVideoCutsController extends Controller
             }
 
             $isPastVideo = ($videoDurationSec !== null && $row->cut_start_sec !== null && (float) $row->cut_start_sec >= $videoDurationSec);
+            $eligibility = $this->evaluateCutNecessity($row, (int) $liveId, false, $eligibilityCtx);
 
             return [
                 'live_item_id' => $row->live_item_id,
                 'item_id' => $row->item_id,
+                'item_status' => $row->item_status ?? null,
+                'cut_eligibility' => $eligibility['action'],
+                'cut_eligibility_reason' => $eligibility['reason'],
+                'reused_from_live_id' => $eligibility['existing_live_id'],
+                'reused_video_url' => $eligibility['existing_video_url'],
+                'reused_video_duration' => $eligibility['existing_duration'],
                 'codigo_live' => $row->codigo_live ?: $row->item_codigo,
                 'item_name' => $name,
                 'item_sku' => $row->item_codigo,
@@ -529,15 +540,35 @@ class LiveVideoCutsController extends Controller
             $status = is_array($i) ? ($i['video_cut_status'] ?? '') : ($i->video_cut_status ?? '');
             return $status === 'edited';
         })->count();
+        $itemsReused = $liveItems->filter(fn($i) => ($i['video_cut_status'] ?? '') === 'reused')->count();
+        $itemsSkippedSold = $liveItems->filter(fn($i) => ($i['video_cut_status'] ?? '') === 'sold_cleaned')->count();
+        $itemsSmartPending = $liveItems->filter(function ($i) {
+            $hasCut = ($i['cut_start_sec'] ?? null) !== null && ($i['cut_end_sec'] ?? null) !== null;
+            $st = $i['video_cut_status'] ?? '';
+            $isAlreadyDone = ($st !== 'pending') && (in_array($st, ['recorded', 'edited', 'reused', 'sold_cleaned', 'replaced'], true) || !empty($i['video_cut_url']));
+            return $hasCut && !$isAlreadyDone && (($i['cut_eligibility'] ?? 'cut') === 'cut');
+        })->count();
+        $itemsWouldReuse = $liveItems->filter(function ($i) {
+            $hasCut = ($i['cut_start_sec'] ?? null) !== null && ($i['cut_end_sec'] ?? null) !== null;
+            $st = $i['video_cut_status'] ?? '';
+            $isAlreadyDone = ($st !== 'pending') && (in_array($st, ['recorded', 'edited', 'reused', 'sold_cleaned', 'replaced'], true) || !empty($i['video_cut_url']));
+            return $hasCut && !$isAlreadyDone && (($i['cut_eligibility'] ?? '') === 'reuse');
+        })->count();
+        $itemsWouldSkipPedido = $liveItems->filter(function ($i) {
+            $hasCut = ($i['cut_start_sec'] ?? null) !== null && ($i['cut_end_sec'] ?? null) !== null;
+            $st = $i['video_cut_status'] ?? '';
+            $isAlreadyDone = ($st !== 'pending') && (in_array($st, ['recorded', 'edited', 'reused', 'sold_cleaned', 'replaced'], true) || !empty($i['video_cut_url']));
+            return $hasCut && !$isAlreadyDone && (($i['cut_eligibility'] ?? '') === 'skip_pedido');
+        })->count();
         $itemsInvalidTimes = $liveItems->where('is_past_video', true)->count();
         $itemsWithoutThumbnail = $liveItems->filter(function ($i) {
             $hasCut = ($i['cut_start_sec'] ?? null) !== null && ($i['cut_end_sec'] ?? null) !== null;
             $st = $i['video_cut_status'] ?? '';
             $auditSt = $i['audit_status'] ?? '';
-            return $hasCut && empty($i['has_thumbnail']) && $st !== 'sold_cleaned' && $auditSt !== 'rejected';
+            return $hasCut && empty($i['has_thumbnail']) && !in_array($st, ['sold_cleaned', 'reused', 'replaced'], true) && $auditSt !== 'rejected';
         })->count();
         $itemsPendingRecut = $liveItems->filter(fn($i) => ($i['video_cut_status'] ?? '') === 'pending')->count();
-        $itemsStaleThumbnails = $liveItems->filter(fn($i) => !empty($i['has_stale_thumbnails']) && ($i['video_cut_status'] ?? '') !== 'sold_cleaned')->count();
+        $itemsStaleThumbnails = $liveItems->filter(fn($i) => !empty($i['has_stale_thumbnails']) && !in_array($i['video_cut_status'] ?? '', ['sold_cleaned', 'reused', 'replaced'], true))->count();
         $itemsPublishedYouTube = $liveItems->whereNotNull('youtube_video_id')->count();
         $itemsPublishedTikTok = $liveItems->whereNotNull('tiktok_publish_id')->count();
         $itemsPublishedInstagram = $liveItems->whereNotNull('instagram_media_id')->count();
@@ -579,6 +610,11 @@ class LiveVideoCutsController extends Controller
                 'items_without_cuts' => $itemsWithoutCuts,
                 'items_rendered' => $itemsRendered,
                 'items_edited' => $itemsEdited,
+                'items_reused' => $itemsReused,
+                'items_skipped_sold' => $itemsSkippedSold,
+                'items_smart_pending' => $itemsSmartPending,
+                'items_would_reuse' => $itemsWouldReuse,
+                'items_would_skip_pedido' => $itemsWouldSkipPedido,
                 'items_invalid_times' => $itemsInvalidTimes,
                 'items_without_thumbnail' => $itemsWithoutThumbnail,
                 'items_pending_recut' => $itemsPendingRecut,
@@ -2674,6 +2710,322 @@ PROMPT;
 
 
     /**
+     * Normaliza caminho de arquivo salvo em storage/app/public para forma relativa (ex: live_cuts/live_400/arquivo.mp4)
+     */
+    private function normalizePublicStoragePath(?string $path): ?string
+    {
+        if (empty($path)) {
+            return null;
+        }
+        $clean = trim($path);
+        if (str_starts_with($clean, 'http://') || str_starts_with($clean, 'https://')) {
+            $clean = (string) (parse_url($clean, PHP_URL_PATH) ?? '');
+        }
+        $clean = str_replace('\\', '/', $clean);
+        $clean = preg_replace('#^/?storage/#', '', $clean);
+        $clean = ltrim($clean, '/');
+        return $clean !== '' ? $clean : null;
+    }
+
+    /**
+     * Pré-carrega em lote dados de pedidos ativos, vídeos já existentes em item_media e cortes de lives anteriores
+     * para avaliar necessidade de fatiamento sem consultas N+1.
+     */
+    public function preloadCutEligibilityContext($liveItemsRows, int $liveId): array
+    {
+        $itemIds = collect($liveItemsRows)->pluck('item_id')->filter()->unique()->values()->all();
+        if (empty($itemIds)) {
+            return [
+                'items_by_id' => [],
+                'active_pedido_item_ids' => [],
+                'video_media_by_item' => [],
+                'prev_cuts_by_path' => [],
+            ];
+        }
+
+        $itemsById = DB::table('items')
+            ->whereIn('id', $itemIds)
+            ->select('id', 'status', 'preco', 'image')
+            ->get()
+            ->keyBy('id')
+            ->all();
+
+        $activePedidoItemIds = [];
+        if (Schema::hasTable('items_pedido') && Schema::hasTable('pedidos')) {
+            $activePedidoItemIds = DB::table('items_pedido')
+                ->join('pedidos', 'items_pedido.pedido_id', '=', 'pedidos.id')
+                ->whereIn('items_pedido.item_id', $itemIds)
+                ->where('items_pedido.status_item', 'ativo')
+                ->where('pedidos.status_pedido', '!=', 'cancelado')
+                ->pluck('items_pedido.item_id')
+                ->flip()
+                ->all();
+        }
+
+        $videoMediaByItem = [];
+        if (Schema::hasTable('item_media')) {
+            $medias = ItemMedia::whereIn('item_id', $itemIds)
+                ->where('media_type', 'video')
+                ->get();
+            foreach ($medias as $m) {
+                $videoMediaByItem[$m->item_id] = $m;
+            }
+        }
+
+        $prevCutsByPath = [];
+        $prevRows = DB::table('live_items')
+            ->whereIn('item_id', $itemIds)
+            ->where('live_id', '!=', $liveId)
+            ->whereNotNull('video_cut_path')
+            ->where('video_cut_path', '!=', '')
+            ->select('item_id', 'live_id', 'video_cut_path', 'video_cut_duration', 'audit_status', 'cut_start_sec', 'cut_end_sec')
+            ->get();
+
+        foreach ($prevRows as $pr) {
+            $norm = $this->normalizePublicStoragePath($pr->video_cut_path);
+            if ($norm) {
+                $prevCutsByPath[$norm] = $pr;
+            }
+        }
+
+        return [
+            'items_by_id' => $itemsById,
+            'active_pedido_item_ids' => $activePedidoItemIds,
+            'video_media_by_item' => $videoMediaByItem,
+            'prev_cuts_by_path' => $prevCutsByPath,
+        ];
+    }
+
+    /**
+     * Avalia se um item da live realmente precisa ser fatiado via FFmpeg no Passo 4:
+     * - Pula se já está em PEDIDO ativo ou vendido/devolvido/indisponível (MANTÉM itens em sacolinha!).
+     * - Reaproveita se já possui vídeo válido de live anterior em disco (evitando sobrescrever vídeo bom),
+     *   exceto se o anterior foi rejeitado/mismatch, era curto demais (<12s com novo trecho melhor),
+     *   estava sem capa, ou o preço da peça mudou desde o corte anterior.
+     */
+    public function evaluateCutNecessity(object $liveItem, int $liveId, bool $forceReplace = false, array $preloaded = []): array
+    {
+        $defaultCut = [
+            'action' => 'cut',
+            'reason' => 'Corte necessário',
+            'existing_media' => null,
+            'existing_live_id' => null,
+            'existing_video_url' => null,
+            'existing_duration' => null,
+        ];
+
+        if ($forceReplace) {
+            $defaultCut['reason'] = 'Forçado manualmente';
+            return $defaultCut;
+        }
+
+        $itemId = (int) ($liveItem->item_id ?? 0);
+        if ($itemId <= 0) {
+            return $defaultCut;
+        }
+
+        // 1. Dados do item (pré-carregado ou consulta pontual)
+        if (array_key_exists('items_by_id', $preloaded)) {
+            $itemRow = $preloaded['items_by_id'][$itemId] ?? null;
+        } else {
+            $itemRow = DB::table('items')->where('id', $itemId)->select('id', 'status', 'preco', 'image')->first();
+        }
+
+        // 2. Verifica PEDIDO ativo ou status definitivo (NÃO pula 'sacolinha' / 'live'!)
+        if (array_key_exists('active_pedido_item_ids', $preloaded)) {
+            $hasActivePedido = isset($preloaded['active_pedido_item_ids'][$itemId]);
+        } else {
+            $hasActivePedido = Schema::hasTable('items_pedido') && Schema::hasTable('pedidos')
+                && DB::table('items_pedido')
+                    ->join('pedidos', 'items_pedido.pedido_id', '=', 'pedidos.id')
+                    ->where('items_pedido.item_id', $itemId)
+                    ->where('items_pedido.status_item', 'ativo')
+                    ->where('pedidos.status_pedido', '!=', 'cancelado')
+                    ->exists();
+        }
+
+        $itemStatus = strtolower(trim((string) ($itemRow->status ?? '')));
+        $definitiveNonSellable = in_array($itemStatus, ['vendido', 'devolvido', 'indisponivel'], true);
+
+        if ($hasActivePedido || $definitiveNonSellable) {
+            return [
+                'action' => 'skip_pedido',
+                'reason' => $hasActivePedido
+                    ? 'Item já vinculado a pedido ativo'
+                    : "Item com status definitivo ({$itemStatus})",
+                'existing_media' => null,
+                'existing_live_id' => null,
+                'existing_video_url' => null,
+                'existing_duration' => null,
+            ];
+        }
+
+        // 3. Verifica se já existe vídeo válido de uma live ANTERIOR em item_media
+        if (array_key_exists('video_media_by_item', $preloaded)) {
+            $existingMedia = $preloaded['video_media_by_item'][$itemId] ?? null;
+        } else {
+            $existingMedia = Schema::hasTable('item_media')
+                ? ItemMedia::where('item_id', $itemId)->where('media_type', 'video')->first()
+                : null;
+        }
+
+        if (!$existingMedia || empty($existingMedia->url)) {
+            return $defaultCut;
+        }
+
+        $existingRelPath = $this->normalizePublicStoragePath($existingMedia->url);
+        if (!$existingRelPath) {
+            return $defaultCut;
+        }
+
+        $currentRelPath = $this->normalizePublicStoragePath($liveItem->video_cut_path ?? null);
+
+        // Descobre de qual live veio o vídeo atual do item_media
+        $meta = is_array($existingMedia->metadata) ? $existingMedia->metadata : [];
+        $sourceLiveId = !empty($meta['live_id']) ? (int) $meta['live_id'] : null;
+        if (!$sourceLiveId && preg_match('#live_cuts/live_(\d+)/#', $existingRelPath, $m)) {
+            $sourceLiveId = (int) $m[1];
+        }
+
+        // Se o vídeo do item_media é desta MESMA live (ex: re-minutagem local), precisa cortar
+        if (($currentRelPath && $existingRelPath === $currentRelPath) || ($sourceLiveId !== null && $sourceLiveId === $liveId)) {
+            return $defaultCut;
+        }
+
+        // Confirma que o arquivo físico do vídeo anterior realmente existe e é válido
+        $existingDiskPath = Storage::disk('public')->path($existingRelPath);
+        if (!file_exists($existingDiskPath) || filesize($existingDiskPath) < 5000) {
+            return $defaultCut;
+        }
+
+        // Confirma que o item tem capa válida na loja (não reaproveita vídeo sem capa!)
+        $hasCover = !empty($itemRow->image ?? null) || !empty($existingMedia->thumbnail_url);
+        if (!$hasCover) {
+            $defaultCut['reason'] = 'Vídeo anterior sem capa vinculada — gerando novo corte';
+            return $defaultCut;
+        }
+
+        // Busca metadados do corte anterior em live_items (auditoria e duração)
+        if (array_key_exists('prev_cuts_by_path', $preloaded)) {
+            $prevCutRow = $preloaded['prev_cuts_by_path'][$existingRelPath] ?? null;
+        } else {
+            $prevCutRow = DB::table('live_items')
+                ->where('item_id', $itemId)
+                ->where('live_id', '!=', $liveId)
+                ->where(function ($q) use ($existingRelPath) {
+                    $q->where('video_cut_path', $existingRelPath)
+                      ->orWhere('video_cut_path', '/' . $existingRelPath);
+                })
+                ->select('item_id', 'live_id', 'video_cut_path', 'video_cut_duration', 'audit_status', 'cut_start_sec', 'cut_end_sec')
+                ->first();
+        }
+
+        if ($prevCutRow) {
+            if (!$sourceLiveId) {
+                $sourceLiveId = (int) $prevCutRow->live_id;
+            }
+            if (in_array($prevCutRow->audit_status ?? '', ['mismatch', 'rejected'], true)) {
+                $defaultCut['reason'] = 'Vídeo anterior reprovado na auditoria — substituindo';
+                return $defaultCut;
+            }
+        }
+
+        // Regra de melhoria 1: vídeo anterior muito curto (< 12s) e novo trecho em faixa boa (15–48s)
+        $existingDuration = null;
+        if (!empty($meta['duration_sec'])) {
+            $existingDuration = (float) $meta['duration_sec'];
+        } elseif ($prevCutRow && !empty($prevCutRow->video_cut_duration)) {
+            $existingDuration = (float) $prevCutRow->video_cut_duration;
+        } elseif ($prevCutRow && $prevCutRow->cut_start_sec !== null && $prevCutRow->cut_end_sec !== null) {
+            $existingDuration = max(0.0, (float) $prevCutRow->cut_end_sec - (float) $prevCutRow->cut_start_sec);
+        }
+
+        $newDuration = null;
+        if (($liveItem->cut_start_sec ?? null) !== null && ($liveItem->cut_end_sec ?? null) !== null) {
+            $newDuration = max(0.0, (float) $liveItem->cut_end_sec - (float) $liveItem->cut_start_sec);
+        }
+
+        if ($existingDuration !== null && $existingDuration > 0 && $existingDuration < 12.0 && $newDuration !== null && $newDuration >= 15.0 && $newDuration <= 48.0) {
+            $defaultCut['reason'] = sprintf('Vídeo anterior curto (%.0fs) — substituindo por trecho melhor (%.0fs)', $existingDuration, $newDuration);
+            return $defaultCut;
+        }
+
+        // Regra de melhoria 2: preço atual do item mudou desde o vídeo anterior (evita preço desatualizado no vídeo)
+        $prevPrice = isset($meta['cut_item_price']) && is_numeric($meta['cut_item_price']) ? (float) $meta['cut_item_price'] : null;
+        $currentPrice = (float) ($itemRow->preco ?? 0);
+        if ($prevPrice !== null && $prevPrice > 0 && $currentPrice > 0 && abs($prevPrice - $currentPrice) >= 0.50) {
+            $defaultCut['reason'] = sprintf('Preço alterado (R$ %.2f → R$ %.2f) — gerando novo vídeo', $prevPrice, $currentPrice);
+            return $defaultCut;
+        }
+
+        $existingVideoUrl = str_starts_with($existingMedia->url, 'http')
+            ? $existingMedia->url
+            : Storage::url($existingRelPath);
+
+        return [
+            'action' => 'reuse',
+            'reason' => $sourceLiveId
+                ? "Vídeo válido reaproveitado da Live #{$sourceLiveId}"
+                : 'Vídeo válido reaproveitado de live anterior',
+            'existing_media' => $existingMedia,
+            'existing_live_id' => $sourceLiveId,
+            'existing_video_url' => $existingVideoUrl,
+            'existing_duration' => $existingDuration,
+        ];
+    }
+
+    /**
+     * Remove fisicamente do disco um corte .mp4 antigo que acabou de ser substituído por um corte novo,
+     * evitando acumular vídeos duplicados em storage/app/public/live_cuts.
+     */
+    private function cleanupSupersededCutFiles(?string $oldVideoPath, string $newVideoPath, ?int $itemId, int $currentLiveItemId): void
+    {
+        $oldRel = $this->normalizePublicStoragePath($oldVideoPath);
+        $newRel = $this->normalizePublicStoragePath($newVideoPath);
+
+        if (!$oldRel || !$newRel || $oldRel === $newRel || !str_starts_with($oldRel, 'live_cuts/')) {
+            return;
+        }
+
+        // Segurança: nunca apaga se ainda houver qualquer registro em item_media apontando para o arquivo antigo
+        if (Schema::hasTable('item_media')) {
+            $stillReferenced = ItemMedia::where('media_type', 'video')
+                ->where(function ($q) use ($oldRel) {
+                    $q->where('url', $oldRel)
+                      ->orWhere('url', '/' . $oldRel)
+                      ->orWhere('url', '/storage/' . $oldRel)
+                      ->orWhere('url', 'like', '%' . $oldRel);
+                })
+                ->exists();
+
+            if ($stillReferenced) {
+                return;
+            }
+        }
+
+        $oldFullPath = Storage::disk('public')->path($oldRel);
+        if (file_exists($oldFullPath) && is_file($oldFullPath)) {
+            @unlink($oldFullPath);
+            Log::info("[LiveVideoCuts] Corte antigo substituído removido do disco: {$oldRel} (item #{$itemId})");
+        }
+
+        // Atualiza linhas antigas de live_items que apontavam para o arquivo removido para não manter links quebrados
+        DB::table('live_items')
+            ->where('id', '!=', $currentLiveItemId)
+            ->where(function ($q) use ($oldRel) {
+                $q->where('video_cut_path', $oldRel)
+                  ->orWhere('video_cut_path', '/' . $oldRel);
+            })
+            ->update([
+                'video_cut_path' => null,
+                'video_cut_url' => null,
+                'video_cut_filename' => null,
+                'video_cut_status' => 'replaced',
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
      * Gera o Corte de Vídeo de um Único Item via FFmpeg
      */
     public function generateSingleClip(Request $request, $liveId, $liveItemId)
@@ -2683,6 +3035,55 @@ PROMPT;
             ->where('id', $liveItemId)
             ->where('live_id', $liveId)
             ->first();
+
+        if (!$liveItem) {
+            return response()->json(['success' => false, 'message' => 'Item da live não encontrado.'], 404);
+        }
+
+        $previousSameLiveCutPath = $liveItem->video_cut_path ?? null;
+
+        // Modo Inteligente (usado pelo Auto-Processor e Passo 4 em Lote):
+        // pula itens com pedido fechado e reaproveita vídeos válidos de lives anteriores (mantendo sacolinhas).
+        if ($request->boolean('smart_mode', false) && !$request->boolean('force_cut', false)) {
+            $eval = $this->evaluateCutNecessity($liveItem, (int) $liveId, false);
+            if ($eval['action'] === 'reuse') {
+                DB::table('live_items')
+                    ->where('id', $liveItemId)
+                    ->where('live_id', $liveId)
+                    ->update([
+                        'video_cut_status' => 'reused',
+                        'updated_at' => now(),
+                    ]);
+
+                return response()->json([
+                    'success' => true,
+                    'skipped' => true,
+                    'skip_action' => 'reuse',
+                    'video_cut_status' => 'reused',
+                    'reused_from_live_id' => $eval['existing_live_id'],
+                    'video_url' => $eval['existing_video_url'],
+                    'message' => $eval['reason'],
+                ]);
+            }
+
+            if ($eval['action'] === 'skip_pedido') {
+                DB::table('live_items')
+                    ->where('id', $liveItemId)
+                    ->where('live_id', $liveId)
+                    ->update([
+                        'video_cut_status' => 'sold_cleaned',
+                        'updated_at' => now(),
+                    ]);
+
+                return response()->json([
+                    'success' => true,
+                    'skipped' => true,
+                    'skip_action' => 'skip_pedido',
+                    'video_cut_status' => 'sold_cleaned',
+                    'message' => $eval['reason'],
+                ]);
+            }
+        }
 
         $startRaw = $request->input('cut_start_sec');
         $endRaw = $request->input('cut_end_sec');
@@ -3190,6 +3591,20 @@ PROMPT;
 
         // Vincula a mídia no cadastro do item SOMENTE se tiver thumbnail válida E não houver incompatibilidade grave
         if (!empty($liveItem->item_id) && !$isAuditMismatch && !empty($primaryPath)) {
+            $existingVideoMedia = ItemMedia::where('item_id', $liveItem->item_id)
+                ->where('media_type', 'video')
+                ->first();
+            $oldMediaVideoPath = $existingVideoMedia ? $existingVideoMedia->url : null;
+            $itemObj = Item::find($liveItem->item_id);
+
+            $mergedMeta = array_merge((array) ($existingVideoMedia->metadata ?? []), [
+                'live_id' => (int) $liveId,
+                'live_item_id' => (int) $liveItemId,
+                'cut_item_price' => (float) ($itemObj->preco ?? 0),
+                'duration_sec' => round((float) $duration, 1),
+                'updated_at' => now()->toIso8601String(),
+            ]);
+
             ItemMedia::updateOrCreate(
                 [
                     'item_id' => $liveItem->item_id,
@@ -3200,12 +3615,17 @@ PROMPT;
                     'thumbnail_url' => $primaryPath,
                     'position' => 99,
                     'is_cover' => false,
-                    'alt_text' => 'Vídeo do produto na Live'
+                    'alt_text' => 'Vídeo do produto na Live',
+                    'metadata' => $mergedMeta,
                 ]
             );
 
+            // Remove fisicamente o corte antigo substituído em item_media (evita acúmulo de duplicados no disco)
+            if ($oldMediaVideoPath) {
+                $this->cleanupSupersededCutFiles($oldMediaVideoPath, $relativeStoragePath, (int) $liveItem->item_id, (int) $liveItemId);
+            }
+
             // Se o item não tiver imagem de capa ou estiver com foto anterior da live, define essa thumbnail como foto principal
-            $itemObj = Item::find($liveItem->item_id);
             if ($itemObj && (empty($itemObj->image) || str_contains($itemObj->image, 'live_cuts/'))) {
                 $itemObj->image = $primaryPath;
                 $itemObj->save();
@@ -3213,6 +3633,11 @@ PROMPT;
 
             Cache::forget('loja_popular_sizes_v2');
             Cache::forget('loja_quick_stats_v2');
+        }
+
+        // Remove arquivo anterior deste mesmo live_item caso tenha sido refatiado na mesma live
+        if (!empty($previousSameLiveCutPath)) {
+            $this->cleanupSupersededCutFiles($previousSameLiveCutPath, $relativeStoragePath, $liveItem->item_id ? (int) $liveItem->item_id : null, (int) $liveItemId);
         }
 
         $finalStatus = 'recorded';
@@ -3698,7 +4123,7 @@ PROMPT;
                 $pendingRecutCount++;
             }
 
-            if (in_array($row->video_cut_status ?? '', ['sold_cleaned'], true)
+            if (in_array($row->video_cut_status ?? '', ['sold_cleaned', 'reused', 'replaced'], true)
                 || in_array($row->audit_status ?? '', ['rejected'], true)) {
                 $skipped++;
                 continue;
@@ -3932,9 +4357,13 @@ PROMPT;
         }
 
         $successCount = 0;
+        $reusedCount = 0;
+        $skippedSoldCount = 0;
         $failedCount = 0;
 
-        $batchParams = [];
+        $batchParams = [
+            'smart_mode' => $request->boolean('smart_mode', true),
+        ];
         if ($request->filled('audio_offset_sec')) {
             $batchParams['audio_offset_sec'] = (float) $request->input('audio_offset_sec');
         }
@@ -3944,16 +4373,29 @@ PROMPT;
             $res = $this->generateSingleClip($req, $liveId, $item->id);
             $data = $res->getData(true);
             if (!empty($data['success'])) {
-                $successCount++;
+                if (($data['skip_action'] ?? null) === 'reuse') {
+                    $reusedCount++;
+                } elseif (($data['skip_action'] ?? null) === 'skip_pedido') {
+                    $skippedSoldCount++;
+                } else {
+                    $successCount++;
+                }
             } else {
                 $failedCount++;
             }
         }
 
+        $extras = [];
+        if ($reusedCount > 0) $extras[] = "{$reusedCount} reaproveitados";
+        if ($skippedSoldCount > 0) $extras[] = "{$skippedSoldCount} pedidos pulados";
+        if ($failedCount > 0) $extras[] = "{$failedCount} falhas";
+
         return response()->json([
             'success' => true,
-            'message' => "Processamento concluído: {$successCount} cortes gerados com sucesso." . ($failedCount > 0 ? " ({$failedCount} falhas)" : ''),
+            'message' => "Processamento concluído: {$successCount} cortes gerados" . (!empty($extras) ? ' (' . implode(', ', $extras) . ')' : '') . '.',
             'success_count' => $successCount,
+            'reused_count' => $reusedCount,
+            'skipped_sold_count' => $skippedSoldCount,
             'failed_count' => $failedCount
         ]);
     }

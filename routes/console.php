@@ -30,8 +30,8 @@ Schedule::command('app:severino-cliper-autopost')
     ->everyFiveMinutes()
     ->withoutOverlapping();
 
-// Limpeza automática diária de gravações brutas antigas (> 15 dias), cortes órfãos e cortes de peças vendidas
-Schedule::command('lives:clean-old-recordings --days=15 --clean-duplicate-cuts --clean-sold-cuts')
+// Limpeza automática diária de gravações brutas (> 2 dias, YouTube mantém arquivado), cortes duplicados/substituídos, cortes de itens em pedido e miniaturas órfãs (preserva sacolinhas)
+Schedule::command('lives:clean-old-recordings --days=2 --clean-duplicate-cuts --clean-sold-cuts --clean-orphan-thumbs')
     ->dailyAt('04:00')
     ->withoutOverlapping();
 

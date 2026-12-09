@@ -53,8 +53,12 @@ class LiveVideoAutoProcessorService
 
         $fatiadosCount = DB::table('live_items')
             ->where('live_id', $live->id)
-            ->whereNotNull('video_cut_path')
-            ->where('video_cut_path', '!=', '')
+            ->where(function ($q) {
+                $q->where(function ($sq) {
+                    $sq->whereNotNull('video_cut_path')
+                       ->where('video_cut_path', '!=', '');
+                })->orWhereIn('video_cut_status', ['reused', 'sold_cleaned', 'replaced']);
+            })
             ->count();
         $phase4Done = ($totalItems > 0 && $fatiadosCount >= $totalItems);
 
@@ -64,14 +68,13 @@ class LiveVideoAutoProcessorService
             ->count();
         $phase5Done = ($totalItems > 0 && $editadosCount >= $totalItems);
 
-        $isAllCompleted = ($phase1Done && $phase2Done && $phase3Done && $phase4Done && $phase5Done);
+        $isAllCompleted = ($phase1Done && $phase2Done && $phase3Done && $phase4Done);
 
         $pendingSteps = [];
         if (!$phase1Done) $pendingSteps[] = 'Passo 1 (Download da Gravação)';
         if (!$phase2Done) $pendingSteps[] = 'Passo 2 (Transcrição Whisper IA)';
         if (!$phase3Done) $pendingSteps[] = 'Passo 3 (Minutagem IA: ' . ($totalItems - $minutadosCount) . ' peças pendentes)';
         if (!$phase4Done) $pendingSteps[] = 'Passo 4 (Fatiamento FFmpeg: ' . ($totalItems - $fatiadosCount) . ' cortes pendentes)';
-        if (!$phase5Done) $pendingSteps[] = 'Passo 5 (Selo & Marca d\'água: ' . ($totalItems - $editadosCount) . ' vídeos pendentes)';
 
         return [
             'is_all_completed' => $isAllCompleted,
@@ -208,7 +211,7 @@ class LiveVideoAutoProcessorService
         if (!$forceReprocess) {
             $summary = $this->getPipelineSummary($live, $directVideoUrl);
             if ($summary['is_all_completed']) {
-                $msg = "Esta live já está 100% processada! Todos os {$summary['total_items']} cortes já foram fatiados e editados com selo e marca d'água.";
+                $msg = "Esta live já está 100% processada! Todos os {$summary['total_items']} cortes já foram fatiados no formato original limpo.";
                 $this->updateStatus($live, 100, $msg, 'completed', $progressCallback);
                 return [
                     'success' => true,
@@ -275,22 +278,28 @@ class LiveVideoAutoProcessorService
                 return ['success' => false, 'message' => "Nenhum vídeo novo detectado. Forneça o link da publicação."];
             }
 
-            $this->updateStatus($live, 12, "Baixando vídeo da live do Instagram em alta resolução (Passo 1)...", 'processing', $progressCallback);
+            $isYoutubeUrl = (bool) preg_match('/youtube\.com|youtu\.be/i', $targetUrl);
+            $sourceLabel = $isYoutubeUrl ? 'YouTube' : 'Instagram';
+            $this->updateStatus($live, 12, "Baixando vídeo da live do {$sourceLabel} em alta resolução (Passo 1)...", 'processing', $progressCallback);
 
             $filename = 'live_' . $live->id . '_' . time() . '.mp4';
             $destPath = $destFolder . DIRECTORY_SEPARATOR . $filename;
             $escapedUrl = escapeshellarg($targetUrl);
             $escapedDest = escapeshellarg($destPath);
 
-            // Baixa via yt-dlp com headers anti-bloqueio
+            // Baixa via yt-dlp com headers e formato ideais por plataforma (H.264 no YouTube para fatiar rápido!)
             if (!file_exists($destPath) || filesize($destPath) < 100000) {
                 $userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-                $referer = 'https://www.instagram.com/';
+                $referer = $isYoutubeUrl ? 'https://www.youtube.com/' : 'https://www.instagram.com/';
+                $formatSpec = $isYoutubeUrl
+                    ? 'bestvideo[vcodec^=avc1][width<=1280][height<=1280][ext=mp4]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best'
+                    : 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
 
                 $dlCmd = sprintf(
-                    'yt-dlp --user-agent %s --referer %s --retries 5 --fragment-retries 5 --retry-sleep exp=2:10 -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" --merge-output-format mp4 --no-warnings --no-playlist -o %s %s 2>&1',
+                    'yt-dlp --user-agent %s --referer %s --retries 5 --fragment-retries 5 --retry-sleep exp=2:10 -f %s --merge-output-format mp4 --no-warnings --no-playlist -o %s %s 2>&1',
                     escapeshellarg($userAgent),
                     escapeshellarg($referer),
+                    escapeshellarg($formatSpec),
                     $escapedDest,
                     $escapedUrl
                 );
@@ -306,17 +315,17 @@ class LiveVideoAutoProcessorService
                         break;
                     }
 
-                    Log::warning("[AutoProcessor] Tentativa {$attempt}/3 falhou no download: " . implode("\n", array_slice($dlOutput, -10)));
+                    Log::warning("[AutoProcessor] Tentativa {$attempt}/3 falhou no download ({$sourceLabel}): " . implode("\n", array_slice($dlOutput, -10)));
 
                     if ($attempt < 3) {
-                        $this->updateStatus($live, 12, "Instagram ocupado (429). Aguardando 5s para tentar novamente ({$attempt}/3)...", 'processing', $progressCallback);
+                        $this->updateStatus($live, 12, "{$sourceLabel} ocupado. Aguardando 5s para tentar novamente ({$attempt}/3)...", 'processing', $progressCallback);
                         sleep(5);
                     }
                 }
 
                 if (!file_exists($destPath) || filesize($destPath) < 100000) {
                     $dlFallback = sprintf(
-                        'yt-dlp --user-agent %s --referer %s --retries 3 --no-warnings --no-playlist -o %s %s 2>&1',
+                        'yt-dlp --user-agent %s --referer %s --retries 3 --merge-output-format mp4 --no-warnings --no-playlist -o %s %s 2>&1',
                         escapeshellarg($userAgent),
                         escapeshellarg($referer),
                         $escapedDest,
@@ -327,9 +336,9 @@ class LiveVideoAutoProcessorService
             }
 
             if (!file_exists($destPath) || filesize($destPath) < 100000) {
-                Log::error("[AutoProcessor] Falha ao baixar vídeo: " . implode("\n", $dlOutput));
-                $this->updateStatus($live, 0, "Falha ao baixar gravação do Instagram. Verifique o link informado.", 'error', $progressCallback);
-                return ['success' => false, 'message' => 'Falha ao baixar vídeo do Instagram.'];
+                Log::error("[AutoProcessor] Falha ao baixar vídeo ({$sourceLabel}): " . implode("\n", $dlOutput));
+                $this->updateStatus($live, 0, "Falha ao baixar gravação do {$sourceLabel}. Verifique se o link está Público ou Não Listado.", 'error', $progressCallback);
+                return ['success' => false, 'message' => "Falha ao baixar vídeo do {$sourceLabel}. Verifique se o link está Público ou Não Listado."];
             }
 
             $storageRelPath = 'live_recordings/' . $filename;
@@ -342,8 +351,8 @@ class LiveVideoAutoProcessorService
             $videoPath = $destPath;
             Cache::put("live_{$live->id}_source_url", $targetUrl, 86400 * 30);
 
-            // Reseta minutagens e cortes anteriores para garantir sincronia com a nova gravação
-            DB::table('live_items')->where('live_id', $live->id)->update([
+            // Reseta minutagens, cortes e auditorias anteriores para garantir sincronia com a nova gravação
+            $resetPayload = [
                 'cut_start_sec' => null,
                 'cut_end_sec' => null,
                 'middle_cut_start_sec' => null,
@@ -355,7 +364,19 @@ class LiveVideoAutoProcessorService
                 'video_cut_url' => null,
                 'thumbnail_candidates' => null,
                 'transcription_snippet' => null,
-            ]);
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('live_items', 'is_reviewed')) {
+                $resetPayload['is_reviewed'] = false;
+            }
+            if (\Illuminate\Support\Facades\Schema::hasColumn('live_items', 'audit_status')) {
+                $resetPayload['audit_status'] = null;
+                $resetPayload['audit_score'] = null;
+                $resetPayload['audit_reason'] = null;
+                $resetPayload['audit_detected_code'] = null;
+                $resetPayload['audit_method'] = null;
+                $resetPayload['audited_at'] = null;
+            }
+            DB::table('live_items')->where('live_id', $live->id)->update($resetPayload);
             
             $this->updateStatus($live, 20, "Vídeo baixado com sucesso da gravação!", 'processing', $progressCallback);
         } else {
@@ -403,9 +424,11 @@ class LiveVideoAutoProcessorService
         }
 
         // ==========================================
-        // FASE 4: FATIAMENTO EM LOTE COM FFMPEG EM PARALELO (2 WORKERS)
+        // FASE 4: FATIAMENTO SELETIVO EM LOTE COM FFMPEG EM PARALELO (2 WORKERS)
+        // Mantém 100% da minutagem (Passo 3), mas no FFmpeg pula itens com pedido fechado
+        // e reaproveita vídeos válidos de lives anteriores (preservando itens em sacolinha).
         // ==========================================
-        $itemsToCut = DB::table('live_items')
+        $pendingItems = DB::table('live_items')
             ->where('live_id', $live->id)
             ->whereNotNull('cut_start_sec')
             ->whereNotNull('cut_end_sec')
@@ -413,8 +436,42 @@ class LiveVideoAutoProcessorService
                 $q->whereNull('video_cut_path')
                   ->orWhere('video_cut_path', '');
             })
+            ->where(function($q) {
+                $q->whereNull('video_cut_status')
+                  ->orWhereNotIn('video_cut_status', ['reused', 'sold_cleaned', 'replaced']);
+            })
             ->orderBy('id', 'asc')
             ->get();
+
+        $eligibilityCtx = $controller->preloadCutEligibilityContext($pendingItems, (int) $live->id);
+        $itemsToCut = [];
+        $reusedCount = 0;
+        $skippedPedidoCount = 0;
+
+        foreach ($pendingItems as $item) {
+            $eval = $controller->evaluateCutNecessity($item, (int) $live->id, false, $eligibilityCtx);
+            if ($eval['action'] === 'reuse') {
+                DB::table('live_items')->where('id', $item->id)->update([
+                    'video_cut_status' => 'reused',
+                    'updated_at' => now(),
+                ]);
+                $reusedCount++;
+                continue;
+            }
+            if ($eval['action'] === 'skip_pedido') {
+                DB::table('live_items')->where('id', $item->id)->update([
+                    'video_cut_status' => 'sold_cleaned',
+                    'updated_at' => now(),
+                ]);
+                $skippedPedidoCount++;
+                continue;
+            }
+            $itemsToCut[] = $item;
+        }
+
+        if ($reusedCount > 0 || $skippedPedidoCount > 0) {
+            Log::info("[AutoProcessor][Live #{$live->id}] Otimização Passo 4: {$reusedCount} vídeo(s) reaproveitado(s) de lives anteriores, {$skippedPedidoCount} item(ns) com pedido fechado pulado(s), " . count($itemsToCut) . " corte(s) para FFmpeg.");
+        }
 
         $artisanPath = base_path('artisan');
         $cutCommands = [];
@@ -423,60 +480,36 @@ class LiveVideoAutoProcessorService
         }
 
         $totalCuts = count($cutCommands);
+        $optSuffix = ($reusedCount > 0 || $skippedPedidoCount > 0)
+            ? " ({$reusedCount} reaproveitados, {$skippedPedidoCount} pedidos pulados)"
+            : '';
+
         if ($totalCuts > 0) {
-            $this->updateStatus($live, 76, "Fatiando {$totalCuts} cortes de vídeo com FFmpeg em paralelo (Passo 4)...", 'processing', $progressCallback);
-            $cutResult = $this->runParallelCommands($cutCommands, 2, function($completed, $total) use ($live, $progressCallback) {
-                $pct = (int) round(76 + (($completed / $total) * 12)); // 76% a 88%
-                $this->updateStatus($live, $pct, "Fatiando corte {$completed} de {$total} com FFmpeg (Passo 4)...", 'processing', $progressCallback);
+            $this->updateStatus($live, 76, "Fatiando {$totalCuts} corte(s) necessário(s) com FFmpeg{$optSuffix}...", 'processing', $progressCallback);
+            $cutResult = $this->runParallelCommands($cutCommands, 2, function($completed, $total) use ($live, $progressCallback, $optSuffix) {
+                $pct = (int) round(76 + (($completed / $total) * 23)); // 76% a 99%
+                $this->updateStatus($live, $pct, "Fatiando corte {$completed} de {$total} com FFmpeg{$optSuffix}...", 'processing', $progressCallback);
             });
-            Log::info("[AutoProcessor] Fatiamento concluído: {$cutResult['success']} sucessos, {$cutResult['failed']} falhas de {$totalCuts}.");
+            Log::info("[AutoProcessor] Fatiamento concluído: {$cutResult['success']} sucessos, {$cutResult['failed']} falhas de {$totalCuts}.{$optSuffix}");
         } else {
-            $this->updateStatus($live, 88, "Passo 4 já executado: Todos os cortes já estavam fatiados com FFmpeg.", 'processing', $progressCallback);
+            $this->updateStatus($live, 99, "Passo 4 concluído sem novos cortes necessários{$optSuffix}.", 'processing', $progressCallback);
         }
 
-        // ==========================================
-        // FASE 5: EDIÇÃO COM SELO E MARCA D'ÁGUA EM PARALELO (Passo 5)
-        // ==========================================
-        $itemsToEdit = DB::table('live_items')
-            ->where('live_id', $live->id)
-            ->whereNotNull('video_cut_path')
-            ->where('video_cut_path', '!=', '')
-            ->where(function($q) {
-                $q->whereNull('video_cut_status')
-                  ->orWhere('video_cut_status', '!=', 'edited');
-            })
-            ->orderBy('id', 'asc')
-            ->get();
-
-        $editCommands = [];
-        foreach ($itemsToEdit as $item) {
-            $editCommands[] = sprintf('php %s app:apply-live-item-edition %d %d --style=reel_canvas', escapeshellarg($artisanPath), $live->id, $item->id);
-        }
-
-        $totalEdits = count($editCommands);
-        if ($totalEdits > 0) {
-            $this->updateStatus($live, 89, "Aplicando selo de estado e marca d'água em {$totalEdits} cortes em paralelo (Passo 5)...", 'processing', $progressCallback);
-            $editResult = $this->runParallelCommands($editCommands, 2, function($completed, $total) use ($live, $progressCallback) {
-                $pct = (int) round(89 + (($completed / $total) * 11)); // 89% a 100%
-                $this->updateStatus($live, $pct, "Aplicando selo e marca no vídeo {$completed} de {$total} (Passo 5)...", 'processing', $progressCallback);
-            });
-            Log::info("[AutoProcessor] Edição concluída: {$editResult['success']} sucessos, {$editResult['failed']} falhas de {$totalEdits}.");
-        } else {
-            $this->updateStatus($live, 99, "Passo 5 já executado: Todos os cortes já possuem selo e marca aplicados.", 'processing', $progressCallback);
-        }
+        // Nota: A Fase 5 (Edição de moldura e selo) fica desativada no modo automático,
+        // mantendo todos os cortes limpos e em formato original de tela cheia (sem moldura preta).
 
         // ==========================================
-        // CONCLUSÃO COM SUCESSO (FASES 1 A 5 CONCLUÍDAS)
+        // CONCLUSÃO COM SUCESSO (FASES 1 A 4 CONCLUÍDAS)
         // ==========================================
-        $this->updateStatus($live, 100, "Processamento completo (Fases 1, 2, 3, 4 e 5) concluído com sucesso!", 'completed', $progressCallback);
+        $this->updateStatus($live, 100, "Processamento automático concluído com sucesso! Todos os cortes limpos foram gerados.", 'completed', $progressCallback);
 
         return [
             'success' => true,
-            'message' => "Processamento completo da Live #{$live->id} concluído com sucesso (Fases 1 a 5)! Todos os cortes foram fatiados e editados com selo e marca d'água.",
+            'message' => "Processamento automático da Live #{$live->id} concluído com sucesso! Todos os cortes foram fatiados no formato original limpo (sem moldura/selo).",
             'live_id' => $live->id,
             'recording_path' => $live->recording_path,
             'total_items' => count($itemsToCut),
-            'total_edited' => count($itemsToEdit)
+            'total_edited' => 0
         ];
     }
 

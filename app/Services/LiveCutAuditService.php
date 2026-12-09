@@ -228,9 +228,9 @@ class LiveCutAuditService
             $warnings[] = 'Minutagem alterada — vídeo e capa antigos ainda precisam ser re-fatiados no Passo 4 (Fatiar Pendentes)';
         }
 
-        if ($cutStatus !== 'sold_cleaned' && !$this->hasStoreCover($row, $batchContext)) {
+        if (!in_array($cutStatus, ['sold_cleaned', 'reused', 'replaced'], true) && !$this->hasStoreCover($row, $batchContext)) {
             $warnings[] = 'Sem capa vinculada ao produto (fora da Loja Online) — rode o Passo 4 ou clique em Gerar Capas Faltantes';
-        } elseif ($cutStatus !== 'pending' && $this->hasStaleThumbnails($row)) {
+        } elseif (!in_array($cutStatus, ['pending', 'sold_cleaned', 'reused', 'replaced'], true) && $this->hasStaleThumbnails($row)) {
             $warnings[] = 'Miniaturas antigas de outro trecho da live — gere novas Miniaturas IA ou re-fatie no Passo 4';
         }
 
