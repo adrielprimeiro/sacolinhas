@@ -369,15 +369,51 @@ class ChatAssistantService
         $systemPrompt = $this->buildSystemPrompt($snapshot);
         $tools = $this->getToolDeclarations();
 
+        // Identifica até 2 anexos inbound recentes (imagem ou PDF nas últimas 72h) para leitura visual/PDF pelo Gemini
+        $inlineMediaByMsgId = [];
+        $candidateMediaMsgs = $recentMessages
+            ->filter(function ($m) {
+                if (($m->direction ?? '') !== 'inbound' || empty($m->media_url)) {
+                    return false;
+                }
+                $mime = strtolower(trim(explode(';', (string) ($m->media_content_type ?? ''))[0]));
+                if (!in_array($mime, ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+                    return false;
+                }
+                if (!empty($m->created_at)) {
+                    try {
+                        if (Carbon::parse($m->created_at)->lt(now()->subHours(72))) {
+                            return false;
+                        }
+                    } catch (\Throwable $e) {
+                        // ignora erro de parse
+                    }
+                }
+                return true;
+            })
+            ->slice(-2);
+
+        foreach ($candidateMediaMsgs as $cm) {
+            $inlinePart = $this->fetchMediaAsInlineData($cm);
+            if ($inlinePart) {
+                $inlineMediaByMsgId[$cm->id] = $inlinePart;
+            }
+        }
+
         $contents = [];
         foreach ($recentMessages as $m) {
             $role = ($m->direction === 'outbound') ? 'model' : 'user';
             $txt = trim((string) ($m->body ?? ''));
             $hasMedia = !empty($m->media_url) || ((int) ($m->num_media ?? 0) > 0);
             $mime = (string) ($m->media_content_type ?? '');
+            $inlinePart = $inlineMediaByMsgId[$m->id] ?? null;
 
             if ($txt === '' && $hasMedia) {
-                if (str_starts_with($mime, 'image/')) {
+                if ($inlinePart) {
+                    $txt = str_starts_with($mime, 'application/pdf')
+                        ? '[Cliente enviou um arquivo PDF em anexo abaixo para análise]'
+                        : '[Cliente enviou uma imagem em anexo abaixo para análise]';
+                } elseif (str_starts_with($mime, 'image/')) {
                     $txt = '[Cliente enviou uma imagem/comprovante]';
                 } elseif (str_starts_with($mime, 'application/pdf')) {
                     $txt = '[Enviou um arquivo PDF]';
@@ -387,21 +423,31 @@ class ChatAssistantService
                     $txt = '[Enviou um anexo]';
                 }
             } elseif ($txt !== '' && $hasMedia && $role === 'user') {
-                $txt .= ' [com anexo: ' . ($mime ?: 'arquivo') . ']';
+                $txt .= $inlinePart
+                    ? ' [com anexo incluído abaixo para análise]'
+                    : ' [com anexo: ' . ($mime ?: 'arquivo') . ']';
             }
 
             if ($txt === '' || str_starts_with($txt, 'TEMPLATE ')) {
                 continue;
             }
 
+            $msgParts = [['text' => $txt]];
+            if ($inlinePart) {
+                $msgParts[] = $inlinePart;
+            }
+
             // Agrupa mensagens consecutivas do mesmo role (requisito da API Gemini)
             if (!empty($contents) && end($contents)['role'] === $role) {
                 $lastIdx = count($contents) - 1;
                 $contents[$lastIdx]['parts'][0]['text'] .= "\n" . $txt;
+                if ($inlinePart) {
+                    $contents[$lastIdx]['parts'][] = $inlinePart;
+                }
             } else {
                 $contents[] = [
                     'role' => $role,
-                    'parts' => [['text' => $txt]],
+                    'parts' => $msgParts,
                 ];
             }
         }
@@ -475,7 +521,7 @@ class ChatAssistantService
                             $fnName = (string) ($fc['name'] ?? '');
                             $args = (array) ($fc['args'] ?? []);
 
-                            $toolResult = $this->executeTool($fnName, $args, $user);
+                            $toolResult = $this->executeTool($fnName, $args, $user, $snapshot);
                             $toolsUsed[] = [
                                 'tool' => $fnName,
                                 'args' => $args,
@@ -566,8 +612,16 @@ SEGURANÇA E ANTI-ALUCINAÇÃO (INVIOLÁVEL):
    - Se ela informou o CEP na mensagem OU já tem CEP nos dados abaixo, CHAME `simular_frete_sacolinha` imediatamente!
    - Apresente as opções mais econômicas/principais de forma clara (ex: transportadora, prazo e valor) e, se faltar valor de peças (`falta_pagar_das_pecas > 0`), mostre a soma certinha: peças faltantes + frete = total.
    - Se ela NÃO tem CEP cadastrado e não informou, peça o CEP de forma simpática.
-3. Quando a cliente enviar imagem/comprovante de pagamento:
-   - NUNCA confirme que o dinheiro já caiu na conta ou já foi dado baixa! Diga algo como: "Recebemos seu comprovante! Já deixei aqui para a equipe conferir e lançar na sua carteira ✅" (e se ela pediu envio junto, diga que a equipe vai conferir e já separar para envio).
+3. Quando a cliente enviar imagem ou PDF de *comprovante de pagamento*:
+   - Você CONSEGUE ler a imagem/PDF enviada em anexo! Extraia o *valor pago*, *data*, *status* (se é PIX concluído/efetuado ou apenas *agendado*) e *destinatário* (deve ser Minha Mania, Eloalef Comercio, Grasielle, Adriel ou chave mania@maniademelissa.com).
+   - Se o comprovante mostrar *PIX agendado / pendente*: avise a cliente educadamente que ele aparece como agendado (ainda não efetivado) e que assim que concluir a equipe confere.
+   - Se o destinatário NÃO parecer ser a Minha Mania / Eloalef: alerte educadamente e chame `escalar_para_humano`.
+   - SEMPRE chame `verificar_pagamento_extrato(valor, nome_pagador, data_pagamento)` com o valor exato lido no comprovante!
+   - Compare o valor lido no comprovante com `falta_pagar_das_pecas` (ou com `falta_pagar_das_pecas + frete` se houver uma opção de frete combinada na conversa):
+     * Se o valor *bate* e já apareceu no extrato (`encontrado_no_extrato = true`): diga que conferiu o comprovante de *R$ X*, que o valor bate certinho e já consta no nosso extrato — e que a equipe já vai dar baixa/separar o envio!
+     * Se o valor *bate*, mas ainda não sincronizou no extrato (`encontrado_no_extrato = false`): diga que conferiu o comprovante de *R$ X*, que o valor bate certinho com o total, e que já deixou para a equipe confirmar no banco e dar baixa/enviar! (NUNCA diga que o lançamento já foi feito na carteira.)
+     * Se o valor *NÃO bate* (ex.: pagou a menos ou houve diferença clara): informe com gentileza o valor que você leu no comprovante, o valor esperado e a diferença exata. Se houver dúvida ou divergência que precise de revisão manual, chame `escalar_para_humano`.
+   - Se a imagem/PDF enviada *NÃO* for comprovante (ex.: foto de peça, print de live, avaria/defeito): responda conforme o contexto e, se for avaria/reclamação/dúvida de estoque, chame `escalar_para_humano`.
 4. QUANDO CHAMAR `escalar_para_humano(motivo)` (OBRIGATÓRIO):
    - Pedido para *retirar, cancelar ou trocar* alguma peça da sacolinha (ex: "não pedi essa calça", "tira esse item").
    - Pedido de *link de cartão de crédito*.
@@ -627,6 +681,28 @@ PROMPT;
                         ],
                     ],
                     [
+                        'name' => 'verificar_pagamento_extrato',
+                        'description' => 'Cruza o valor lido em um comprovante de pagamento com o extrato bancário sincronizado (Inter / Mercado Pago) e compara com o valor pendente da sacolinha da cliente.',
+                        'parameters' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'valor' => [
+                                    'type' => 'NUMBER',
+                                    'description' => 'Valor numérico exato lido no comprovante (ex: 145.90).',
+                                ],
+                                'nome_pagador' => [
+                                    'type' => 'STRING',
+                                    'description' => 'Nome do pagador visível no comprovante (opcional).',
+                                ],
+                                'data_pagamento' => [
+                                    'type' => 'STRING',
+                                    'description' => 'Data do pagamento no formato YYYY-MM-DD (opcional).',
+                                ],
+                            ],
+                            'required' => ['valor'],
+                        ],
+                    ],
+                    [
                         'name' => 'escalar_para_humano',
                         'description' => 'Aciona a equipe humana (Grasi/atendentes) quando a solicitação exige ação manual, decisão comercial, retirada de item, link de cartão, medidas físicas ou resolução de problema.',
                         'parameters' => [
@@ -645,7 +721,7 @@ PROMPT;
         ];
     }
 
-    protected function executeTool(string $name, array $args, User $user): array
+    protected function executeTool(string $name, array $args, User $user, array $snapshot = []): array
     {
         try {
             if ($name === 'simular_frete_sacolinha') {
@@ -749,6 +825,77 @@ PROMPT;
                 return ['success' => true, 'cep' => $cep];
             }
 
+            if ($name === 'verificar_pagamento_extrato') {
+                $valor = round((float) ($args['valor'] ?? 0), 2);
+                if ($valor <= 0) {
+                    return ['success' => false, 'message' => 'Valor do comprovante inválido.'];
+                }
+
+                $dataPag = trim((string) ($args['data_pagamento'] ?? ''));
+                $nomePagador = trim((string) ($args['nome_pagador'] ?? ''));
+
+                $fromDate = now()->subDays(7)->toDateString();
+                $toDate = now()->addDay()->toDateString();
+                if ($dataPag !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataPag)) {
+                    try {
+                        $dt = Carbon::parse($dataPag);
+                        $fromDate = $dt->copy()->subDays(2)->toDateString();
+                        $toDate = $dt->copy()->addDays(2)->toDateString();
+                    } catch (\Throwable $e) {
+                        // mantém janela padrão de 7 dias
+                    }
+                }
+
+                $minVal = $valor - 0.05;
+                $maxVal = $valor + 0.05;
+
+                $matches = DB::table('transacoes_extrato')
+                    ->whereDate('data', '>=', $fromDate)
+                    ->whereDate('data', '<=', $toDate)
+                    ->where(function ($q) use ($minVal, $maxVal) {
+                        $q->whereBetween('valor', [$minVal, $maxVal])
+                          ->orWhereBetween('valor_bruto', [$minVal, $maxVal])
+                          ->orWhereBetween('valor_liquido', [$minVal, $maxVal]);
+                    })
+                    ->orderByDesc('data')
+                    ->orderByDesc('id')
+                    ->limit(5)
+                    ->get(['id', 'data', 'descricao', 'valor', 'valor_bruto', 'origem', 'status']);
+
+                $faltaPecas = round((float) ($snapshot['carteira']['falta_pagar_das_pecas'] ?? 0), 2);
+                $diffPecas = round($valor - $faltaPecas, 2);
+
+                $comparacao = 'sem_saldo_pendente_de_pecas';
+                if ($faltaPecas > 0) {
+                    if (abs($diffPecas) <= 0.05) {
+                        $comparacao = 'bate_exato_com_falta_pagar_das_pecas';
+                    } elseif ($diffPecas > 0.05) {
+                        $comparacao = 'maior_que_pecas_pode_incluir_frete_ou_credito';
+                    } else {
+                        $comparacao = 'menor_que_falta_pagar_das_pecas';
+                    }
+                }
+
+                return [
+                    'success' => true,
+                    'valor_comprovante' => $valor,
+                    'nome_pagador_informado' => $nomePagador ?: null,
+                    'encontrado_no_extrato' => $matches->isNotEmpty(),
+                    'transacoes_compativeis' => $matches->take(3)->map(fn ($t) => [
+                        'data' => $t->data ? Carbon::parse($t->data)->format('d/m/Y') : null,
+                        'valor' => round((float) ($t->valor ?: $t->valor_bruto), 2),
+                        'origem' => $t->origem,
+                        'descricao' => $t->descricao,
+                        'status' => $t->status,
+                    ])->values()->toArray(),
+                    'comparacao_sacolinha' => [
+                        'falta_pagar_das_pecas' => $faltaPecas,
+                        'diferenca_valor_comprovante_menos_pecas' => $diffPecas,
+                        'status_comparacao' => $comparacao,
+                    ],
+                ];
+            }
+
             if ($name === 'escalar_para_humano') {
                 return [
                     'success' => true,
@@ -761,6 +908,70 @@ PROMPT;
         } catch (\Throwable $e) {
             Log::error("ChatAssistantService erro na tool {$name}: " . $e->getMessage());
             return ['success' => false, 'message' => 'Erro ao consultar dados: ' . $e->getMessage()];
+        }
+    }
+
+    /**
+     * Baixa imagem ou PDF de uma mensagem inbound (local ou Twilio) e converte para inlineData do Gemini.
+     */
+    protected function fetchMediaAsInlineData(object $message): ?array
+    {
+        $mediaUrl = trim((string) ($message->media_url ?? ''));
+        if ($mediaUrl === '') {
+            return null;
+        }
+
+        $mime = strtolower(trim(explode(';', (string) ($message->media_content_type ?? ''))[0]));
+        if ($mime === 'image/jpg') {
+            $mime = 'image/jpeg';
+        }
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+            return null;
+        }
+
+        try {
+            $bytes = null;
+            $path = (string) parse_url($mediaUrl, PHP_URL_PATH);
+            $host = (string) parse_url($mediaUrl, PHP_URL_HOST);
+
+            if ($path !== '' && str_starts_with($path, '/storage/')) {
+                $localFile = storage_path('app/public/' . ltrim(substr($path, strlen('/storage/')), '/'));
+                if (is_file($localFile) && filesize($localFile) <= 5 * 1024 * 1024) {
+                    $bytes = @file_get_contents($localFile);
+                }
+            } elseif ($host !== '' && str_contains($host, 'twilio.com')) {
+                $sid = (string) config('services.twilio.account_sid', '');
+                $token = (string) config('services.twilio.auth_token', '');
+                if ($sid === '' || $token === '') {
+                    return null;
+                }
+                $resp = Http::timeout(15)
+                    ->withBasicAuth($sid, $token)
+                    ->withoutVerifying()
+                    ->get($mediaUrl);
+                if ($resp->successful()) {
+                    $bytes = $resp->body();
+                }
+            } else {
+                $resp = Http::timeout(15)->withoutVerifying()->get($mediaUrl);
+                if ($resp->successful()) {
+                    $bytes = $resp->body();
+                }
+            }
+
+            if (!is_string($bytes) || $bytes === '' || strlen($bytes) > 5 * 1024 * 1024) {
+                return null;
+            }
+
+            return [
+                'inlineData' => [
+                    'mimeType' => $mime,
+                    'data' => base64_encode($bytes),
+                ],
+            ];
+        } catch (\Throwable $e) {
+            Log::warning("ChatAssistantService: falha ao baixar mídia #{$message->id}: " . $e->getMessage());
+            return null;
         }
     }
 
