@@ -301,6 +301,13 @@ class LiveClosingFiveFlowsService
 
             'quero_envio' => $this->buildShippingQuoteReply($user, $primeiroNome, $liveId),
 
+            'confirmar_envio_final' => [
+                'body' => "Perfeito, *{$primeiroNome}*! ✅\n\n"
+                    . "Já deixamos anotado o seu pedido de envio. Assim que você enviar o comprovante do *PIX* (`{$pix}`) ou pedir o link do cartão aqui, nossa equipe já prepara a sua caixinha! 📦",
+                'cta_text' => null,
+                'footer' => null,
+            ],
+
             'pagar_cartao' => [
                 'body' => "Claro, *{$primeiroNome}*! 💳\n\n"
                     . "• Toque no botão abaixo para pagar no cartão de crédito direto pelo seu portal (entra sem senha), ou\n"
@@ -332,24 +339,7 @@ class LiveClosingFiveFlowsService
             return ['success' => false, 'handled' => false];
         }
 
-        if (!empty($replySpec['cta_text'])) {
-            $res = $this->cloud->sendCtaUrlButton(
-                $toPhone,
-                $replySpec['body'],
-                $replySpec['cta_text'],
-                $portalLink,
-                null,
-                $replySpec['footer'] ?? 'Minha Mania Brechó 💖'
-            );
-            $logBody = $replySpec['body'] . "\n[Botão: {$replySpec['cta_text']} → {$portalLink}]";
-        } else {
-            $res = $this->cloud->sendText($toPhone, $replySpec['body'], false);
-            $logBody = $replySpec['body'];
-        }
-
-        $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res);
-
-        return array_merge($res, ['handled' => true, 'action' => $action]);
+        return $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, $action);
     }
 
     /**
@@ -377,18 +367,50 @@ class LiveClosingFiveFlowsService
         $portalLink = $this->makeShortPortalLink($userId);
         $replySpec = $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, $cep8);
 
-        $res = $this->cloud->sendCtaUrlButton(
-            $toPhone,
-            $replySpec['body'],
-            $replySpec['cta_text'],
-            $portalLink,
-            null,
-            $replySpec['footer']
-        );
-        $logBody = $replySpec['body'] . "\n[Botão: {$replySpec['cta_text']} → {$portalLink}]";
+        $res = $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, 'cep_quote');
+
+        return array_merge($res, ['cep' => $cep8]);
+    }
+
+    /**
+     * Envia uma resposta interativa (botões reply, botão cta_url ou texto simples) e registra no log.
+     */
+    protected function dispatchReplySpec(
+        int $userId,
+        ?int $liveId,
+        string $toPhone,
+        array $replySpec,
+        string $portalLink,
+        string $action
+    ): array {
+        if (!empty($replySpec['buttons']) && is_array($replySpec['buttons'])) {
+            $res = $this->cloud->sendInteractiveButtons(
+                $toPhone,
+                $replySpec['body'],
+                $replySpec['buttons'],
+                $replySpec['header'] ?? null,
+                $replySpec['footer'] ?? null
+            );
+            $btnTitles = implode(' | ', array_map(fn($b) => $b['title'] ?? '', $replySpec['buttons']));
+            $logBody = $replySpec['body'] . "\n[Botões: {$btnTitles}]";
+        } elseif (!empty($replySpec['cta_text'])) {
+            $res = $this->cloud->sendCtaUrlButton(
+                $toPhone,
+                $replySpec['body'],
+                $replySpec['cta_text'],
+                $portalLink,
+                $replySpec['header'] ?? null,
+                $replySpec['footer'] ?? 'Minha Mania Brechó 💖'
+            );
+            $logBody = $replySpec['body'] . "\n[Botão: {$replySpec['cta_text']} → {$portalLink}]";
+        } else {
+            $res = $this->cloud->sendText($toPhone, $replySpec['body'], false);
+            $logBody = $replySpec['body'];
+        }
+
         $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res);
 
-        return array_merge($res, ['handled' => true, 'action' => 'cep_quote', 'cep' => $cep8]);
+        return array_merge($res, ['handled' => true, 'action' => $action]);
     }
 
     /**
@@ -525,7 +547,7 @@ class LiveClosingFiveFlowsService
                 $creditoAplicado = round(min($totalBruto, $saldoCliente), 2);
                 $valorTotal = round(max(0.0, $totalBruto - $creditoAplicado), 2);
                 $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
-                $resumoLinhas[] = 'Crédito em Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
+                $resumoLinhas[] = 'Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
                 $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
             } else {
                 $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
@@ -533,19 +555,22 @@ class LiveClosingFiveFlowsService
             }
 
             $freteFmt = number_format($valorFrete, 2, ',', '.');
+            $liveSuffix = $liveId ? (string) $liveId : '0';
 
             $body = "Ótimo, *{$primeiroNome}*!\n"
                 . "📦 Já calculei o valor do frete para o CEP *{$cepFmt}*: *R$ {$freteFmt}*\n\n"
                 . implode("\n", $resumoLinhas) . "\n\n"
                 . "Pagamento:\n"
-                . "• Pelo *PIX* (`{$pix}` e mandar o comprovante aqui),\n"
-                . "• Pedir o link do cartão ou\n"
-                . "• Resolver sozinha no site em 1 toque no botão abaixo:";
+                . "• Pelo *PIX* (`{$pix}` e mandar o comprovante aqui)\n"
+                . "• Pedir o link do cartão";
 
             return [
-                'body'     => $body,
-                'cta_text' => 'Fechar no Site',
-                'footer'   => 'Acesso direto sem senha • Minha Mania',
+                'body'    => $body,
+                'buttons' => [
+                    ['id' => "confirmar_envio_final:{$liveSuffix}", 'title' => 'Quitar e Enviar'],
+                    ['id' => "falar_equipe:{$liveSuffix}",          'title' => 'Falar com Equipe'],
+                ],
+                'footer'  => null,
             ];
         } catch (\Throwable $e) {
             Log::warning('buildShippingQuoteReply fallback: ' . $e->getMessage(), [
