@@ -50,7 +50,7 @@ class ChatAssistantService
         return [
             'mode' => in_array($saved['mode'] ?? '', ['off', 'test', 'auto'], true) ? $saved['mode'] : 'off',
             'test_phone' => !empty($saved['test_phone']) ? preg_replace('/\D+/', '', (string) $saved['test_phone']) : '5548984136870',
-            'model' => !empty($saved['model']) ? (string) $saved['model'] : 'gemini-2.5-pro',
+            'model' => !empty($saved['model']) && $saved['model'] !== 'gemini-2.5-pro' ? (string) $saved['model'] : 'gemini-3.8-flash',
             'human_cooldown_minutes' => isset($saved['human_cooldown_minutes']) ? max(5, (int) $saved['human_cooldown_minutes']) : 30,
         ];
     }
@@ -501,6 +501,9 @@ class ChatAssistantService
 
                     $reply = trim(implode("\n", $textParts));
                     if ($reply !== '') {
+                        // Converte negrito Markdown (**texto**) para padrão WhatsApp (*texto*)
+                        $reply = preg_replace('/\*\*(.+?)\*\*/s', '*$1*', $reply) ?? $reply;
+
                         return [
                             'success' => true,
                             'reply' => $reply,
