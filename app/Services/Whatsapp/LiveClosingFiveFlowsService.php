@@ -161,23 +161,38 @@ class LiveClosingFiveFlowsService
             ]
         );
 
-        // 1) Garante e envia o PDF da live
+        // 1) Garante e envia o PDF da live (prioriza upload direto na Media API da Meta para 100% de confiabilidade)
         $pdfInfo = $this->ensureLivePdfReady($userId, $liveId);
         $pdfRes = null;
-        if ($pdfInfo && !empty($pdfInfo['url'])) {
+        if ($pdfInfo && (!empty($pdfInfo['path']) || !empty($pdfInfo['url']))) {
             $fileSlug = Str::slug($primeiroNome, '_');
             $pdfFilename = "Fechamento_Live_{$liveId}_{$fileSlug}.pdf";
-            $pdfRes = $this->cloud->sendDocument(
-                $to,
-                $pdfInfo['url'],
-                $pdfFilename,
-                "📄 Fechamento da Live #{$liveId} — {$qtdLive} peça(s) (R$ {$valLiveFmt})"
-            );
+            $pdfCaption = "📄 Fechamento da Live #{$liveId} — {$qtdLive} peça(s) (R$ {$valLiveFmt})";
+            $absPath = !empty($pdfInfo['path'])
+                ? storage_path('app/public/' . ltrim((string) $pdfInfo['path'], '/'))
+                : '';
+
+            if ($absPath !== '' && is_file($absPath)) {
+                $pdfRes = $this->cloud->sendDocumentFromFile(
+                    $to,
+                    $absPath,
+                    $pdfFilename,
+                    $pdfCaption,
+                    $pdfInfo['url'] ?? null
+                );
+            } else {
+                $pdfRes = $this->cloud->sendDocument(
+                    $to,
+                    (string) $pdfInfo['url'],
+                    $pdfFilename,
+                    $pdfCaption
+                );
+            }
             $this->logOutboundMessage(
                 $userId,
                 $liveId,
                 $to,
-                "📄 Fechamento da Live #{$liveId} — {$qtdLive} peça(s) (R$ {$valLiveFmt})",
+                $pdfCaption,
                 'second',
                 $pdfRes,
                 $pdfInfo['url'],

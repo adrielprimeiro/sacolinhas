@@ -159,7 +159,93 @@ class MetaWhatsappCloudService
     }
 
     /**
-     * Envia documento (ex: PDF da sacolinha da live) com legenda opcional.
+     * Faz upload direto do arquivo local para a Media API da Meta (POST /{phone_number_id}/media).
+     * Muito mais confiável que link externo (evita erro [2] Service temporarily unavailable do crawler da Meta).
+     */
+    public function uploadLocalMedia(string $absolutePath, string $mimeType = 'application/pdf', ?string $filename = null): array
+    {
+        if (!$this->isConfigured()) {
+            return ['success' => false, 'error' => 'Meta WhatsApp Cloud API não configurada.'];
+        }
+        if (!is_file($absolutePath) || !is_readable($absolutePath)) {
+            return ['success' => false, 'error' => "Arquivo local não encontrado ou ilegível: {$absolutePath}"];
+        }
+
+        $uploadName = $filename ?: basename($absolutePath);
+        try {
+            $resp = Http::withToken($this->accessToken)
+                ->timeout(35)
+                ->attach('file', file_get_contents($absolutePath), $uploadName, ['Content-Type' => $mimeType])
+                ->post($this->endpoint("{$this->phoneNumberId}/media"), [
+                    'messaging_product' => 'whatsapp',
+                    'type' => $mimeType,
+                ]);
+
+            $json = $resp->json() ?? [];
+            if ($resp->successful() && !empty($json['id'])) {
+                return [
+                    'success'  => true,
+                    'media_id' => (string) $json['id'],
+                    'raw'      => $json,
+                ];
+            }
+
+            $errMsg = $this->extractMetaError($json, $resp->body());
+            Log::warning('Meta WhatsApp Cloud uploadLocalMedia erro', [
+                'file'   => $uploadName,
+                'status' => $resp->status(),
+                'error'  => $errMsg,
+            ]);
+            return [
+                'success' => false,
+                'error'   => $errMsg,
+                'raw'     => $json,
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Meta WhatsApp Cloud uploadLocalMedia exceção: ' . $e->getMessage());
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Envia documento (ex: PDF da sacolinha da live) fazendo upload direto para a Meta (com fallback para URL pública).
+     */
+    public function sendDocumentFromFile(
+        string $to,
+        string $absolutePath,
+        string $filename,
+        string $caption = '',
+        ?string $fallbackUrl = null,
+        string $mimeType = 'application/pdf'
+    ): array {
+        $upload = $this->uploadLocalMedia($absolutePath, $mimeType, $filename);
+        if (!empty($upload['success']) && !empty($upload['media_id'])) {
+            $doc = [
+                'id'       => $upload['media_id'],
+                'filename' => $filename,
+            ];
+            if (trim($caption) !== '') {
+                $doc['caption'] = $caption;
+            }
+            return $this->dispatchMessage($to, [
+                'type'     => 'document',
+                'document' => $doc,
+            ]);
+        }
+
+        if ($fallbackUrl) {
+            return $this->sendDocument($to, $fallbackUrl, $filename, $caption);
+        }
+
+        return [
+            'success' => false,
+            'status'  => 'failed',
+            'error'   => $upload['error'] ?? 'Falha no upload do documento para a Meta.',
+        ];
+    }
+
+    /**
+     * Envia documento por URL pública (fallback).
      */
     public function sendDocument(string $to, string $documentUrl, string $filename, string $caption = ''): array
     {
