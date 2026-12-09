@@ -292,6 +292,12 @@ class ChatAssistantService
                 'saldo_atual' => $saldoCarteira,
                 'falta_pagar_das_pecas' => $faltaPagarPecas,
                 'credito_sobrando_apos_pecas' => $creditoSobrando,
+                'resumo_financeiro_pronto' => sprintf(
+                    'Total peças na sacolinha: R$ %s | Saldo na carteira: R$ %s | Valor líquido que falta pagar das peças (sem frete): R$ %s',
+                    number_format($totalSacolinha, 2, ',', '.'),
+                    number_format($saldoCarteira, 2, ',', '.'),
+                    number_format($faltaPagarPecas, 2, ',', '.')
+                ),
                 'ultimos_lancamentos' => $ultimosMovs->map(fn ($m) => [
                     'data' => $m->data_movimentacao ? Carbon::parse($m->data_movimentacao)->format('d/m/Y') : null,
                     'tipo' => $m->tipo_movimentacao,
@@ -417,7 +423,7 @@ class ChatAssistantService
 
         $config = self::getConfig();
         $primaryModel = $config['model'] ?: 'gemini-2.5-pro';
-        $models = array_values(array_unique([$primaryModel, 'gemini-2.5-flash']));
+        $models = array_values(array_unique([$primaryModel, 'gemini-3.1-pro-preview', 'gemini-2.5-flash']));
 
         $toolsUsed = [];
         $escalated = false;
@@ -501,8 +507,9 @@ class ChatAssistantService
 
                     $reply = trim(implode("\n", $textParts));
                     if ($reply !== '') {
-                        // Converte negrito Markdown (**texto**) para padrão WhatsApp (*texto*)
+                        // Converte negrito Markdown (**texto**) para padrão WhatsApp (*texto*) e remove crases
                         $reply = preg_replace('/\*\*(.+?)\*\*/s', '*$1*', $reply) ?? $reply;
+                        $reply = str_replace('`', '', $reply);
 
                         return [
                             'success' => true,
@@ -537,8 +544,13 @@ Você é o assistente virtual da *Minha Mania* (brechó de moda circular e Melis
 
 TOM E FORMATO (CRÍTICO):
 - Escreva como uma atendente real da Minha Mania no WhatsApp: cordial, direta, natural, mensagens curtas (2 a 5 linhas).
-- Use *negrito* com UM asterisco só (padrão WhatsApp). NUNCA use **dois asteriscos**, listas enormes ou tabelas Markdown.
+- Use *negrito* com UM asterisco só (padrão WhatsApp). NUNCA use **dois asteriscos**, crases (`), listas enormes ou tabelas Markdown.
 - Use emojis com moderação (1 ou 2 no máximo).
+
+CÁLCULO FINANCEIRO (NUNCA ERRE):
+- `falta_pagar_das_pecas` JÁ É o valor líquido que falta pagar das peças após descontar o `saldo_atual` da carteira (`valor_total_itens - saldo_atual`).
+- NUNCA some `valor_total_itens` com `falta_pagar_das_pecas`!
+- Total para fechar o envio = `falta_pagar_das_pecas` + `frete` (ou apenas `frete - credito_sobrando_apos_pecas` se o saldo for maior que o total das peças).
 
 REGRAS REAIS DO NEGÓCIO MINHA MANIA:
 - Chave PIX oficial (e-mail): mania@maniademelissa.com
