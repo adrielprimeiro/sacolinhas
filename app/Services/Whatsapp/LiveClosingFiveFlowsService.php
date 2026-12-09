@@ -37,7 +37,7 @@ class LiveClosingFiveFlowsService
      * ETAPA 1 — Dispara o Template Utilitário Oficial (com botão clicável "Ver meu resumo").
      * Custa apenas 1 mensagem Utility (~R$ 0,04) e abre janela GRATUITA de 24h assim que a cliente toca no botão.
      */
-    public function sendStage1Template(int $userId, int $liveId, ?string $overridePhone = null): array
+    public function sendStage1Template(int $userId, int $liveId, ?string $overridePhone = null, ?int $logUserId = null): array
     {
         $user = User::find($userId);
         if (!$user) {
@@ -70,8 +70,10 @@ class LiveClosingFiveFlowsService
         $valorTotalFmt = number_format((float) ($dadosLive?->valor_total ?? 0), 2, ',', '.');
         $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
 
+        $isTest = ($overridePhone !== null || ($logUserId !== null && $logUserId !== $userId));
+
         // Garante que o PDF da live já fique gerado e salvo em live_pdfs
-        $this->ensureLivePdfReady($userId, $liveId);
+        $this->ensureLivePdfReady($userId, $liveId, !$isTest);
 
         $templateName = (string) config('services.whatsapp_cloud.closing_template', 'fechamento_live_resumo');
         $lang = (string) config('services.whatsapp_cloud.closing_lang', 'pt_BR');
@@ -85,11 +87,11 @@ class LiveClosingFiveFlowsService
         );
 
         $this->logOutboundMessage(
-            $userId,
+            $logUserId ?? $userId,
             $liveId,
             $to,
-            "Template {$templateName}: Oi {$primeiroNome}! Seu resumo da Live #{$liveId} ({$totalItens} peça(s) — R$ {$valorTotalFmt}) está pronto.",
-            'first',
+            ($isTest ? "[TESTE cliente #{$userId} {$primeiroNome}] " : '') . "Template {$templateName}: Oi {$primeiroNome}! Seu resumo da Live #{$liveId} ({$totalItens} peça(s) — R$ {$valorTotalFmt}) está pronto.",
+            $isTest ? 'test' : 'first',
             $res
         );
 
@@ -108,8 +110,10 @@ class LiveClosingFiveFlowsService
         int $userId,
         int $liveId,
         string $toPhone,
-        ?string $forceFlow = null
+        ?string $forceFlow = null,
+        ?int $logUserId = null
     ): array {
+        $isTest = ($logUserId !== null && $logUserId !== $userId) || $forceFlow !== null;
         $user = User::find($userId);
         if (!$user) {
             return ['success' => false, 'error' => 'Cliente não encontrada.'];
@@ -155,7 +159,7 @@ class LiveClosingFiveFlowsService
         $portalLink = $this->makeShortPortalLink($userId, "/portal/boas-vindas?flow={$flow}");
 
         // 1) Garante e envia o PDF da live (prioriza upload direto na Media API da Meta para 100% de confiabilidade)
-        $pdfInfo = $this->ensureLivePdfReady($userId, $liveId);
+        $pdfInfo = $this->ensureLivePdfReady($userId, $liveId, !$isTest);
         $pdfRes = null;
         if ($pdfInfo && (!empty($pdfInfo['path']) || !empty($pdfInfo['url']))) {
             $fileSlug = Str::slug($primeiroNome, '_');
@@ -182,17 +186,17 @@ class LiveClosingFiveFlowsService
                 );
             }
             $this->logOutboundMessage(
-                $userId,
+                $logUserId ?? $userId,
                 $liveId,
                 $to,
-                $pdfCaption,
-                'second',
+                ($isTest ? "[TESTE {$primeiroNome}] " : '') . $pdfCaption,
+                $isTest ? 'test' : 'second',
                 $pdfRes,
                 $pdfInfo['url'],
                 'application/pdf'
             );
 
-            if (!empty($pdfRes['success'])) {
+            if (!$isTest && !empty($pdfRes['success'])) {
                 DB::table('live_pdfs')
                     ->where('live_id', $liveId)
                     ->where('user_id', $userId)
@@ -226,11 +230,11 @@ class LiveClosingFiveFlowsService
         );
 
         $this->logOutboundMessage(
-            $userId,
+            $logUserId ?? $userId,
             $liveId,
             $to,
-            $built['body'],
-            'second',
+            ($isTest ? "[TESTE {$flow} • {$primeiroNome}]\n" : '') . $built['body'],
+            $isTest ? 'test' : 'second',
             $msgRes
         );
 
@@ -445,12 +449,12 @@ class LiveClosingFiveFlowsService
             // OPÇÃO 5 — Sacolinha Vencida / Bloqueada / Pendências
             'pendencies' => [
                 'header' => "⚠️ Atenção na sua Sacolinha, {$primeiroNome}",
-                'body' => "Acima está o PDF da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
-                    . ($isExpired
+                'body' => ($isExpired && $saldoCliente >= 0
                         ? "Notamos que sua sacolinha está aberta desde *{$oldestDateFmt}* (passou do prazo de 30 dias).\n"
-                        : "Notamos um valor em aberto na sua sacolinha acumulada (*{$qtdSacolaTotal} peças* — *R$ {$valSacolaTotalFmt}*).\n")
-                    . $saldoLinha . "\n"
-                    . "Para liberar as peças de hoje sem risco de cancelamento, escolha uma opção abaixo ou regularize direto no seu portal (sem senha):\n{$portalLink}\n\n"
+                          . "💰 *Total na sacolinha:* R$ {$valSacolaTotalFmt}\n\n"
+                        : "Notamos um valor em aberto:\n"
+                          . "💰 *Seu saldo/Débito:* R$ " . ($saldoCliente < 0 ? $saldoFmt : $valSacolaTotalFmt) . "\n\n")
+                    . "Para liberar as peças de hoje sem risco de cancelamento, escolha uma das opções abaixo:\n\n"
                     . "• *PIX:* {$pix}",
                 'buttons' => [
                     ['id' => "regularizar_pendencia:{$liveId}", 'title' => 'Regularizar / PIX'],
@@ -530,21 +534,23 @@ class LiveClosingFiveFlowsService
         }
     }
 
-    protected function ensureLivePdfReady(int $userId, int $liveId): ?array
+    protected function ensureLivePdfReady(int $userId, int $liveId, bool $updateLivePdfsTable = true): ?array
     {
         try {
             $pdfInfo = app(LiveController::class)->gerarPdfSacolinhaLiveSalvar($userId, $liveId);
-            DB::table('live_pdfs')->updateOrInsert(
-                ['live_id' => $liveId, 'user_id' => $userId],
-                [
-                    'pdf_path'   => $pdfInfo['path'],
-                    'pdf_url'    => $pdfInfo['url'],
-                    'status'     => 'ready',
-                    'sent_at'    => null,
-                    'updated_at' => now(),
-                    'created_at' => now(),
-                ]
-            );
+            if ($updateLivePdfsTable) {
+                DB::table('live_pdfs')->updateOrInsert(
+                    ['live_id' => $liveId, 'user_id' => $userId],
+                    [
+                        'pdf_path'   => $pdfInfo['path'],
+                        'pdf_url'    => $pdfInfo['url'],
+                        'status'     => 'ready',
+                        'sent_at'    => null,
+                        'updated_at' => now(),
+                        'created_at' => now(),
+                    ]
+                );
+            }
             return $pdfInfo;
         } catch (\Throwable $e) {
             Log::warning('LiveClosingFiveFlowsService erro ao gerar PDF: ' . $e->getMessage(), [

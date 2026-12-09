@@ -1422,30 +1422,33 @@ class LiveController extends Controller
 			], 404);
 		}
 
+		// Registra o histórico do teste no usuário do administrador (NUNCA no chat da cliente real usada como exemplo!)
+		$logUserId = (int) (auth()->id() ?: (DB::table('users')->where('whatsapp', 'like', "%{$suffix8}%")->orderBy('id')->value('id') ?? $targetUserId));
+
 		$flows = app(LiveClosingFiveFlowsService::class);
 		$mode = $validated['mode'];
 
 		if ($mode === 'stage1') {
-			$res = $flows->sendStage1Template($targetUserId, $liveId, $testPhone);
+			$res = $flows->sendStage1Template($targetUserId, $liveId, $testPhone, $logUserId);
 			$ok = !empty($res['success']);
 			return response()->json([
 				'success'    => $ok,
 				'mode'       => 'stage1',
 				'message_id' => $res['message_id'] ?? null,
 				'message'    => $ok
-					? "Template oficial (Etapa 1) enviado para +{$testPhone} usando dados da Live #{$liveId}!"
+					? "Template oficial (Etapa 1) enviado SOMENTE para seu telefone de teste +{$testPhone} (usando dados de exemplo da Live #{$liveId}; nada enviado para a cliente real)!"
 					: ('Erro ao enviar Template: ' . ($res['error'] ?? 'Falha desconhecida')),
 			], $ok ? 200 : 422);
 		}
 
-		$res = $flows->sendStage2Flow($targetUserId, $liveId, $testPhone, $mode);
+		$res = $flows->sendStage2Flow($targetUserId, $liveId, $testPhone, $mode, $logUserId);
 		$ok = !empty($res['success']);
 		return response()->json([
 			'success'  => $ok,
 			'mode'     => $mode,
 			'pdf_ok'   => !empty($res['pdf_res']['success']),
 			'message'  => $ok
-				? "Fluxo '{$mode}' (PDF + mensagem + 3 botões) enviado para +{$testPhone}!"
+				? "Fluxo '{$mode}' (PDF + mensagem + 3 botões) enviado SOMENTE para seu telefone de teste +{$testPhone} (nada enviado para a cliente real)!"
 				: ('Erro ao enviar Etapa 2: ' . ($res['msg_res']['error'] ?? $res['error'] ?? 'Falha desconhecida')),
 		], $ok ? 200 : 422);
 	}
