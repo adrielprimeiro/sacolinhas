@@ -151,15 +151,8 @@ class LiveClosingFiveFlowsService
         $oldestDateFmt = $resolved['oldestItemDateFmt'] ?? $aberturaFmt;
         $isExpired = !empty($resolved['isExpired']);
 
-        // Link autologin sem senha (atalho opcional para cartão, frete ou regularização)
-        $portalLink = URL::temporarySignedRoute(
-            'portal.autologin',
-            now()->addDays(30),
-            [
-                'user' => $userId,
-                'redirect' => "/portal/boas-vindas?flow={$flow}",
-            ]
-        );
+        // Link curto autologin sem senha (https://minhamania.net/p/XXXXXXXXXX)
+        $portalLink = $this->makeShortPortalLink($userId, "/portal/boas-vindas?flow={$flow}");
 
         // 1) Garante e envia o PDF da live (prioriza upload direto na Media API da Meta para 100% de confiabilidade)
         $pdfInfo = $this->ensureLivePdfReady($userId, $liveId);
@@ -263,11 +256,7 @@ class LiveClosingFiveFlowsService
         $primeiroNome = trim(explode(' ', trim((string) ($user?->name ?? '')))[0] ?? '') ?: 'amiga';
         $pix = self::PIX_KEY_MATRIZ;
 
-        $portalLink = URL::temporarySignedRoute(
-            'portal.autologin',
-            now()->addDays(30),
-            ['user' => $userId]
-        );
+        $portalLink = $this->makeShortPortalLink($userId);
 
         // Parse formato "acao:liveId" ou "acao"
         $parts = explode(':', $buttonId);
@@ -287,33 +276,71 @@ class LiveClosingFiveFlowsService
             }
         }
 
-        $replyText = match ($action) {
-            'guardar_sacolinha' => "Perfeito, *{$primeiroNome}*! 🛍️ Suas peças estão reservadas na sua sacolinha (você pode juntar por até 30 dias).\n\n"
-                . "Para confirmar o pagamento:\n"
-                . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
-                . "• *Cartão de crédito:* me avisa aqui que já te passo o link, ou pague direto no seu portal sem senha:\n{$portalLink}",
+        $replySpec = match ($action) {
+            'guardar_sacolinha' => [
+                'body' => "Perfeito, *{$primeiroNome}*! 🛍️ Suas peças estão reservadas na sua sacolinha (você pode juntar por até 30 dias).\n\n"
+                    . "Para confirmar o pagamento:\n"
+                    . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
+                    . "• *Cartão de crédito:* me avisa aqui ou toque no botão abaixo para pagar direto no seu portal (entra sem senha).",
+                'cta_text' => 'Abrir meu Portal',
+                'footer' => 'Acesso direto sem senha • Minha Mania',
+            ],
 
-            'confirmar_clube' => "Tudo certinho, *{$primeiroNome}*! 👑 Suas peças já foram somadas à sua sacolinha do *Clube Mania*.\n\n"
-                . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui ou acessar:\n{$portalLink}",
+            'confirmar_clube' => [
+                'body' => "Tudo certinho, *{$primeiroNome}*! 👑 Suas peças já foram somadas à sua sacolinha do *Clube Mania*.\n\n"
+                    . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui ou tocar no botão abaixo:",
+                'cta_text' => 'Portal do Clube',
+                'footer' => 'Clube Mania • Acesso sem senha',
+            ],
 
-            'quero_envio' => "Ótimo, *{$primeiroNome}*! 📦 Vamos preparar o seu envio.\n\n"
-                . "Me manda aqui o seu *CEP* para eu cotar as opções de frete, ou se preferir já calcular e fechar tudo sozinha (PIX ou cartão), acesse direto sem senha:\n{$portalLink}",
+            'quero_envio' => [
+                'body' => "Ótimo, *{$primeiroNome}*! 📦 Vamos preparar o seu envio.\n\n"
+                    . "Me manda aqui o seu *CEP* para eu cotar as opções de frete, ou toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
+                'cta_text' => 'Calcular e Enviar',
+                'footer' => 'Acesso direto sem senha • Minha Mania',
+            ],
 
-            'pagar_cartao' => "Claro, *{$primeiroNome}*! 💳 Você pode pagar no cartão de crédito direto pelo seu portal (entra sem senha) ou aguardar um instante que nossa equipe te manda o link aqui:\n{$portalLink}",
+            'pagar_cartao' => [
+                'body' => "Claro, *{$primeiroNome}*! 💳 Toque no botão abaixo para pagar no cartão de crédito direto pelo seu portal (entra sem senha), ou aguarde um instante que nossa equipe te manda o link aqui:",
+                'cta_text' => 'Pagar no Cartão',
+                'footer' => 'Pagamento seguro • Minha Mania',
+            ],
 
-            'regularizar_pendencia' => "Obrigado, *{$primeiroNome}*! 💛 Você pode regularizar pelo *PIX* (`{$pix}` e mandar o comprovante aqui), pedir link do cartão ou resolver em 1 clique no seu portal sem senha:\n{$portalLink}",
+            'regularizar_pendencia' => [
+                'body' => "Obrigado, *{$primeiroNome}*! 💛 Você pode regularizar pelo *PIX* (`{$pix}` e mandar o comprovante aqui), pedir o link do cartão ou resolver em 1 toque no botão abaixo:",
+                'cta_text' => 'Regularizar Agora',
+                'footer' => 'Acesso direto sem senha • Minha Mania',
+            ],
 
-            'falar_equipe' => "Combinado, *{$primeiroNome}*! 💬 Pode escrever aqui o que você precisa ajustar ou qual peça deseja revisar que nossa equipe já vai te atender!",
+            'falar_equipe' => [
+                'body' => "Combinado, *{$primeiroNome}*! 💬 Pode escrever aqui o que você precisa ajustar ou qual peça deseja revisar que nossa equipe já vai te atender!",
+                'cta_text' => null,
+                'footer' => null,
+            ],
 
             default => null,
         };
 
-        if ($replyText === null) {
+        if ($replySpec === null) {
             return ['success' => false, 'handled' => false];
         }
 
-        $res = $this->cloud->sendText($toPhone, $replyText, false);
-        $this->logOutboundMessage($userId, $liveId, $toPhone, $replyText, 'chat', $res);
+        if (!empty($replySpec['cta_text'])) {
+            $res = $this->cloud->sendCtaUrlButton(
+                $toPhone,
+                $replySpec['body'],
+                $replySpec['cta_text'],
+                $portalLink,
+                null,
+                $replySpec['footer'] ?? 'Minha Mania Brechó 💖'
+            );
+            $logBody = $replySpec['body'] . "\n[Botão: {$replySpec['cta_text']} → {$portalLink}]";
+        } else {
+            $res = $this->cloud->sendText($toPhone, $replySpec['body'], false);
+            $logBody = $replySpec['body'];
+        }
+
+        $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res);
 
         return array_merge($res, ['handled' => true, 'action' => $action]);
     }
@@ -446,6 +473,61 @@ class LiveClosingFiveFlowsService
                 'footer' => 'Minha Mania Brechó 💖',
             ],
         };
+    }
+
+    /**
+     * Gera ou reaproveita um link curto seguro de autologin (/p/{code}, ~34 chars) válido por 30 dias.
+     */
+    public function makeShortPortalLink(int $userId, ?string $redirectPath = null): string
+    {
+        $baseUrl = rtrim((string) config('app.url', 'https://minhamania.net'), '/');
+        if ($baseUrl === '' || str_contains($baseUrl, 'localhost') || str_contains($baseUrl, '127.0.0.1')) {
+            $baseUrl = 'https://minhamania.net';
+        }
+
+        try {
+            $existing = DB::table('portal_short_links')
+                ->where('user_id', $userId)
+                ->where('redirect_path', $redirectPath)
+                ->where('expires_at', '>', now()->addDays(20))
+                ->orderByDesc('id')
+                ->first(['code']);
+
+            if ($existing && !empty($existing->code)) {
+                return "{$baseUrl}/p/{$existing->code}";
+            }
+
+            $code = '';
+            for ($i = 0; $i < 5; $i++) {
+                $candidate = Str::random(10);
+                if (!DB::table('portal_short_links')->where('code', $candidate)->exists()) {
+                    $code = $candidate;
+                    break;
+                }
+            }
+            if ($code === '') {
+                $code = Str::random(12);
+            }
+
+            DB::table('portal_short_links')->insert([
+                'code'          => $code,
+                'user_id'       => $userId,
+                'redirect_path' => $redirectPath,
+                'expires_at'    => now()->addDays(30),
+                'clicks'        => 0,
+                'created_at'    => now(),
+                'updated_at'    => now(),
+            ]);
+
+            return "{$baseUrl}/p/{$code}";
+        } catch (\Throwable $e) {
+            Log::warning('makeShortPortalLink fallback para signed route: ' . $e->getMessage());
+            $params = ['user' => $userId];
+            if ($redirectPath) {
+                $params['redirect'] = $redirectPath;
+            }
+            return URL::temporarySignedRoute('portal.autologin', now()->addDays(30), $params);
+        }
     }
 
     protected function ensureLivePdfReady(int $userId, int $liveId): ?array

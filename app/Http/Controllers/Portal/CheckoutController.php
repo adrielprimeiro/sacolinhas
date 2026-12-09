@@ -810,4 +810,41 @@ class CheckoutController extends Controller
  
          return redirect()->route('portal.welcome');
      }
+
+    /**
+     * Acesso automático e seguro ao portal do cliente via link curto (/p/{code}).
+     */
+    public function shortAutologin(string $code)
+    {
+        $row = \Illuminate\Support\Facades\DB::table('portal_short_links')
+            ->where('code', $code)
+            ->first();
+
+        if (!$row || \Carbon\Carbon::parse($row->expires_at)->isPast()) {
+            return redirect()->route('login')
+                ->with('error', 'Este link de acesso expirou. Faça login ou peça um novo link pelo WhatsApp.');
+        }
+
+        $user = \App\Models\User::find($row->user_id);
+        if (!$user) {
+            return redirect()->route('login');
+        }
+
+        \Illuminate\Support\Facades\DB::table('portal_short_links')
+            ->where('id', $row->id)
+            ->update([
+                'clicks'          => ((int) $row->clicks) + 1,
+                'last_clicked_at' => now(),
+                'updated_at'      => now(),
+            ]);
+
+        \Illuminate\Support\Facades\Auth::login($user);
+
+        $redirect = (string) ($row->redirect_path ?? '');
+        if ($redirect !== '' && str_starts_with($redirect, '/') && !str_starts_with($redirect, '//')) {
+            return redirect($redirect);
+        }
+
+        return redirect()->route('portal.welcome');
+    }
 }

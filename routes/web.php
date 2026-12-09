@@ -143,8 +143,11 @@ Route::get('/tiktok{hash}.txt', function ($hash) {
 // Rota pública de pagamento direto (sem login via Token)
 Route::get('/checkout/pagamento/{token}', [App\Http\Controllers\Portal\CheckoutController::class, 'pagamentoToken'])->name('portal.checkout.pagamento');
 
-// Rota pública de autologin seguro no portal do cliente (Signed URL)
+// Rota pública de autologin seguro no portal do cliente (Signed URL + Link Curto /p/{code})
 Route::get('/portal/autologin/{user}', [App\Http\Controllers\Portal\CheckoutController::class, 'autologin'])->name('portal.autologin')->middleware('signed');
+Route::get('/p/{code}', [App\Http\Controllers\Portal\CheckoutController::class, 'shortAutologin'])
+    ->where('code', '[A-Za-z0-9]{6,16}')
+    ->name('portal.short_autologin');
 
 // =====================================================================
 // ===== MÓDULO FINANCEIRO (Regime de Competência + Caixa) =============

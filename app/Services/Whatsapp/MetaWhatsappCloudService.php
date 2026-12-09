@@ -334,6 +334,52 @@ class MetaWhatsappCloudService
     }
 
     /**
+     * Envia mensagem interativa com botão nativo de URL (cta_url) da Meta Cloud API.
+     * Oculta completamente a URL no corpo da mensagem, exibindo um botão clicável limpo (até 20 chars).
+     */
+    public function sendCtaUrlButton(
+        string $to,
+        string $bodyText,
+        string $buttonText,
+        string $url,
+        ?string $headerText = null,
+        ?string $footerText = null
+    ): array {
+        $displayText = mb_substr(trim($buttonText), 0, 20);
+        if ($displayText === '' || trim($url) === '') {
+            return $this->sendText($to, trim($bodyText . "\n\n" . $url));
+        }
+
+        $interactive = [
+            'type' => 'cta_url',
+            'body' => ['text' => $bodyText],
+            'action' => [
+                'name' => 'cta_url',
+                'parameters' => [
+                    'display_text' => $displayText,
+                    'url' => trim($url),
+                ],
+            ],
+        ];
+        if ($headerText !== null && trim($headerText) !== '') {
+            $interactive['header'] = [
+                'type' => 'text',
+                'text' => mb_substr(trim($headerText), 0, 60),
+            ];
+        }
+        if ($footerText !== null && trim($footerText) !== '') {
+            $interactive['footer'] = [
+                'text' => mb_substr(trim($footerText), 0, 60),
+            ];
+        }
+
+        return $this->dispatchMessage($to, [
+            'type' => 'interactive',
+            'interactive' => $interactive,
+        ]);
+    }
+
+    /**
      * Marca mensagem recebida como lida no WhatsApp (checks azuis imediatos para a cliente).
      */
     public function markAsRead(string $wamid): void
