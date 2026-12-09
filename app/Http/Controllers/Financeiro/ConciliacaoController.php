@@ -527,15 +527,39 @@ class ConciliacaoController extends Controller
     {
         try {
             $days = max(1, min(30, (int) $request->input('days', 7)));
-            $res = app(\App\Services\Ai\ChatReceiptExtractorService::class)->syncRecentReceipts($days, 25);
+            $res = app(\App\Services\Ai\ChatReceiptExtractorService::class)->syncRecentReceipts($days, 8);
 
-            if ($res['checked'] === 0) {
+            // Se ainda houver mais anexos pendentes, enfileira em background para não dar timeout no navegador
+            $restantes = \DB::table('whatsapp_messages as wm')
+                ->leftJoin('chat_comprovantes as cc', 'cc.whatsapp_message_id', '=', 'wm.id')
+                ->whereNull('cc.id')
+                ->where('wm.direction', 'inbound')
+                ->whereNotNull('wm.user_id')
+                ->whereNotNull('wm.media_url')
+                ->where('wm.created_at', '>=', now()->subDays($days))
+                ->where(function ($q) {
+                    $q->where('wm.media_content_type', 'like', 'image/%')
+                      ->orWhere('wm.media_content_type', 'like', 'application/pdf%');
+                })
+                ->orderByDesc('wm.id')
+                ->limit(40)
+                ->pluck('wm.id');
+
+            foreach ($restantes as $mid) {
+                \App\Jobs\ExtractChatReceiptJob::dispatch((int) $mid);
+            }
+
+            if ($res['checked'] === 0 && $restantes->isEmpty()) {
                 return back()->with('info', 'Todos os anexos recentes do WhatsApp já foram analisados.');
             }
 
+            $extra = $restantes->isNotEmpty()
+                ? " (+ {$restantes->count()} em processamento automático em segundo plano — atualize em 1 min)"
+                : '';
+
             return back()->with(
                 'success',
-                "🧾 {$res['checked']} anexo(s) analisado(s) no WhatsApp: {$res['receipts_found']} comprovante(s) de pagamento identificado(s)!"
+                "🧾 {$res['checked']} anexo(s) analisado(s) agora: {$res['receipts_found']} comprovante(s) identificado(s)!{$extra}"
             );
         } catch (\Throwable $e) {
             Log::error('Erro ao sincronizar comprovantes do chat: ' . $e->getMessage());
