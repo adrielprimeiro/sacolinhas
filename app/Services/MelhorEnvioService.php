@@ -65,6 +65,14 @@ class MelhorEnvioService
             ];
         }
 
+        if (isset($packageData['insurance_value']) && (float) $packageData['insurance_value'] > 0) {
+            $payload['options'] = [
+                'insurance_value' => round((float) $packageData['insurance_value'], 2),
+                'receipt' => false,
+                'own_hand' => false,
+            ];
+        }
+
         try {
             $request = Http::withHeaders([
                 'Accept' => 'application/json',

@@ -635,7 +635,11 @@ class AdminPedidoController extends Controller
         }
 
         $service = new MelhorEnvioService();
-        $result = $service->calculateShipping($cepDestino, $request->all());
+        $quoteData = $request->all();
+        if (!isset($quoteData['insurance_value']) && (float) ($pedido->valor_total ?? 0) > 0) {
+            $quoteData['insurance_value'] = (float) $pedido->valor_total;
+        }
+        $result = $service->calculateShipping($cepDestino, $quoteData);
 
         if (!$result['success'] ?? false) {
             return response()->json(['error' => $result['message'] ?? 'Erro ao calcular frete'], 400);

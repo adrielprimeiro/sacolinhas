@@ -1154,6 +1154,9 @@ class SacolinhaController extends Controller
             // Calcula dimensões e peso com a nova lógica
             $packageData = $calculator->calculateForItems($request->itens);
 
+            if ($request->filled('manual_weight') || $request->filled('manual_height') || $request->filled('manual_width') || $request->filled('manual_length')) {
+                unset($packageData['volumes']);
+            }
             if ($request->filled('manual_weight')) {
                 $packageData['weight'] = (float) $request->input('manual_weight');
             }
