@@ -565,17 +565,17 @@ class WhatsappController extends Controller
 			return $this->emptyTwiml();
 		}
 
-		// 5) Sem resposta automática para mensagens fora do "confirm"
-		/*$nome = $user ? explode(' ', trim($user->name))[0] : 'amiga(o)';
-		$reply = $this->buildSecondMessage($nome, 'padrao', $intent);
-		$hasOutbound = $user
-			? DB::table('whatsapp_messages')->where('user_id', $user->id)->where('direction', 'outbound')->exists()
-			: false;
-
-		if ($reply && !$hasOutbound) {
-			$this->sendWhatsappText($to, $reply, $user?->id, $context['live_id'], 'chat');
+		// 5) Assistente IA do Chat (Piloto Automático com debounce de 6s — exclusivo Minha Mania Matriz)
+		try {
+			if ($user && \App\Services\Ai\ChatAssistantService::shouldAutoReplyForUser($user, $fromRaw)) {
+				$debounceToken = $messageSid !== '' ? $messageSid : (string) \Illuminate\Support\Str::uuid();
+				Cache::put("chat_ai_debounce_user_{$user->id}", $debounceToken, now()->addMinutes(2));
+				\App\Jobs\ProcessChatAiReplyJob::dispatch($user->id, $debounceToken)->delay(now()->addSeconds(6));
+			}
+		} catch (\Throwable $e) {
+			Log::error('Erro ao agendar resposta IA no Twilio inbound: ' . $e->getMessage());
 		}
-*/
+
 		return $this->emptyTwiml();
 	}	
 

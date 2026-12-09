@@ -226,11 +226,16 @@
 				<a href="{{ route('dashboard') }}" class="btn btn-sm btn-outline-light py-0 px-2" style="font-size: 0.75rem;" title="Voltar ao Painel"><i class="bi bi-arrow-left"></i> Painel</a>
 				<span id="chatSidebarTitle" class="me-1">Conversas</span>
 			</div>
-			<div id="filterAdminContainer" style="display:none; margin-right: 10px;">
-				<select id="filterAdminSelector" class="form-select font-weight-bold" style="font-size: 0.65rem; padding: 0px 18px 0px 4px; width: auto; height: 20px; line-height: 1;" onchange="renderConversations()">
-					<option value="">Todas</option>
-					<option value="unassigned">Não atribuídas</option>
-				</select>
+			<div class="d-flex align-items-center gap-1">
+				<button id="aiGlobalBtn" type="button" onclick="openAiConfigModal()" style="display:none; font-size:0.70rem; font-weight:700; padding:2px 8px; border-radius:999px; border:1px solid rgba(255,255,255,0.45); background:#111827; color:#ffffff; cursor:pointer;" title="Configurar Assistente IA do Chat">
+					🤖 IA: Off
+				</button>
+				<div id="filterAdminContainer" style="display:none;">
+					<select id="filterAdminSelector" class="form-select font-weight-bold" style="font-size: 0.65rem; padding: 0px 18px 0px 4px; width: auto; height: 22px; line-height: 1; background-color:#ffffff; color:#111827;" onchange="renderConversations()">
+						<option value="">Todas</option>
+						<option value="unassigned">Não atribuídas</option>
+					</select>
+				</div>
 			</div>
 			<button id="chatMenuCloseBtn" type="button" class="icon-btn ms-auto" title="Fechar" aria-label="Fechar menu">
 				<i class="bi bi-x-lg"></i>
@@ -259,20 +264,37 @@
 			<div id="activeChatMeta" class="small-muted"></div>
 
 			<div id="assignmentControls" class="assignment-controls" style="display:none;">
+				<button id="aiConvToggleBtn" type="button" onclick="toggleAiForActiveConversation()" style="display:none; font-size:0.74rem; font-weight:700; padding:4px 10px; border-radius:999px; border:1px solid rgba(255,255,255,0.35); background:#1e293b; color:#ffffff; cursor:pointer; white-space:nowrap;" title="Pausar ou retomar Piloto Automático da IA nesta conversa">
+					🤖 IA Ativa
+				</button>
 				<select id="adminSelector" class="form-select form-select-sm" onchange="assignConversation()">
 					<option value="">Ninguém</option>
 				</select>
 			</div>
 		</div>
 
+		<div id="aiEscalationBanner" style="display:none; background:#fef3c7; color:#92400e; border-bottom:1px solid #f59e0b; padding:8px 16px; font-size:0.82rem; font-weight:600; align-items:center; justify-content:space-between; gap:10px;">
+			<span id="aiEscalationText">⚠️ IA encaminhou para atendimento humano.</span>
+			<button type="button" onclick="toggleAiForActiveConversation(false)" style="background:#92400e; color:#ffffff; border:none; border-radius:6px; padding:3px 10px; font-size:0.75rem; font-weight:700; cursor:pointer;">Retomar IA</button>
+		</div>
+
 		<div class="notice" id="sendErrorBox"></div>
 		<div class="chat-messages" id="chatMessages"></div>
+
+		<div id="aiSuggestBanner" style="display:none; background:#eef2ff; color:#1e1b4b; border-top:1px solid #c7d2fe; padding:7px 14px; font-size:0.80rem; align-items:center; justify-content:space-between; gap:8px;">
+			<span id="aiSuggestStatus" style="font-weight:600;"></span>
+			<button type="button" onclick="document.getElementById('aiSuggestBanner').style.display='none'" style="background:transparent; border:none; color:#312e81; font-weight:700; cursor:pointer;">×</button>
+		</div>
 
 		<div class="chat-input" id="chatInput" style="display:none;">
 			<input type="file" id="fileInput" style="display:none;" />
 
 			<button type="button" class="icon-btn" id="attachButton" title="Anexar arquivo">
 				<i class="bi bi-paperclip"></i>
+			</button>
+
+			<button type="button" id="aiSuggestBtn" onclick="requestAiSuggestion()" style="display:none; border:none; background:#4f46e5; color:#ffffff; height:44px; padding:0 14px; border-radius:22px; font-weight:700; font-size:0.82rem; align-items:center; justify-content:center; gap:6px; box-shadow:0 2px 4px rgba(79,70,229,0.28); cursor:pointer; white-space:nowrap;" title="Gerar sugestão verificada com IA (lê sacolinha, saldo, pedidos e cota frete)">
+				<i class="bi bi-stars"></i> <span>Sugerir IA</span>
 			</button>
 
 			<div class="chat-input-left">
@@ -372,6 +394,9 @@ async function initialize() {
 	if (isMaster) {
 		await loadAdmins();
 		document.getElementById('filterAdminContainer').style.display = 'block';
+		document.getElementById('aiGlobalBtn').style.display = 'inline-flex';
+		document.getElementById('aiSuggestBtn').style.display = 'inline-flex';
+		await loadAiConfig();
 	}
 	await loadConversations();
 	setupSendMessage();
@@ -545,7 +570,10 @@ function renderConversations() {
 		const channelBadge = conv.last_channel === 'meta_cloud'
 			? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#d1fae5;color:#065f46;vertical-align:middle;margin-left:4px;">Meta Direto</span>`
 			: '';
-		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}${channelBadge}</h6>`;
+		const aiBadge = (isMaster && conv.ai_paused && conv.ai_escalation_reason)
+			? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#fef3c7;color:#92400e;vertical-align:middle;margin-left:4px;" title="${escapeHtml(conv.ai_escalation_reason)}">⚠️ Humano</span>`
+			: '';
+		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}${channelBadge}${aiBadge}</h6>`;
 		if (conv.last_message_has_media === 1) {
 			infoHTML += `<div class="conversation-last-message"><i class="bi bi-image"></i> Mídia</div>`;
 		} else {
@@ -600,7 +628,10 @@ async function selectConversation(userId) {
 	if (isMaster) {
 		document.getElementById('assignmentControls').style.display = 'flex';
 		document.getElementById('adminSelector').value = conv?.assigned_admin_id || '';
+		updateActiveConvAiUI(conv);
 	}
+	const suggestBanner = document.getElementById('aiSuggestBanner');
+	if (suggestBanner) suggestBanner.style.display = 'none';
 
 
 
@@ -991,10 +1022,248 @@ document.addEventListener('DOMContentLoaded', function() {
 	document.addEventListener('keydown', function(e){
 		if (e.key === 'Escape') {
 			closeMediaViewer();
+			closeAiConfigModal();
 		}
 	});
 });
+
+/* ===== Assistente IA do Chat (Exclusivo Matriz) ===== */
+let aiConfigState = { mode: 'off', test_phone: '5548984136870', model: 'gemini-2.5-pro', human_cooldown_minutes: 30 };
+
+async function loadAiConfig() {
+	try {
+		const resp = await fetch('/admin/chat/api/ai-config', { headers: { 'Accept': 'application/json' } });
+		const data = await resp.json();
+		if (data.success && data.config) {
+			aiConfigState = data.config;
+			renderAiGlobalButton();
+		}
+	} catch (e) { console.error(e); }
+}
+
+function renderAiGlobalButton() {
+	const btn = document.getElementById('aiGlobalBtn');
+	if (!btn) return;
+	if (aiConfigState.mode === 'auto') {
+		btn.textContent = '⚡ IA: Auto';
+		btn.style.background = '#15803d';
+		btn.style.color = '#ffffff';
+	} else if (aiConfigState.mode === 'test') {
+		btn.textContent = '🧪 IA: Teste';
+		btn.style.background = '#b45309';
+		btn.style.color = '#ffffff';
+	} else {
+		btn.textContent = '🤖 IA: Off';
+		btn.style.background = '#1f2937';
+		btn.style.color = '#ffffff';
+	}
+}
+
+function openAiConfigModal() {
+	const modal = document.getElementById('aiConfigModal');
+	if (!modal) return;
+	document.getElementById('aiModeSelect').value = aiConfigState.mode || 'off';
+	document.getElementById('aiTestPhoneInput').value = aiConfigState.test_phone || '5548984136870';
+	document.getElementById('aiModelSelect').value = aiConfigState.model || 'gemini-2.5-pro';
+	document.getElementById('aiCooldownInput').value = aiConfigState.human_cooldown_minutes || 30;
+	modal.style.display = 'flex';
+}
+
+function closeAiConfigModal() {
+	const modal = document.getElementById('aiConfigModal');
+	if (modal) modal.style.display = 'none';
+}
+
+async function saveAiConfig() {
+	const payload = {
+		mode: document.getElementById('aiModeSelect').value,
+		test_phone: document.getElementById('aiTestPhoneInput').value,
+		model: document.getElementById('aiModelSelect').value,
+		human_cooldown_minutes: parseInt(document.getElementById('aiCooldownInput').value, 10) || 30,
+	};
+	try {
+		const resp = await fetch('/admin/chat/api/ai-config', {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'Accept': 'application/json',
+				'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+			},
+			body: JSON.stringify(payload)
+		});
+		const data = await resp.json();
+		if (data.success && data.config) {
+			aiConfigState = data.config;
+			renderAiGlobalButton();
+			closeAiConfigModal();
+		} else {
+			alert(data.error || 'Erro ao salvar configuração da IA.');
+		}
+	} catch (e) {
+		alert('Erro de comunicação ao salvar configuração da IA.');
+	}
+}
+
+function updateActiveConvAiUI(conv) {
+	const toggleBtn = document.getElementById('aiConvToggleBtn');
+	const banner = document.getElementById('aiEscalationBanner');
+	const bannerText = document.getElementById('aiEscalationText');
+	if (!toggleBtn || !banner) return;
+
+	if (!isMaster || !conv) {
+		toggleBtn.style.display = 'none';
+		banner.style.display = 'none';
+		return;
+	}
+
+	toggleBtn.style.display = 'inline-flex';
+	if (conv.ai_paused) {
+		toggleBtn.textContent = '👤 Modo Humano';
+		toggleBtn.style.background = '#b45309';
+		toggleBtn.style.color = '#ffffff';
+	} else {
+		toggleBtn.textContent = '🤖 IA Ativa';
+		toggleBtn.style.background = '#0f766e';
+		toggleBtn.style.color = '#ffffff';
+	}
+
+	if (conv.ai_paused && conv.ai_escalation_reason) {
+		bannerText.textContent = '⚠️ IA encaminhou para humano: ' + conv.ai_escalation_reason;
+		banner.style.display = 'flex';
+	} else {
+		banner.style.display = 'none';
+	}
+}
+
+async function toggleAiForActiveConversation(forcePaused = null) {
+	if (!activeUserId) return;
+	const conv = conversations.find(c => String(c.user_id) === String(activeUserId));
+	const nextPaused = (forcePaused !== null) ? forcePaused : !(conv && conv.ai_paused);
+
+	try {
+		const resp = await fetch(`/admin/chat/api/ai-conversation/${activeUserId}`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'Accept': 'application/json',
+				'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+			},
+			body: JSON.stringify({
+				paused: nextPaused,
+				reason: nextPaused ? 'Pausada manualmente pela atendente.' : null
+			})
+		});
+		const data = await resp.json();
+		if (data.success && conv) {
+			conv.ai_paused = !!data.state.paused;
+			conv.ai_escalation_reason = data.state.reason || null;
+			updateActiveConvAiUI(conv);
+			renderConversations();
+		}
+	} catch (e) {
+		alert('Erro ao atualizar estado da IA nesta conversa.');
+	}
+}
+
+async function requestAiSuggestion() {
+	if (!activeUserId) return;
+	const btn = document.getElementById('aiSuggestBtn');
+	const banner = document.getElementById('aiSuggestBanner');
+	const statusEl = document.getElementById('aiSuggestStatus');
+	const input = document.getElementById('messageInput');
+
+	const origHtml = btn.innerHTML;
+	btn.disabled = true;
+	btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> <span>Pensando...</span>';
+	banner.style.display = 'flex';
+	banner.style.background = '#eef2ff';
+	banner.style.color = '#1e1b4b';
+	statusEl.textContent = '✨ Consultando sacolinha, carteira, pedidos e histórico real...';
+
+	try {
+		const resp = await fetch(`/admin/chat/api/ai-suggest/${activeUserId}`, {
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				'Accept': 'application/json',
+				'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+			}
+		});
+		const data = await resp.json();
+		if (data.success && data.reply) {
+			input.value = data.reply;
+			input.dispatchEvent(new Event('input'));
+			input.focus();
+
+			const toolsList = (data.tools_used || []).map(t => t.tool).join(', ');
+			if (data.escalated) {
+				banner.style.background = '#fef3c7';
+				banner.style.color = '#92400e';
+				statusEl.textContent = `⚠️ Atenção humana recomendada (${data.escalation_reason || 'caso sensível'}) • Sugestão pronta abaixo (${data.model_used})`;
+			} else {
+				banner.style.background = '#ecfdf5';
+				banner.style.color = '#065f46';
+				statusEl.textContent = `✅ Sugestão pronta (${data.model_used}${toolsList ? ' • tools: ' + toolsList : ''}) — revise e clique em Enviar.`;
+			}
+		} else {
+			banner.style.background = '#fef2f2';
+			banner.style.color = '#991b1b';
+			statusEl.textContent = '❌ ' + (data.error || 'Não foi possível gerar sugestão.');
+		}
+	} catch (e) {
+		banner.style.background = '#fef2f2';
+		banner.style.color = '#991b1b';
+		statusEl.textContent = '❌ Erro de comunicação ao consultar IA.';
+	} finally {
+		btn.disabled = false;
+		btn.innerHTML = origHtml;
+	}
+}
 </script>
+
+<!-- Modal Configuração do Assistente IA do Chat (Exclusivo Matriz) -->
+<div id="aiConfigModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:10050; align-items:center; justify-content:center; padding:16px;">
+	<div style="background:#ffffff; color:#111827; border-radius:14px; width:100%; max-width:440px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,0.3);">
+		<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
+			<h5 style="margin:0; font-weight:700; color:#111827;">🤖 Assistente IA do Chat</h5>
+			<button type="button" onclick="closeAiConfigModal()" style="background:transparent; border:none; color:#374151; font-size:1.3rem; font-weight:700; cursor:pointer;">×</button>
+		</div>
+		<div style="display:flex; flex-direction:column; gap:12px;">
+			<div>
+				<label style="display:block; font-size:0.82rem; font-weight:700; color:#1f2937; margin-bottom:4px;">Modo de Operação</label>
+				<select id="aiModeSelect" class="form-select form-select-sm" style="background:#ffffff; color:#111827; border-color:#cbd5e1;">
+					<option value="off">Desligado (apenas botão "Sugerir IA" manual)</option>
+					<option value="test">Modo Teste (responde automático só no telefone de teste)</option>
+					<option value="auto">Piloto Automático (responde clientes da Matriz em 6s)</option>
+				</select>
+			</div>
+			<div>
+				<label style="display:block; font-size:0.82rem; font-weight:700; color:#1f2937; margin-bottom:4px;">Telefone de Teste (para Modo Teste)</label>
+				<input id="aiTestPhoneInput" type="text" class="form-control form-control-sm" placeholder="5548984136870" style="background:#ffffff; color:#111827; border-color:#cbd5e1;">
+			</div>
+			<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+				<div>
+					<label style="display:block; font-size:0.82rem; font-weight:700; color:#1f2937; margin-bottom:4px;">Modelo IA</label>
+					<select id="aiModelSelect" class="form-select form-select-sm" style="background:#ffffff; color:#111827; border-color:#cbd5e1;">
+						<option value="gemini-2.5-pro">Gemini 2.5 Pro (Máxima precisão)</option>
+						<option value="gemini-2.5-flash">Gemini 2.5 Flash (Mais rápido)</option>
+					</select>
+				</div>
+				<div>
+					<label style="display:block; font-size:0.82rem; font-weight:700; color:#1f2937; margin-bottom:4px;">Pausa após humana (min)</label>
+					<input id="aiCooldownInput" type="number" min="5" max="240" class="form-control form-control-sm" value="30" style="background:#ffffff; color:#111827; border-color:#cbd5e1;">
+				</div>
+			</div>
+			<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px; font-size:0.78rem; color:#334155;">
+				<strong>Travas ativas:</strong> nunca inventa preços/rastreios, cota frete real no Melhor Envio, agrupa mensagens seguidas (6s), pausa automaticamente quando uma humana responde e escala para humano em retiradas de peça, reclamações, áudios ou link de cartão.
+			</div>
+			<div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+				<button type="button" onclick="closeAiConfigModal()" style="background:#e5e7eb; color:#111827; border:none; border-radius:8px; padding:7px 14px; font-weight:600; font-size:0.85rem; cursor:pointer;">Cancelar</button>
+				<button type="button" onclick="saveAiConfig()" style="background:#4f46e5; color:#ffffff; border:none; border-radius:8px; padding:7px 16px; font-weight:700; font-size:0.85rem; cursor:pointer;">Salvar</button>
+			</div>
+		</div>
+	</div>
+</div>
 
 <!-- Lightbox Modal para Anexos -->
 <div id="mediaViewerModal" class="fixed inset-0 z-[10000] hidden flex items-center justify-center p-4 bg-black/85" style="position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none; align-items: center; justify-content: center; z-index: 10000; padding: 20px;">

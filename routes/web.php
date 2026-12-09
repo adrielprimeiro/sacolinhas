@@ -821,6 +821,11 @@ Route::prefix('admin')->middleware(['auth', 'check.admin'])->group(function () {
     Route::get('/chat/download/{id}', [ChatController::class, 'downloadMedia'])->name('admin.chat.download');
     Route::get('/chat/api/twilio-balance', [ChatController::class, 'getTwilioBalance'])->name('admin.chat.api.twilio-balance');
 
+    // Assistente IA do Chat (exclusivo Minha Mania Matriz)
+    Route::match(['get', 'post'], '/chat/api/ai-config', [ChatController::class, 'aiConfig'])->name('admin.chat.api.ai-config');
+    Route::post('/chat/api/ai-suggest/{userId}', [ChatController::class, 'aiSuggest'])->name('admin.chat.api.ai-suggest');
+    Route::post('/chat/api/ai-conversation/{userId}', [ChatController::class, 'aiConversationState'])->name('admin.chat.api.ai-conversation');
+
     // ============================================
     // CHAT EVOLUTION API (PARALELO E ISOLADO)
     // ============================================

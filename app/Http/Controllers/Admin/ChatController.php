@@ -102,6 +102,14 @@ class ChatController extends Controller
 			if ($conv->last_message_body && str_starts_with($conv->last_message_body, 'TEMPLATE ')) {
 				$conv->last_message_body = '*(Template Automático)*';
 			}
+
+			// Estado da IA nesta conversa (apenas Matriz)
+			if ($isMaster) {
+				$aiState = \App\Services\Ai\ChatAssistantService::getUserState((int) $conv->user_id);
+				$conv->ai_paused = $aiState['paused'];
+				$conv->ai_escalation_reason = $aiState['reason'];
+				$conv->ai_in_human_cooldown = $aiState['in_human_cooldown'];
+			}
 		});
 
 		return response()->json($conversations);
@@ -139,6 +147,9 @@ class ChatController extends Controller
 			->map(function ($m) {
 				$m->has_media = !empty($m->media_url);
 				$m->download_url = $m->has_media ? route('admin.chat.download', ['id' => $m->id]) : null;
+				if (($m->message_type ?? '') === 'ai_chat' && empty($m->admin_name)) {
+					$m->admin_name = '🤖 Assistente IA';
+				}
 				
 				// Formatar mensagens de Template
 				if (str_starts_with($m->body, 'TEMPLATE ')) {
@@ -431,12 +442,17 @@ class ChatController extends Controller
 				'updated_at' => now(),
 			]);
 
+			\App\Services\Ai\ChatAssistantService::markHumanReplied($userId);
+
 			return response()->json([
 				'success' => true,
 				'channel' => 'meta_cloud',
 				'message' => 'Mensagem enviada via Meta Oficial.',
 			]);
 		}
+
+		// Registra resposta humana para pausar piloto automático da IA durante o cooldown
+		\App\Services\Ai\ChatAssistantService::markHumanReplied($userId);
 
 		$accountSid = (string) config('services.twilio.account_sid');
 		$authToken  = (string) config('services.twilio.auth_token');
@@ -1055,5 +1071,68 @@ class ChatController extends Controller
 			]);
 
 		return response()->json(['success' => true]);
-	}	
+	}
+
+	/**
+	 * Lê ou atualiza a configuração do Assistente IA do Chat (exclusivo Minha Mania Matriz)
+	 */
+	public function aiConfig(Request $request)
+	{
+		$authAdmin = auth()->user();
+		if (!$this->isChatMaster($authAdmin)) {
+			return response()->json(['success' => false, 'error' => 'Acesso exclusivo da matriz.'], 403);
+		}
+
+		if ($request->isMethod('post')) {
+			$validated = $request->validate([
+				'mode' => 'nullable|in:off,test,auto',
+				'test_phone' => 'nullable|string|max:30',
+				'model' => 'nullable|string|max:80',
+				'human_cooldown_minutes' => 'nullable|integer|min:5|max:240',
+			]);
+			$config = \App\Services\Ai\ChatAssistantService::saveConfig($validated);
+			return response()->json(['success' => true, 'config' => $config]);
+		}
+
+		return response()->json([
+			'success' => true,
+			'config' => \App\Services\Ai\ChatAssistantService::getConfig(),
+		]);
+	}
+
+	/**
+	 * Gera sugestão de resposta verificada com IA para a conversa ativa (exclusivo Matriz)
+	 */
+	public function aiSuggest($userId)
+	{
+		$authAdmin = auth()->user();
+		if (!$this->isChatMaster($authAdmin)) {
+			return response()->json(['success' => false, 'error' => 'Acesso exclusivo da matriz.'], 403);
+		}
+
+		$user = User::find((int) $userId);
+		if (!$user) {
+			return response()->json(['success' => false, 'error' => 'Cliente não encontrado.'], 404);
+		}
+
+		$result = app(\App\Services\Ai\ChatAssistantService::class)->generateReply($user, false);
+		return response()->json($result, !empty($result['success']) ? 200 : 422);
+	}
+
+	/**
+	 * Pausa ou retoma o Piloto Automático da IA em uma conversa específica (exclusivo Matriz)
+	 */
+	public function aiConversationState(Request $request, $userId)
+	{
+		$authAdmin = auth()->user();
+		if (!$this->isChatMaster($authAdmin)) {
+			return response()->json(['success' => false, 'error' => 'Acesso exclusivo da matriz.'], 403);
+		}
+
+		$paused = (bool) $request->input('paused', false);
+		$reason = $request->input('reason');
+		$state = \App\Services\Ai\ChatAssistantService::setUserPaused((int) $userId, $paused, $reason ? (string) $reason : null);
+
+		return response()->json(['success' => true, 'state' => $state]);
+	}
 }
