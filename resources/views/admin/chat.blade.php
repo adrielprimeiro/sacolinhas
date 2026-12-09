@@ -1064,7 +1064,7 @@ function openAiConfigModal() {
 	if (!modal) return;
 	document.getElementById('aiModeSelect').value = aiConfigState.mode || 'off';
 	document.getElementById('aiTestPhoneInput').value = aiConfigState.test_phone || '5548984136870';
-	document.getElementById('aiModelSelect').value = aiConfigState.model || 'gemini-3.8-flash';
+	document.getElementById('aiModelSelect').value = aiConfigState.model || 'gemini-2.5-flash';
 	document.getElementById('aiCooldownInput').value = aiConfigState.human_cooldown_minutes || 30;
 	modal.style.display = 'flex';
 }
@@ -1245,9 +1245,9 @@ async function requestAiSuggestion() {
 				<div>
 					<label style="display:block; font-size:0.82rem; font-weight:700; color:#1f2937; margin-bottom:4px;">Modelo IA</label>
 					<select id="aiModelSelect" class="form-select form-select-sm" style="background:#ffffff; color:#111827; border-color:#cbd5e1;">
-						<option value="gemini-3.8-flash">Gemini 3.8 Flash (Recomendado)</option>
+						<option value="gemini-2.5-flash">Gemini 2.5 Flash (Rápido e estável - Recomendado)</option>
+						<option value="gemini-3.8-flash">Gemini 3.8 Flash (Mais novo)</option>
 						<option value="gemini-3.1-pro-preview">Gemini 3.1 Pro (Máxima precisão)</option>
-						<option value="gemini-2.5-flash">Gemini 2.5 Flash (Econômico)</option>
 					</select>
 				</div>
 				<div>

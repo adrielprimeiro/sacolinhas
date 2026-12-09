@@ -50,7 +50,7 @@ class ChatAssistantService
         return [
             'mode' => in_array($saved['mode'] ?? '', ['off', 'test', 'auto'], true) ? $saved['mode'] : 'off',
             'test_phone' => !empty($saved['test_phone']) ? preg_replace('/\D+/', '', (string) $saved['test_phone']) : '5548984136870',
-            'model' => !empty($saved['model']) && $saved['model'] !== 'gemini-2.5-pro' ? (string) $saved['model'] : 'gemini-3.8-flash',
+            'model' => !empty($saved['model']) && $saved['model'] !== 'gemini-2.5-pro' ? (string) $saved['model'] : 'gemini-2.5-flash',
             'human_cooldown_minutes' => isset($saved['human_cooldown_minutes']) ? max(5, (int) $saved['human_cooldown_minutes']) : 30,
         ];
     }
@@ -423,7 +423,7 @@ class ChatAssistantService
 
         $config = self::getConfig();
         $primaryModel = $config['model'] ?: 'gemini-2.5-pro';
-        $models = array_values(array_unique([$primaryModel, 'gemini-3.1-pro-preview', 'gemini-2.5-flash']));
+        $models = array_values(array_unique([$primaryModel, 'gemini-2.5-flash']));
 
         $toolsUsed = [];
         $escalated = false;
@@ -446,7 +446,7 @@ class ChatAssistantService
                         ],
                     ];
 
-                    $resp = Http::withoutVerifying()->timeout(25)->post($url, $payload);
+                    $resp = Http::withoutVerifying()->timeout(15)->post($url, $payload);
                     if (!$resp->successful()) {
                         Log::warning("ChatAssistantService ({$model}) erro HTTP {$resp->status()}: " . substr($resp->body(), 0, 300));
                         break;
