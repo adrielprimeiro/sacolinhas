@@ -307,7 +307,7 @@ let reachedEndOfMessages = false;
 let admins = [];
 let timerInterval = null;
 const authUser = @json(auth()->user());
-const isMaster = authUser && authUser.is_admin == 1 && authUser.role === 'admin_master';
+const isMaster = authUser && Number(authUser.is_admin) === 1 && (authUser.role === 'admin_master' || (!authUser.brecho_id && authUser.role !== 'brecho_admin'));
 
 /* ===== Drawer ===== */
 function setupChatDrawer(){

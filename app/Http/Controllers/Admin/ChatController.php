@@ -16,6 +16,17 @@ use Carbon\Carbon;
 
 class ChatController extends Controller
 {
+    protected function isChatMaster($user): bool
+    {
+        if (!$user || (int) $user->is_admin !== 1) {
+            return false;
+        }
+        if (($user->role ?? '') === 'admin_master') {
+            return true;
+        }
+        return empty($user->brecho_id) && ($user->role ?? '') !== 'brecho_admin';
+    }
+
     public function index()
     {
         return view('admin.chat');
@@ -24,7 +35,7 @@ class ChatController extends Controller
 	public function getConversations()
 	{
 		$authAdmin = auth()->user();
-		$isMaster = $authAdmin && $authAdmin->is_admin == 1 && $authAdmin->role === 'admin_master';
+		$isMaster = $this->isChatMaster($authAdmin);
 
 		// Subquery para pegar a última mensagem de cada cliente
 		$subLastMessage = DB::table('whatsapp_messages')
@@ -103,7 +114,7 @@ class ChatController extends Controller
 	public function getMessages($userId)
 	{
 		$authAdmin = auth()->user();
-		$isMaster = $authAdmin && $authAdmin->is_admin == 1 && $authAdmin->role === 'admin_master';
+		$isMaster = $this->isChatMaster($authAdmin);
 		$userId = (int) $userId;
 
 		if (!$isMaster) {
@@ -200,7 +211,7 @@ class ChatController extends Controller
 	public function assignConversation(Request $request)
 	{
 		$authAdmin = auth()->user();
-		if (!$authAdmin || $authAdmin->is_admin != 1 || $authAdmin->role !== 'admin_master') {
+		if (!$this->isChatMaster($authAdmin)) {
 			return response()->json(['success' => false, 'error' => 'Apenas o administrador master pode atribuir conversas.'], 403);
 		}
 
@@ -284,7 +295,7 @@ class ChatController extends Controller
 		}
 
 		$authAdmin = auth()->user();
-		$isMaster = $authAdmin && $authAdmin->is_admin == 1 && $authAdmin->role === 'admin_master';
+		$isMaster = $this->isChatMaster($authAdmin);
 
 		if (!$isMaster) {
 			$assignment = DB::table('chat_assignments')->where('user_id', $userId)->first();
@@ -1023,7 +1034,7 @@ class ChatController extends Controller
 	public function markMessagesAsRead($userId)
 	{
 		$authAdmin = auth()->user();
-		$isMaster = $authAdmin && $authAdmin->is_admin == 1 && $authAdmin->role === 'admin_master';
+		$isMaster = $this->isChatMaster($authAdmin);
 		$userId = (int) $userId;
 
 		if (!$isMaster) {
