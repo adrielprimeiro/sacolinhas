@@ -5,6 +5,8 @@ namespace App\Services\Whatsapp;
 use App\Http\Controllers\LiveController;
 use App\Http\Controllers\PortalClienteController;
 use App\Models\User;
+use App\Services\MelhorEnvioService;
+use App\Services\ShippingCalculatorService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -297,27 +299,28 @@ class LiveClosingFiveFlowsService
                 'footer' => 'Clube Mania • Acesso sem senha',
             ],
 
-            'quero_envio' => [
-                'body' => "Ótimo, *{$primeiroNome}*! 📦 Vamos preparar o seu envio.\n\n"
-                    . "Me manda aqui o seu *CEP* para eu cotar as opções de frete, ou toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
-                'cta_text' => 'Calcular e Enviar',
-                'footer' => 'Acesso direto sem senha • Minha Mania',
-            ],
+            'quero_envio' => $this->buildShippingQuoteReply($user, $primeiroNome, $liveId),
 
             'pagar_cartao' => [
-                'body' => "Claro, *{$primeiroNome}*! 💳 Toque no botão abaixo para pagar no cartão de crédito direto pelo seu portal (entra sem senha), ou aguarde um instante que nossa equipe te manda o link aqui:",
+                'body' => "Claro, *{$primeiroNome}*! 💳\n\n"
+                    . "• Toque no botão abaixo para pagar no cartão de crédito direto pelo seu portal (entra sem senha), ou\n"
+                    . "• Aguarde um instante que nossa equipe te manda o link aqui:",
                 'cta_text' => 'Pagar no Cartão',
                 'footer' => 'Pagamento seguro • Minha Mania',
             ],
 
             'regularizar_pendencia' => [
-                'body' => "Obrigado, *{$primeiroNome}*! 💛 Você pode regularizar pelo *PIX* (`{$pix}` e mandar o comprovante aqui), pedir o link do cartão ou resolver em 1 toque no botão abaixo:",
+                'body' => "Obrigado, *{$primeiroNome}*! 💛\n\n"
+                    . "• Você pode regularizar pelo *PIX* (`{$pix}` e mandar o comprovante aqui),\n"
+                    . "• Pedir o link do cartão ou\n"
+                    . "• Resolver em 1 toque no botão abaixo:",
                 'cta_text' => 'Regularizar Agora',
                 'footer' => 'Acesso direto sem senha • Minha Mania',
             ],
 
             'falar_equipe' => [
-                'body' => "Combinado, *{$primeiroNome}*! 💬 Pode escrever aqui o que você precisa ajustar ou qual peça deseja revisar que nossa equipe já vai te atender!",
+                'body' => "Combinado, *{$primeiroNome}*! 💬\n\n"
+                    . "Pode escrever aqui o que você precisa ajustar ou qual peça deseja revisar que nossa equipe já vai te atender!",
                 'cta_text' => null,
                 'footer' => null,
             ],
@@ -347,6 +350,169 @@ class LiveClosingFiveFlowsService
         $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res);
 
         return array_merge($res, ['handled' => true, 'action' => $action]);
+    }
+
+    /**
+     * Quando a cliente responde digitando apenas o CEP, salva no cadastro e já devolve a cotação real na hora.
+     */
+    public function handleCepMessage(int $userId, ?int $liveId, string $toPhone, string $cep8): array
+    {
+        $user = User::find($userId);
+        if (!$user) {
+            return ['success' => false, 'handled' => false];
+        }
+
+        $cep8 = preg_replace('/\D+/', '', $cep8);
+        if (strlen($cep8) !== 8) {
+            return ['success' => false, 'handled' => false];
+        }
+
+        // Atualiza CEP no cadastro se vazio ou diferente
+        if (preg_replace('/\D+/', '', (string) $user->cep) !== $cep8) {
+            $user->cep = $cep8;
+            $user->save();
+        }
+
+        $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+        $portalLink = $this->makeShortPortalLink($userId);
+        $replySpec = $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, $cep8);
+
+        $res = $this->cloud->sendCtaUrlButton(
+            $toPhone,
+            $replySpec['body'],
+            $replySpec['cta_text'],
+            $portalLink,
+            null,
+            $replySpec['footer']
+        );
+        $logBody = $replySpec['body'] . "\n[Botão: {$replySpec['cta_text']} → {$portalLink}]";
+        $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res);
+
+        return array_merge($res, ['handled' => true, 'action' => 'cep_quote', 'cep' => $cep8]);
+    }
+
+    /**
+     * Calcula opções reais de frete via ShippingCalculatorService (modelo histórico) + MelhorEnvioService
+     * para responder instantaneamente no botão "Quitar e Enviar" / "Fechar e Enviar" / envio de CEP.
+     */
+    protected function buildShippingQuoteReply(?User $user, string $primeiroNome, ?int $liveId, ?string $cepOverride = null): array
+    {
+        $fallback = [
+            'body' => "Ótimo, *{$primeiroNome}*!\n"
+                . "📦 Vamos preparar o seu envio.\n\n"
+                . "• Me manda aqui o seu *CEP* que eu calculo as opções de frete na hora, ou\n"
+                . "• Toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
+            'cta_text' => 'Calcular e Enviar',
+            'footer'   => 'Acesso direto sem senha • Minha Mania',
+        ];
+
+        if (!$user) {
+            return $fallback;
+        }
+
+        $cepRaw = preg_replace('/\D+/', '', (string) ($cepOverride ?: ($user->cep ?? '')));
+        if (strlen($cepRaw) !== 8) {
+            $lastPedidoCep = DB::table('pedidos')
+                ->where('user_id', $user->id)
+                ->whereNotNull('cep_entrega')
+                ->where('cep_entrega', '!=', '')
+                ->orderByDesc('id')
+                ->value('cep_entrega');
+            $cepRaw = preg_replace('/\D+/', '', (string) ($lastPedidoCep ?? ''));
+        }
+
+        if (strlen($cepRaw) !== 8) {
+            return $fallback;
+        }
+
+        // Busca itens abertos na sacolinha (ou fallback itens da live atual se já viraram pedido em teste)
+        $itemIds = DB::table('sacolinhas')
+            ->where('user_id', $user->id)
+            ->where('status', '!=', 'pedido')
+            ->pluck('item_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->toArray();
+
+        if (empty($itemIds) && $liveId) {
+            $itemIds = DB::table('sacolinhas')
+                ->where('user_id', $user->id)
+                ->where('live_id', $liveId)
+                ->pluck('item_id')
+                ->filter()
+                ->unique()
+                ->values()
+                ->toArray();
+        }
+
+        if (empty($itemIds)) {
+            return $fallback;
+        }
+
+        try {
+            $calculator = app(ShippingCalculatorService::class);
+            $melhorEnvio = app(MelhorEnvioService::class);
+            $packageData = $calculator->calculateForItems($itemIds);
+            $quote = $melhorEnvio->calculateShipping($cepRaw, $packageData);
+
+            if (empty($quote['success']) || empty($quote['options'])) {
+                return $fallback;
+            }
+
+            // Seleciona até 3 opções mais interessantes (evitando repetir mesma modalidade)
+            $validOptions = array_values(array_filter($quote['options'], fn($o) => isset($o['price']) && (float) $o['price'] > 0));
+            usort($validOptions, fn($a, $b) => (float) $a['price'] <=> (float) $b['price']);
+
+            $picked = [];
+            $seenNames = [];
+            foreach ($validOptions as $opt) {
+                $company = trim((string) ($opt['company']['name'] ?? ''));
+                $name = trim((string) ($opt['name'] ?? ''));
+                $label = trim($company !== '' && !str_contains(mb_strtolower($name), mb_strtolower($company)) ? "{$company} {$name}" : $name);
+                if ($label === '' || isset($seenNames[$label])) {
+                    continue;
+                }
+                $seenNames[$label] = true;
+                $picked[] = [
+                    'label' => $label,
+                    'price' => number_format((float) $opt['price'], 2, ',', '.'),
+                    'days'  => isset($opt['delivery_time']) ? (int) $opt['delivery_time'] : null,
+                ];
+                if (count($picked) >= 3) {
+                    break;
+                }
+            }
+
+            if (empty($picked)) {
+                return $fallback;
+            }
+
+            $cepFmt = substr($cepRaw, 0, 5) . '-' . substr($cepRaw, 5, 3);
+            $linhas = [];
+            foreach ($picked as $p) {
+                $prazo = $p['days'] ? " _({$p['days']} dias úteis)_" : '';
+                $linhas[] = "• *{$p['label']}:* R$ {$p['price']}{$prazo}";
+            }
+            $linhas[] = "• *Retirar na Loja:* Grátis";
+
+            $body = "Ótimo, *{$primeiroNome}*!\n"
+                . "📦 Já calculei o frete para o CEP *{$cepFmt}* (" . count($itemIds) . " peça(s)):\n\n"
+                . implode("\n", $linhas) . "\n\n"
+                . "• Toque no botão abaixo para escolher a opção e fechar tudo sozinha (PIX ou cartão), ou me manda outro CEP se quiser alterar:";
+
+            return [
+                'body'     => $body,
+                'cta_text' => 'Calcular e Enviar',
+                'footer'   => 'Acesso direto sem senha • Minha Mania',
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('buildShippingQuoteReply fallback: ' . $e->getMessage(), [
+                'user_id' => $user->id,
+                'cep'     => $cepRaw,
+            ]);
+            return $fallback;
+        }
     }
 
     /**
@@ -457,7 +623,7 @@ class LiveClosingFiveFlowsService
                     . "Para liberar as peças de hoje sem risco de cancelamento, escolha uma das opções abaixo:\n\n"
                     . "• *PIX:* {$pix}",
                 'buttons' => [
-                    ['id' => "regularizar_pendencia:{$liveId}", 'title' => 'Regularizar / PIX'],
+                    ['id' => "regularizar_pendencia:{$liveId}", 'title' => 'Regularizar'],
                     ['id' => "quero_envio:{$liveId}",           'title' => 'Quitar e Enviar'],
                     ['id' => "falar_equipe:{$liveId}",          'title' => 'Falar com Equipe'],
                 ],

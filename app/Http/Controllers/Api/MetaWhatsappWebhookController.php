@@ -209,6 +209,9 @@ class MetaWhatsappWebhookController extends Controller
             $norm = mb_strtolower(trim($body));
             if (in_array($norm, ['ver meu resumo', 'revisar e confirmar', 'resumo', 'pdf'], true) && $liveId) {
                 $flows->sendStage2Flow($user->id, $liveId, $fromWaId);
+            } elseif (preg_match('/^(?:cep\s*:?\s*)?(\d{5})[\s-]?(\d{3})$/i', trim($body), $cepMatch)) {
+                $cep8 = $cepMatch[1] . $cepMatch[2];
+                $flows->handleCepMessage($user->id, $liveId, $fromWaId, $cep8);
             }
         }
     }
