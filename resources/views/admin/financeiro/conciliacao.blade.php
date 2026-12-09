@@ -8,14 +8,34 @@
 
 @include('admin.financeiro._subnav')
 
-<div x-data="conciliacaoApp({{ $extratoComSugestoes->map(fn($item) => ['id' => $item['transacao']->id, 'tipo' => $item['transacao']->tipo, 'descricao' => $item['transacao']->descricao, 'valor' => $item['transacao']->valor_bruto ?? $item['transacao']->valor, 'origem' => $item['transacao']->origem, 'data' => $item['transacao']->data->format('d/m/Y')])->toJson() }})">
+<div x-data="{ ...conciliacaoApp({{ $extratoComSugestoes->map(fn($item) => ['id' => $item['transacao']->id, 'tipo' => $item['transacao']->tipo, 'descricao' => $item['transacao']->descricao, 'valor' => $item['transacao']->valor_bruto ?? $item['transacao']->valor, 'origem' => $item['transacao']->origem, 'data' => $item['transacao']->data->format('d/m/Y')])->toJson() }}), onlyComprovantes: false }">
     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div>
             <h2 class="text-2xl font-black text-gray-800">Conciliação Financeira</h2>
-            <p class="text-xs text-gray-500 mt-0.5">{{ $extratoComSugestoes->count() }} transação(ões) de extrato pendente(s)</p>
+            <div class="flex items-center gap-2 mt-1 flex-wrap">
+                <p class="text-xs text-gray-500">{{ $extratoComSugestoes->count() }} transação(ões) de extrato pendente(s)</p>
+                @if(($totalComComprovante ?? 0) > 0)
+                    <span class="text-gray-300">•</span>
+                    <button type="button"
+                            @click="onlyComprovantes = !onlyComprovantes"
+                            :class="onlyComprovantes ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'"
+                            class="text-xs font-bold px-2.5 py-1 rounded-full border transition inline-flex items-center gap-1.5">
+                        <i class="fas fa-receipt"></i>
+                        <span x-text="onlyComprovantes ? 'Mostrando só Com Comprovante ({{ $totalComComprovante }}) — Ver Todos' : 'Com Comprovante no Chat ({{ $totalComComprovante }})'"></span>
+                    </button>
+                @endif
+            </div>
         </div>
 
         <div class="flex items-center gap-3 flex-wrap">
+            {{-- Botão rápido: Ler Comprovantes do WhatsApp --}}
+            <form method="POST" action="{{ route('financeiro.conciliacao.sincronizar-comprovantes') }}" onsubmit="const b=this.querySelector('button'); b.disabled=true; b.innerHTML='<i class=\'fas fa-spinner fa-spin\'></i> Lendo comprovantes...';">
+                @csrf
+                <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm transition flex items-center gap-2" title="Lê imagens e PDFs de comprovantes enviados nos últimos 7 dias no WhatsApp">
+                    <i class="fas fa-receipt"></i>
+                    <span>Ler Comprovantes Chat</span>
+                </button>
+            </form>
             {{-- Dropdown 1: Sincronização & Extratos --}}
             <div x-data="{ open: false }" class="relative inline-block text-left" @click.outside="open = false">
                 <button @click="open = !open" type="button" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm transition flex items-center gap-2">
@@ -100,10 +120,12 @@
             @php
                 $t = $item['transacao'];
                 $sugestoes = $item['sugestoes'];
+                $comprovantesChat = $item['comprovantes_chat'] ?? collect();
+                $hasComprovante = $comprovantesChat->isNotEmpty();
                 $isEntrada = $t->tipo === 'entrada';
             @endphp
             
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-100 hover:shadow-md transition duration-200">
+            <div x-show="!onlyComprovantes || {{ $hasComprovante ? 'true' : 'false' }}" class="bg-white rounded-2xl shadow-sm border {{ $hasComprovante ? 'border-emerald-300 ring-1 ring-emerald-200' : 'border-gray-100' }} hover:shadow-md transition duration-200">
                 {{-- Transaction Header Row --}}
                 <div class="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gray-50/70 border-b border-gray-100 rounded-t-2xl">
                     <div class="flex items-start gap-3.5">
@@ -182,6 +204,75 @@
 
                 {{-- Suggestions Section --}}
                 <div class="p-5 space-y-4">
+                    @if($hasComprovante)
+                        <div class="bg-emerald-50 border border-emerald-300 rounded-xl p-4 space-y-3">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <h5 class="text-xs font-black text-emerald-900 uppercase tracking-wider flex items-center gap-2">
+                                    <i class="fas fa-receipt text-emerald-700"></i> Comprovante encontrado no WhatsApp
+                                </h5>
+                                <span class="text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                    Fechamento rápido (Recarga de Carteira)
+                                </span>
+                            </div>
+
+                            @foreach($comprovantesChat as $comp)
+                                @php
+                                    $isAgendado = ($comp->status_pagamento ?? '') === 'agendado';
+                                    $primeiroNomeComp = explode(' ', trim((string) $comp->cliente_nome))[0] ?: $comp->cliente_nome;
+                                @endphp
+                                <div class="bg-white border border-emerald-200 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                    <div class="space-y-1">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <span class="text-sm font-black text-gray-900">
+                                                <i class="fas fa-user-check text-emerald-600 mr-1"></i>{{ $comp->cliente_nome }}
+                                            </span>
+                                            <span class="text-xs font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-md">
+                                                R$ {{ number_format((float) $comp->valor, 2, ',', '.') }}
+                                            </span>
+                                            @if($isAgendado)
+                                                <span class="text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-md">
+                                                    ⚠️ PIX Agendado no comprovante
+                                                </span>
+                                            @endif
+                                        </div>
+                                        <div class="text-xs text-gray-700 flex items-center gap-x-3 gap-y-1 flex-wrap">
+                                            @if(!empty($comp->nome_pagador))
+                                                <span><strong>Pagador:</strong> {{ $comp->nome_pagador }}</span>
+                                            @endif
+                                            @if(!empty($comp->banco_origem))
+                                                <span><strong>Banco:</strong> {{ $comp->banco_origem }}</span>
+                                            @endif
+                                            @if(!empty($comp->enviado_em))
+                                                <span><strong>Enviado no chat:</strong> {{ \Carbon\Carbon::parse($comp->enviado_em)->format('d/m/Y H:i') }}</span>
+                                            @endif
+                                        </div>
+                                    </div>
+
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <a href="{{ route('admin.chat.download', ['id' => $comp->whatsapp_message_id]) }}"
+                                           target="_blank"
+                                           class="bg-white hover:bg-gray-100 text-gray-800 border border-gray-300 text-xs font-bold px-3 py-2 rounded-xl transition inline-flex items-center gap-1.5">
+                                            <i class="fas fa-eye text-indigo-600"></i> Ver Comprovante
+                                        </a>
+
+                                        <form action="{{ route('financeiro.conciliacao.conciliar-comprovante') }}"
+                                              method="POST"
+                                              onsubmit="if ({{ $isAgendado ? 'true' : 'false' }} && !confirm('O comprovante estava marcado como PIX Agendado, mas este valor já apareceu no extrato. Confirma conciliar e creditar na carteira de {{ addslashes($comp->cliente_nome) }}?')) return false; const b=this.querySelector('button[type=submit]'); b.disabled=true; b.innerHTML='<i class=\'fas fa-spinner fa-spin\'></i> Conciliando...';">
+                                            @csrf
+                                            <input type="hidden" name="transacao_id" value="{{ $t->id }}">
+                                            <input type="hidden" name="comprovante_id" value="{{ $comp->id }}">
+                                            <button type="submit"
+                                                    class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition inline-flex items-center gap-1.5">
+                                                <i class="fas fa-check-circle"></i>
+                                                <span>Conciliar + Carteira ({{ $primeiroNomeComp }})</span>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+
                     <div>
                         <h5 class="text-xs font-bold text-gray-400 uppercase tracking-widest flex items-center gap-2 mb-3">
                             <i class="fas fa-magic text-indigo-500"></i> Sugestões do Sistema

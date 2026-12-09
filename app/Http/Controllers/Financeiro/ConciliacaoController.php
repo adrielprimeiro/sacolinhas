@@ -99,10 +99,31 @@ class ConciliacaoController extends Controller
         $classificacoes = ClassificacaoFinanceira::all();
         $classificacoesMap = $classificacoes->keyBy('id');
 
-        $pessoas = Pessoa::all(['id', 'nome']);
+        $pessoas = Pessoa::all(['id', 'nome', 'user_id']);
         $pessoasMap = $pessoas->keyBy('id');
+        $pessoasByUserId = $pessoas->whereNotNull('user_id')->keyBy('user_id');
 
-        $extratoComSugestoes = $extrato->map(function ($t) use ($lancamentos, $regras, $historicosGrouped, $transacoesConciliadasGrouped, $pessoasMap, $classificacoesMap) {
+        // Comprovantes lidos do WhatsApp (pendentes de conciliação)
+        $comprovantesChatPendentes = collect();
+        if (\Illuminate\Support\Facades\Schema::hasTable('chat_comprovantes')) {
+            $comprovantesChatPendentes = \DB::table('chat_comprovantes as cc')
+                ->join('users as u', 'u.id', '=', 'cc.user_id')
+                ->leftJoin('whatsapp_messages as wm', 'wm.id', '=', 'cc.whatsapp_message_id')
+                ->where('cc.is_comprovante', 1)
+                ->whereNull('cc.transacao_extrato_id')
+                ->where('cc.created_at', '>=', now()->subDays(30))
+                ->orderByDesc('cc.id')
+                ->select(
+                    'cc.*',
+                    'u.name as cliente_nome',
+                    'u.whatsapp as cliente_whatsapp',
+                    'wm.created_at as enviado_em',
+                    'wm.media_content_type'
+                )
+                ->get();
+        }
+
+        $extratoComSugestoes = $extrato->map(function ($t) use ($lancamentos, $regras, $historicosGrouped, $transacoesConciliadasGrouped, $pessoasMap, $pessoasByUserId, $classificacoesMap, $comprovantesChatPendentes) {
             $pedidoIdRef = $t->getPedidoId();
             
             // 1. Procurar regra correspondente para a descrição (priorizando match de valor exato)
@@ -414,12 +435,66 @@ class ConciliacaoController extends Controller
                 ->take(5)
                 ->values();
 
+            // Match com comprovantes recebidos no WhatsApp (apenas entradas)
+            $comprovantesMatch = collect();
+            if ($t->tipo === 'entrada' && $comprovantesChatPendentes->isNotEmpty()) {
+                $valTx = (float) ($t->valor_bruto ?? $t->valor);
+                $valTxAlt = (float) $t->valor;
+                $dataTx = \Carbon\Carbon::parse($t->data);
+                $descNorm = mb_strtolower((string) $t->descricao, 'UTF-8');
+
+                $comprovantesMatch = $comprovantesChatPendentes
+                    ->filter(function ($c) use ($valTx, $valTxAlt, $dataTx) {
+                        $valComp = (float) $c->valor;
+                        if (abs($valComp - $valTx) > 0.05 && abs($valComp - $valTxAlt) > 0.05) {
+                            return false;
+                        }
+                        $refDate = $c->data_pagamento ?: ($c->enviado_em ?: $c->created_at);
+                        if ($refDate) {
+                            $diffDays = abs($dataTx->diffInDays(\Carbon\Carbon::parse($refDate)));
+                            if ($diffDays > 4) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    })
+                    ->map(function ($c) use ($descNorm, $pessoasByUserId) {
+                        $clone = clone $c;
+                        $score = 100;
+                        // Bônus se o nome do pagador ou da cliente aparece na descrição do banco
+                        foreach ([$c->nome_pagador, $c->cliente_nome] as $nomeCand) {
+                            if (empty($nomeCand)) continue;
+                            $partes = array_filter(explode(' ', mb_strtolower((string) $nomeCand, 'UTF-8')), fn ($p) => mb_strlen($p) >= 3);
+                            $hits = 0;
+                            foreach ($partes as $p) {
+                                if (str_contains($descNorm, $p)) $hits++;
+                            }
+                            if ($hits >= 2) {
+                                $score += 50;
+                                break;
+                            } elseif ($hits === 1) {
+                                $score += 20;
+                            }
+                        }
+                        $clone->match_score = $score;
+                        $pessoaVinc = $pessoasByUserId->get($c->user_id);
+                        $clone->pessoa_id = $pessoaVinc?->id;
+                        return $clone;
+                    })
+                    ->sortByDesc('match_score')
+                    ->take(3)
+                    ->values();
+            }
+
             return [
                 'transacao' => $t,
                 'sugestoes' => $sugestoes,
-                'regra_correspondente' => $regraCorrespondente
+                'regra_correspondente' => $regraCorrespondente,
+                'comprovantes_chat' => $comprovantesMatch,
             ];
         });
+
+        $totalComComprovante = $extratoComSugestoes->filter(fn ($i) => $i['comprovantes_chat']->isNotEmpty())->count();
 
         $lancamentosReceita = $lancamentos->where('tipo', 'receita')->values();
         $lancamentosDespesa = $lancamentos->where('tipo', 'despesa')->values();
@@ -435,6 +510,7 @@ class ConciliacaoController extends Controller
 
         return view('admin.financeiro.conciliacao', compact(
             'extratoComSugestoes',
+            'totalComComprovante',
             'lancamentosReceita',
             'lancamentosDespesa',
             'classificacoes',
@@ -442,6 +518,100 @@ class ConciliacaoController extends Controller
             'contas',
             'ignorados'
         ));
+    }
+
+    /**
+     * Lê comprovantes recentes (imagem/PDF) recebidos no WhatsApp que ainda não foram indexados.
+     */
+    public function sincronizarComprovantes(Request $request)
+    {
+        try {
+            $days = max(1, min(30, (int) $request->input('days', 7)));
+            $res = app(\App\Services\Ai\ChatReceiptExtractorService::class)->syncRecentReceipts($days, 25);
+
+            if ($res['checked'] === 0) {
+                return back()->with('info', 'Todos os anexos recentes do WhatsApp já foram analisados.');
+            }
+
+            return back()->with(
+                'success',
+                "🧾 {$res['checked']} anexo(s) analisado(s) no WhatsApp: {$res['receipts_found']} comprovante(s) de pagamento identificado(s)!"
+            );
+        } catch (\Throwable $e) {
+            Log::error('Erro ao sincronizar comprovantes do chat: ' . $e->getMessage());
+            return back()->with('error', 'Erro ao ler comprovantes do WhatsApp: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Concilia em 1 clique uma transação de entrada usando o comprovante lido do WhatsApp (Recarga de Carteira).
+     */
+    public function conciliarComComprovante(Request $request)
+    {
+        $request->validate([
+            'transacao_id' => 'required|exists:transacoes_extrato,id',
+            'comprovante_id' => 'required|integer',
+        ]);
+
+        try {
+            $comp = \DB::table('chat_comprovantes')->where('id', (int) $request->comprovante_id)->first();
+            if (!$comp) {
+                return back()->with('error', 'Comprovante não encontrado.');
+            }
+
+            $user = \App\Models\User::find($comp->user_id);
+            if (!$user) {
+                return back()->with('error', 'Cliente vinculada ao comprovante não encontrada.');
+            }
+
+            // Encontra ou cria a Pessoa vinculada ao user_id da cliente
+            $pessoa = Pessoa::where('user_id', $user->id)->first();
+            if (!$pessoa) {
+                $pessoa = Pessoa::create([
+                    'nome' => $user->name,
+                    'tipo' => 'cliente',
+                    'user_id' => $user->id,
+                    'email' => $user->email,
+                    'telefone' => $user->whatsapp ?: $user->phone,
+                    'cpf_cnpj' => $user->cpf,
+                ]);
+            }
+
+            // Classificação padrão: 1.04 - Recarga de Carteira (ID 84)
+            $classifRecarga = ClassificacaoFinanceira::where('id', 84)
+                ->orWhere('codigo_contabil', '1.04')
+                ->orWhereRaw('LOWER(nome) = ?', ['recarga de carteira'])
+                ->first();
+
+            if (!$classifRecarga) {
+                return back()->with('error', 'Classificação "Recarga de Carteira" não encontrada no plano de contas.');
+            }
+
+            $obs = 'Conciliado via Comprovante WhatsApp #' . $comp->whatsapp_message_id
+                . ($comp->nome_pagador ? " (Pagador: {$comp->nome_pagador})" : '');
+
+            \DB::transaction(function () use ($request, $comp, $pessoa, $classifRecarga, $obs) {
+                $this->service->vincularNovoLancamento(
+                    (int) $request->transacao_id,
+                    (int) $classifRecarga->id,
+                    (int) $pessoa->id,
+                    null,
+                    $obs
+                );
+
+                \DB::table('chat_comprovantes')
+                    ->where('id', $comp->id)
+                    ->update([
+                        'transacao_extrato_id' => (int) $request->transacao_id,
+                        'updated_at' => now(),
+                    ]);
+            });
+
+            return back()->with('success', "✅ Conciliado e creditado na carteira de {$user->name}!");
+        } catch (\Throwable $e) {
+            Log::error('Erro ao conciliar com comprovante do chat: ' . $e->getMessage());
+            return back()->with('error', 'Erro ao conciliar com comprovante: ' . $e->getMessage());
+        }
     }
 
     /**

@@ -776,7 +776,7 @@ class WhatsappController extends Controller
             }
         }
 
-        DB::table('whatsapp_messages')->insert([
+        $msgId = DB::table('whatsapp_messages')->insertGetId([
             'user_id' => $user?->id,
             'live_id' => $context['live_id'], // Usa o live_id inferido do contexto
             'direction' => 'inbound',
@@ -793,6 +793,15 @@ class WhatsappController extends Controller
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+
+        // Extrai dados de comprovante automaticamente em background para a Conciliação (imagem/PDF)
+        try {
+            if ($user && \App\Services\Ai\ChatReceiptExtractorService::isSupportedMedia($mediaUrl, $mediaContentType)) {
+                \App\Jobs\ExtractChatReceiptJob::dispatch((int) $msgId);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Erro ao agendar ExtractChatReceiptJob: ' . $e->getMessage());
+        }
     }
 
     private function detectIntent($body)
