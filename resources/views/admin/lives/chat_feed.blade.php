@@ -1547,21 +1547,33 @@
 
             <!-- Escolha de Finalização -->
             <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 4px;">
-                <!-- Opção 1: Enviar WhatsApp -->
-                <button type="button" id="btn-close-live-zap" onclick="submitCloseLive(1)" 
+                <!-- Opção 1: Meta Oficial Direto (5 Fluxos) -->
+                <button type="button" id="btn-close-live-meta" onclick="submitCloseLive(1, 'meta')" 
                     style="background: linear-gradient(135deg, #059669 0%, #047857 100%) !important; color: #ffffff !important; border: 2px solid #065f46; border-radius: 16px; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; text-align: left; box-shadow: 0 4px 12px rgba(5,150,105,0.3); width: 100%;">
                     <div>
                         <strong style="font-size: 14px; font-weight: 900; display: flex; align-items: center; gap: 8px; color: #ffffff !important; line-height: 1.2;">
-                            <i class="fab fa-whatsapp" style="font-size: 20px; color: #a7f3d0 !important;"></i> Encerrar e Disparar WhatsApp
+                            <i class="fab fa-whatsapp" style="font-size: 20px; color: #a7f3d0 !important;"></i> Encerrar + Meta Direto (5 Fluxos)
                         </strong>
-                        <p style="font-size: 11.5px; color: #d1fae5 !important; margin: 4px 0 0 0; line-height: 1.3; font-weight: 600;">Gera os PDFs das sacolinhas e envia as cobranças para as clientes.</p>
+                        <p style="font-size: 11.5px; color: #d1fae5 !important; margin: 4px 0 0 0; line-height: 1.3; font-weight: 600;">Envia pelo +55 48 8869-6081 (Template Utility ~R$ 0,04 + PDF + 5 perfis + botões).</p>
                     </div>
                     <i class="fas fa-arrow-right" style="color: #a7f3d0 !important; font-size: 15px; margin-left: 8px; flex-shrink: 0;"></i>
                 </button>
 
-                <!-- Opção 2: Encerrar Sem Enviar -->
-                <button type="button" id="btn-close-live-nozap" onclick="submitCloseLive(0)" 
-                    style="background-color: #f8fafc !important; color: #0f172a !important; border: 1.5px solid #cbd5e1; border-radius: 16px; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; text-align: left; width: 100%;">
+                <!-- Opção 2: Twilio (Antigo) -->
+                <button type="button" id="btn-close-live-zap" onclick="submitCloseLive(1, 'twilio')" 
+                    style="background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important; color: #ffffff !important; border: 2px solid #1e40af; border-radius: 16px; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; text-align: left; width: 100%;">
+                    <div>
+                        <strong style="font-size: 13.5px; font-weight: 900; display: flex; align-items: center; gap: 8px; color: #ffffff !important; line-height: 1.2;">
+                            <i class="fas fa-sms" style="font-size: 17px; color: #bfdbfe !important;"></i> Encerrar + Twilio (Antigo)
+                        </strong>
+                        <p style="font-size: 11px; color: #dbeafe !important; margin: 4px 0 0 0; line-height: 1.3; font-weight: 600;">Gera os PDFs e dispara pelo sistema antigo oficial da Twilio.</p>
+                    </div>
+                    <i class="fas fa-arrow-right" style="color: #bfdbfe !important; font-size: 14px; margin-left: 8px; flex-shrink: 0;"></i>
+                </button>
+
+                <!-- Opção 3: Encerrar Sem Enviar -->
+                <button type="button" id="btn-close-live-nozap" onclick="submitCloseLive(0, 'none')" 
+                    style="background-color: #f8fafc !important; color: #0f172a !important; border: 1.5px solid #cbd5e1; border-radius: 16px; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; text-align: left; width: 100%;">
                     <div>
                         <strong style="font-size: 13px; font-weight: 900; display: flex; align-items: center; gap: 8px; color: #0f172a !important; line-height: 1.2;">
                             <i class="fas fa-lock" style="color: #64748b !important; font-size: 14px;"></i> Encerrar SEM Enviar WhatsApp
@@ -8085,34 +8097,34 @@
         if (modal) modal.classList.add('hidden');
     }
 
-    async function submitCloseLive(enviarWhatsapp) {
+    async function submitCloseLive(enviarWhatsapp, canalWhatsapp = 'twilio') {
         if (!liveId) return;
 
+        const canalLabel = canalWhatsapp === 'meta' ? 'META DIRETO (5 Fluxos — +55 48 8869-6081)' : 'TWILIO (Antigo)';
         const actionText = enviarWhatsapp 
-            ? "Tem certeza que deseja ENCERRAR a live e DISPARAR as cobranças no WhatsApp?"
+            ? `Tem certeza que deseja ENCERRAR a live e DISPARAR as cobranças via ${canalLabel}?`
             : "Tem certeza que deseja ENCERRAR a live SEM enviar mensagens no WhatsApp?";
 
         if (!confirm(actionText)) return;
 
+        const btnMeta = document.getElementById('btn-close-live-meta');
         const btnWithZap = document.getElementById('btn-close-live-zap');
         const btnNoZap = document.getElementById('btn-close-live-nozap');
 
-        if (enviarWhatsapp) {
-            if (btnWithZap) {
-                btnWithZap.disabled = true;
-                btnWithZap.innerHTML = '<div style="padding: 8px; text-align: center; color: #ffffff !important; font-weight: 800; width: 100%;"><i class="fas fa-spinner fa-spin mr-2"></i> Encerrando e enfileirando cobranças...</div>';
-            }
-            if (btnNoZap) btnNoZap.disabled = true;
-        } else {
-            if (btnNoZap) {
-                btnNoZap.disabled = true;
-                btnNoZap.innerHTML = '<div style="padding: 8px; text-align: center; color: #0f172a !important; font-weight: 800; width: 100%;"><i class="fas fa-spinner fa-spin mr-2"></i> Encerrando live...</div>';
-            }
-            if (btnWithZap) btnWithZap.disabled = true;
+        if (btnMeta) btnMeta.disabled = true;
+        if (btnWithZap) btnWithZap.disabled = true;
+        if (btnNoZap) btnNoZap.disabled = true;
+
+        if (enviarWhatsapp && canalWhatsapp === 'meta' && btnMeta) {
+            btnMeta.innerHTML = '<div style="padding: 8px; text-align: center; color: #ffffff !important; font-weight: 800; width: 100%;"><i class="fas fa-spinner fa-spin mr-2"></i> Encerrando e enfileirando Meta Direto...</div>';
+        } else if (enviarWhatsapp && btnWithZap) {
+            btnWithZap.innerHTML = '<div style="padding: 8px; text-align: center; color: #ffffff !important; font-weight: 800; width: 100%;"><i class="fas fa-spinner fa-spin mr-2"></i> Encerrando e enfileirando Twilio...</div>';
+        } else if (!enviarWhatsapp && btnNoZap) {
+            btnNoZap.innerHTML = '<div style="padding: 8px; text-align: center; color: #0f172a !important; font-weight: 800; width: 100%;"><i class="fas fa-spinner fa-spin mr-2"></i> Encerrando live...</div>';
         }
 
         try {
-            const res = await fetch(`/lives/${liveId}?enviar_whatsapp=${enviarWhatsapp ? 1 : 0}`, {
+            const res = await fetch(`/lives/${liveId}?enviar_whatsapp=${enviarWhatsapp ? 1 : 0}&canal_whatsapp=${encodeURIComponent(canalWhatsapp)}`, {
                 method: 'DELETE',
                 headers: {
                     'Content-Type': 'application/json',
@@ -8126,12 +8138,14 @@
                 window.location.reload();
             } else {
                 alert(data.error || data.message || 'Erro ao encerrar a live');
+                if (btnMeta) btnMeta.disabled = false;
                 if (btnWithZap) btnWithZap.disabled = false;
                 if (btnNoZap) btnNoZap.disabled = false;
             }
         } catch (e) {
             console.error('Erro ao encerrar live:', e);
             alert('Erro de comunicação ao encerrar a live.');
+            if (btnMeta) btnMeta.disabled = false;
             if (btnWithZap) btnWithZap.disabled = false;
             if (btnNoZap) btnNoZap.disabled = false;
         }

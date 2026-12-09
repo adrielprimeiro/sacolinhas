@@ -264,6 +264,39 @@ class MetaWhatsappCloudService
     }
 
     /**
+     * Envia imagem fazendo upload direto para a Meta Media API (com fallback para URL pública).
+     */
+    public function sendImageFromFile(
+        string $to,
+        string $absolutePath,
+        string $caption = '',
+        ?string $fallbackUrl = null,
+        string $mimeType = 'image/jpeg'
+    ): array {
+        $upload = $this->uploadLocalMedia($absolutePath, $mimeType, basename($absolutePath));
+        if (!empty($upload['success']) && !empty($upload['media_id'])) {
+            $img = ['id' => $upload['media_id']];
+            if (trim($caption) !== '') {
+                $img['caption'] = $caption;
+            }
+            return $this->dispatchMessage($to, [
+                'type'  => 'image',
+                'image' => $img,
+            ]);
+        }
+
+        if ($fallbackUrl) {
+            return $this->sendImage($to, $fallbackUrl, $caption);
+        }
+
+        return [
+            'success' => false,
+            'status'  => 'failed',
+            'error'   => $upload['error'] ?? 'Falha no upload da imagem para a Meta.',
+        ];
+    }
+
+    /**
      * Envia imagem pública com legenda opcional.
      */
     public function sendImage(string $to, string $imageUrl, string $caption = ''): array

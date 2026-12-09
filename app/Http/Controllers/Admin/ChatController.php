@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\WhatsappMessage;
 use App\Services\Whatsapp\EvolutionApiService;
+use App\Services\Whatsapp\MetaWhatsappCloudService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -49,6 +50,7 @@ class ChatController extends Controller
 				'users.name as user_name',
 				'wm.body as last_message_body',
 				'wm.created_at as last_message_at',
+				'wm.account_sid as last_account_sid',
 				DB::raw("CASE WHEN wm.media_url IS NOT NULL AND wm.media_url != '' THEN 1 ELSE 0 END as last_message_has_media"),
 				'ca.assigned_admin_id',
 				'admin_user.name as assigned_admin_name',
@@ -82,6 +84,9 @@ class ChatController extends Controller
 				$conv->window_expires_timestamp = null;
 			}
 			
+			// Canal da última mensagem ('meta_cloud' vs 'twilio')
+			$conv->last_channel = ($conv->last_account_sid === 'meta_cloud') ? 'meta_cloud' : 'twilio';
+
 			// Formata a prévia da última mensagem se for template
 			if ($conv->last_message_body && str_starts_with($conv->last_message_body, 'TEMPLATE ')) {
 				$conv->last_message_body = '*(Template Automático)*';
@@ -306,6 +311,8 @@ class ChatController extends Controller
 		// Upload local do arquivo (se existir) - MESMO LUGAR DO PDF
 		$publicMediaUrl = null;
 		$mediaContentType = null;
+		$uploadedAbsPath = null;
+		$uploadedOriginalName = null;
 
 		if ($request->hasFile('file')) {
 			$file = $request->file('file');
@@ -315,15 +322,109 @@ class ChatController extends Controller
 			}
 
 			$mediaContentType = $file->getMimeType();
+			$uploadedOriginalName = $file->getClientOriginalName();
 
 			// Salva no MESMO disco do PDF (public) e pasta similar
 			$filename = 'chat_' . time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
 			$relativePath = "pedidos/chat_uploads/{$filename}";
 			Storage::disk('public')->put($relativePath, file_get_contents($file->getRealPath()));
+			$uploadedAbsPath = storage_path('app/public/' . $relativePath);
 
 			// URL pública IGUAL ao padrão do PDF
 			$publicMediaUrl = asset("storage/{$relativePath}");
 
+		}
+
+		// Roteamento automático para Meta Cloud API Direta (exclusivo Matriz) quando a conversa for 'meta_cloud'
+		$isPartnerBrecho = $authAdmin && method_exists($authAdmin, 'isBrechoParceiro') && $authAdmin->isBrechoParceiro();
+		$requestedChannel = (string) $request->input('channel', '');
+		$latestChannelMsg = DB::table('whatsapp_messages')
+			->where('user_id', $userId)
+			->whereNotNull('account_sid')
+			->orderByDesc('id')
+			->first(['account_sid', 'wa_id']);
+
+		$useMetaCloud = !$isPartnerBrecho
+			&& ($requestedChannel === 'meta_cloud' || ($requestedChannel !== 'twilio' && ($latestChannelMsg?->account_sid === 'meta_cloud')));
+
+		if ($useMetaCloud) {
+			$cloud = app(MetaWhatsappCloudService::class);
+			if (!$cloud->isConfigured()) {
+				return response()->json([
+					'success' => false,
+					'error' => 'Meta WhatsApp Cloud API não está configurada no servidor.',
+				], 500);
+			}
+
+			$metaWaId = DB::table('whatsapp_messages')
+				->where('user_id', $userId)
+				->where('account_sid', 'meta_cloud')
+				->whereNotNull('wa_id')
+				->where('wa_id', '!=', '')
+				->orderByDesc('id')
+				->value('wa_id');
+
+			$toDigits = $metaWaId
+				? preg_replace('/\D+/', '', (string) $metaWaId)
+				: MetaWhatsappCloudService::normalizeBrazilPhone((string) $user->whatsapp);
+
+			if ($uploadedAbsPath && is_file($uploadedAbsPath)) {
+				$mime = (string) ($mediaContentType ?: 'application/octet-stream');
+				if (str_starts_with($mime, 'image/')) {
+					$metaRes = $cloud->sendImageFromFile($toDigits, $uploadedAbsPath, $body, $publicMediaUrl, $mime);
+				} else {
+					$docName = $uploadedOriginalName ?: basename($uploadedAbsPath);
+					$metaRes = $cloud->sendDocumentFromFile($toDigits, $uploadedAbsPath, $docName, $body, $publicMediaUrl, $mime);
+				}
+			} else {
+				$metaRes = $cloud->sendText($toDigits, $body, false);
+			}
+
+			if (empty($metaRes['success'])) {
+				$errCode = (int) ($metaRes['error_code'] ?? 0);
+				if ($errCode === 131047) {
+					return response()->json([
+						'success' => false,
+						'error_type' => 'outside_allowed_window',
+						'error' => 'Não é possível enviar mensagem livre fora da janela de 24h na Meta. Envie um Template aprovado ou aguarde a cliente responder.',
+						'meta_code' => $errCode,
+					], 422);
+				}
+
+				return response()->json([
+					'success' => false,
+					'error_type' => 'meta_cloud_error',
+					'error' => $metaRes['error'] ?? 'Falha ao enviar mensagem pela Meta Cloud API.',
+					'meta_code' => $errCode ?: null,
+				], 422);
+			}
+
+			DB::table('whatsapp_messages')->insert([
+				'user_id' => $userId,
+				'admin_id' => auth()->id(),
+				'direction' => 'outbound',
+				'status' => 'sent',
+				'message_sid' => $metaRes['message_id'] ?? null,
+				'account_sid' => 'meta_cloud',
+				'from' => 'meta:' . $cloud->getPhoneNumberId(),
+				'to' => 'whatsapp:+' . $toDigits,
+				'wa_id' => $toDigits,
+				'body' => $body !== '' ? $body : ($uploadedOriginalName ?: '[Mídia]'),
+				'message_type' => 'chat',
+				'media_url' => $publicMediaUrl,
+				'media_content_type' => $mediaContentType,
+				'num_media' => $publicMediaUrl ? 1 : 0,
+				'raw_payload' => json_encode($metaRes['raw'] ?? $metaRes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+				'status_updated_at' => now(),
+				'created_at' => now(),
+				'updated_at' => now(),
+			]);
+
+			return response()->json([
+				'success' => true,
+				'channel' => 'meta_cloud',
+				'message' => 'Mensagem enviada via Meta Oficial.',
+			]);
 		}
 
 		$accountSid = (string) config('services.twilio.account_sid');

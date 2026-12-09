@@ -1319,15 +1319,27 @@
     // ENCERRAMENTO DA LIVE
     // =========================================================================
     async function confirmEndLive(id) {
-        if (!confirm("⚠️ ATENÇÃO: Deseja realmente ENCERRAR esta Live agora?\n\n1. O status da live será alterado para ENCERRADA.\n2. Todas as sacolinhas de participantes serão processadas.\n3. Mensagens com a sacola serão disparadas via WhatsApp para as clientes cadastradas.")) {
+        const escolha = prompt(
+            "⚠️ ENCERRAR LIVE #" + id + " — Escolha o canal de disparo:\n\n" +
+            "1 = Encerrar + Enviar via META DIRETO (5 Fluxos • +55 48 8869-6081)\n" +
+            "2 = Encerrar + Enviar via TWILIO (Antigo)\n" +
+            "0 = Encerrar SEM enviar WhatsApp agora",
+            "1"
+        );
+        if (escolha === null) return;
+        const opt = escolha.trim();
+        if (!['0', '1', '2'].includes(opt)) {
+            alert('Opção inválida. Digite 1, 2 ou 0.');
             return;
         }
+        const enviar = opt !== '0';
+        const canal = opt === '1' ? 'meta' : (opt === '2' ? 'twilio' : 'none');
 
         const csrf = document.querySelector('meta[name="csrf-token"]') ? document.querySelector('meta[name="csrf-token"]').getAttribute('content') : '';
-        showToast("Encerrando live e preparando envios de WhatsApp...");
+        showToast(enviar ? `Encerrando live e preparando envios via ${canal === 'meta' ? 'Meta Direto' : 'Twilio'}...` : "Encerrando live sem envio...");
 
         try {
-            const res = await fetch(`/lives/${id}?enviar_whatsapp=1`, {
+            const res = await fetch(`/lives/${id}?enviar_whatsapp=${enviar ? 1 : 0}&canal_whatsapp=${canal}`, {
                 method: 'DELETE',
                 headers: {
                     'Content-Type': 'application/json',

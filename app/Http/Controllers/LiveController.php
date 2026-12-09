@@ -11,6 +11,9 @@ use App\Models\Live;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Jobs\SendWhatsAppMessage;
+use App\Jobs\SendMetaLiveClosingJob;
+use App\Services\Whatsapp\LiveClosingFiveFlowsService;
+use App\Services\Whatsapp\MetaWhatsappCloudService;
 use Carbon\Carbon;
 
 
@@ -135,6 +138,16 @@ class LiveController extends Controller
     {
         $liveId = (int) $id;
 		$enviarWhatsapp = (int) request()->query('enviar_whatsapp', 1) === 1;
+		$canalWhatsapp = strtolower((string) request()->query('canal_whatsapp', 'twilio'));
+		if (!in_array($canalWhatsapp, ['meta', 'twilio', 'none'], true)) {
+			$canalWhatsapp = 'twilio';
+		}
+		if ($canalWhatsapp === 'none') {
+			$enviarWhatsapp = false;
+		}
+		if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+			$canalWhatsapp = 'twilio';
+		}
 
         // 1) Valida live e pega clientes
         DB::beginTransaction();
@@ -148,6 +161,17 @@ class LiveController extends Controller
             if (!$live || (int)$live->ativo !== 1) {
                 DB::rollBack();
                 return response()->json(['error' => 'Live não encontrada ou já encerrada'], 404);
+            }
+
+            if (!empty($live->brecho_id) && (int) $live->brecho_id > 1) {
+                $canalWhatsapp = 'twilio';
+            }
+
+            if ($enviarWhatsapp && $canalWhatsapp === 'meta' && !app(MetaWhatsappCloudService::class)->isConfigured()) {
+                DB::rollBack();
+                return response()->json([
+                    'error' => 'Meta WhatsApp Cloud API não está configurada no servidor. Selecione Twilio ou encerre sem envio.',
+                ], 422);
             }
 
             $clientesIds = DB::table('sacolinhas')
@@ -282,12 +306,21 @@ class LiveController extends Controller
                 continue;
             }
 
-            // Enfileira mensagem WhatsApp
-            SendWhatsAppMessage::dispatch($cleanPhone, $liveId, $clienteId, 'first')
-                ->onQueue('whatsapp')
-                ->delay(now()->addSeconds($delay));
+            // Enfileira mensagem WhatsApp (Meta Direto 5 Fluxos ou Twilio)
+            if ($canalWhatsapp === 'meta') {
+                SendMetaLiveClosingJob::dispatch((int) $clienteId, $liveId)
+                    ->onQueue('whatsapp')
+                    ->delay(now()->addSeconds($delay));
+                $delay += 2;
+            } else {
+                SendWhatsAppMessage::dispatch($cleanPhone, $liveId, $clienteId, 'first')
+                    ->onQueue('whatsapp')
+                    ->delay(now()->addSeconds($delay));
+                $delay++;
+            }
 
             Log::info('Job WhatsApp enfileirado', [
+                'canal' => $canalWhatsapp,
                 'live_id' => $liveId,
                 'user_id' => $clienteId,
                 'telefone' => $cleanPhone,
@@ -295,7 +328,6 @@ class LiveController extends Controller
             ]);
 
             $jobsEnfileirados++;
-            $delay++;
         }
 
         // Se for brechó parceiro, atribui automaticamente as conversas ao operador deste brechó
@@ -344,9 +376,10 @@ class LiveController extends Controller
             return response()->json(['error' => $e->getMessage()], 500);
         }
 
+        $canalLabel = $canalWhatsapp === 'meta' ? 'Meta Direto (5 Fluxos)' : 'Twilio';
         $mensagemRetorno = 'Live encerrada com sucesso!';
         if ($jobsEnfileirados > 0) {
-            $mensagemRetorno .= " {$jobsEnfileirados} WhatsApp(s) enfileirado(s).";
+            $mensagemRetorno .= " {$jobsEnfileirados} WhatsApp(s) enfileirado(s) via {$canalLabel}.";
         }
         if (count($clientesSemTelefone) > 0) {
             $nomes = implode(', ', array_map(fn($c) => $c['name'], $clientesSemTelefone));
@@ -1153,6 +1186,347 @@ class LiveController extends Controller
 			'jobs_enfileirados'     => $jobsEnfileirados,
 			'ja_enviados'           => $jaEnviados,
 			'clientes_sem_telefone' => $clientesSemTelefone,
+		]);
+	}
+
+	/**
+	 * Dispara o fechamento oficial da live em lote pela Meta WhatsApp Cloud API Direta (5 Fluxos).
+	 * Gera PDFs em live_pdfs e enfileira SendMetaLiveClosingJob (Etapa 1 - Template Utilitário fechamento_live_resumo).
+	 * Exclusivo Minha Mania (Matriz).
+	 */
+	public function sendMetaClosingBatch(Request $request, int $liveId)
+	{
+		@set_time_limit(300);
+
+		if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+			return response()->json([
+				'success' => false,
+				'message' => 'Recurso exclusivo da Minha Mania (Matriz).',
+			], 403);
+		}
+
+		$cloud = app(MetaWhatsappCloudService::class);
+		if (!$cloud->isConfigured()) {
+			return response()->json([
+				'success' => false,
+				'message' => 'Meta WhatsApp Cloud API não está configurada no servidor.',
+			], 422);
+		}
+
+		$live = DB::table('lives')->where('id', $liveId)->first();
+		if (!$live) {
+			return response()->json([
+				'success' => false,
+				'message' => "Live #{$liveId} não encontrada.",
+			], 404);
+		}
+
+		if (!empty($live->brecho_id) && (int) $live->brecho_id > 1) {
+			return response()->json([
+				'success' => false,
+				'message' => 'Recurso exclusivo da Minha Mania (Matriz).',
+			], 403);
+		}
+
+		$clientesIds = DB::table('sacolinhas')
+			->where('live_id', $liveId)
+			->where('status', '!=', 'pedido')
+			->distinct()
+			->pluck('user_id')
+			->filter()
+			->values();
+
+		if ($clientesIds->isEmpty()) {
+			$clientesIds = DB::table('sacolinhas')
+				->where('live_id', $liveId)
+				->distinct()
+				->pluck('user_id')
+				->filter()
+				->values();
+		}
+
+		if ($clientesIds->isEmpty()) {
+			return response()->json([
+				'success' => false,
+				'message' => "Nenhuma sacolinha encontrada na Live #{$liveId}.",
+			], 404);
+		}
+
+		// Anti-duplicidade específica da Meta Cloud API nesta live
+		$jaEnviadosIds = DB::table('whatsapp_messages')
+			->where('account_sid', 'meta_cloud')
+			->where('live_id', $liveId)
+			->where('message_type', 'first')
+			->where('direction', 'outbound')
+			->whereIn('status', ['queued', 'sent', 'delivered', 'read'])
+			->whereNull('error_code')
+			->pluck('user_id')
+			->flip()
+			->all();
+
+		$pdfsOk = 0;
+		$jobsEnfileirados = 0;
+		$jaEnviados = 0;
+		$delay = 0;
+		$clientesSemTelefone = [];
+
+		foreach ($clientesIds as $clienteId) {
+			$clienteId = (int) $clienteId;
+
+			if (isset($jaEnviadosIds[$clienteId])) {
+				$jaEnviados++;
+				continue;
+			}
+
+			try {
+				$pdfInfo = $this->gerarPdfSacolinhaLiveSalvar($clienteId, $liveId);
+				DB::table('live_pdfs')->updateOrInsert(
+					['live_id' => $liveId, 'user_id' => $clienteId],
+					[
+						'pdf_path'   => $pdfInfo['path'],
+						'pdf_url'    => $pdfInfo['url'],
+						'status'     => 'ready',
+						'sent_at'    => null,
+						'updated_at' => now(),
+						'created_at' => now(),
+					]
+				);
+				$pdfsOk++;
+			} catch (\Throwable $e) {
+				Log::error('Erro PDF no fechamento Meta Direto em lote', [
+					'live_id' => $liveId,
+					'user_id' => $clienteId,
+					'erro'    => $e->getMessage(),
+				]);
+			}
+
+			$user = DB::table('users')->where('id', $clienteId)->first();
+			if (!$user) {
+				continue;
+			}
+
+			$rawTelefone = $user->whatsapp ?: ($user->phone ?: ($user->telefone_principal ?: $user->telefone_2));
+			$cleanPhone = MetaWhatsappCloudService::normalizeBrazilPhone((string) $rawTelefone);
+
+			if (empty($cleanPhone) || strlen($cleanPhone) < 10) {
+				$clientesSemTelefone[] = [
+					'id'       => $user->id,
+					'name'     => $user->name,
+					'username' => $user->instagram ?: ($user->tiktok ?: ($user->youtube ?: $user->apelido)),
+				];
+				DB::table('whatsapp_messages')->insert([
+					'user_id'           => $clienteId,
+					'live_id'           => $liveId,
+					'direction'         => 'outbound',
+					'status'            => 'failed',
+					'account_sid'       => 'meta_cloud',
+					'message_type'      => 'first',
+					'failed_reason'     => 'Sem telefone cadastrado',
+					'retry_count'       => 0,
+					'status_updated_at' => now(),
+					'created_at'        => now(),
+					'updated_at'        => now(),
+				]);
+				continue;
+			}
+
+			SendMetaLiveClosingJob::dispatch($clienteId, $liveId)
+				->onQueue('whatsapp')
+				->delay(now()->addSeconds($delay));
+
+			$jobsEnfileirados++;
+			$delay += 2;
+		}
+
+		Log::info('Fechamento Meta Direto (5 Fluxos) em lote disparado', [
+			'live_id'           => $liveId,
+			'total_clientes'    => $clientesIds->count(),
+			'pdfs_ok'           => $pdfsOk,
+			'jobs_enfileirados' => $jobsEnfileirados,
+			'ja_enviados'       => $jaEnviados,
+			'sem_telefone'      => count($clientesSemTelefone),
+		]);
+
+		$msg = "Fechamento Oficial Meta (5 Fluxos) enfileirado para a Live #{$liveId}!\n"
+			. "• Templates oficiais na fila: {$jobsEnfileirados}\n"
+			. "• PDFs gerados/prontos: {$pdfsOk}";
+		if ($jaEnviados > 0) {
+			$msg .= "\n• Já enviadas anteriormente via Meta (puladas): {$jaEnviados}";
+		}
+		if (count($clientesSemTelefone) > 0) {
+			$nomes = implode(', ', array_map(fn($c) => $c['name'], $clientesSemTelefone));
+			$msg .= "\n• Sem WhatsApp cadastrado (" . count($clientesSemTelefone) . "): {$nomes}";
+		}
+
+		return response()->json([
+			'success'               => true,
+			'message'               => $msg,
+			'total_clientes'        => $clientesIds->count(),
+			'pdfs_ok'               => $pdfsOk,
+			'jobs_enfileirados'     => $jobsEnfileirados,
+			'ja_enviados'           => $jaEnviados,
+			'clientes_sem_telefone' => $clientesSemTelefone,
+		]);
+	}
+
+	/**
+	 * Dispara um teste real da Meta Cloud API (Etapa 1 Template ou qualquer um dos 5 Perfis da Etapa 2)
+	 * para o telefone de teste informado. Exclusivo Matriz.
+	 */
+	public function sendMetaClosingTest(Request $request, int $liveId)
+	{
+		if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+			return response()->json(['success' => false, 'message' => 'Recurso exclusivo da Matriz.'], 403);
+		}
+
+		$validated = $request->validate([
+			'mode'       => 'required|string|in:stage1,first_purchase,no_bag,regular,clube,pendencies',
+			'test_phone' => 'nullable|string|max:30',
+			'user_id'    => 'nullable|integer',
+		]);
+
+		$testPhone = MetaWhatsappCloudService::normalizeBrazilPhone((string) ($validated['test_phone'] ?? '5548984136870'));
+		if (strlen($testPhone) < 10) {
+			return response()->json(['success' => false, 'message' => 'Telefone de teste inválido.'], 422);
+		}
+
+		// Se existir um wa_id real já recebido pela Meta com os últimos 8 dígitos iguais, prefere ele (ex: 554884136870)
+		$suffix8 = substr($testPhone, -8);
+		$knownWaId = DB::table('whatsapp_messages')
+			->where('account_sid', 'meta_cloud')
+			->whereNotNull('wa_id')
+			->where('wa_id', 'like', "%{$suffix8}")
+			->orderByDesc('id')
+			->value('wa_id');
+		if ($knownWaId) {
+			$testPhone = preg_replace('/\D+/', '', (string) $knownWaId);
+		}
+
+		$targetUserId = !empty($validated['user_id']) ? (int) $validated['user_id'] : null;
+		if (!$targetUserId) {
+			$targetUserId = (int) (DB::table('sacolinhas')
+				->where('live_id', $liveId)
+				->orderByDesc('id')
+				->value('user_id') ?? 0);
+		}
+		if ($targetUserId <= 0) {
+			$targetUserId = (int) (DB::table('users')
+				->where('whatsapp', 'like', "%{$suffix8}%")
+				->orderByDesc('id')
+				->value('id') ?? 0);
+		}
+		if ($targetUserId <= 0) {
+			return response()->json([
+				'success' => false,
+				'message' => "Nenhuma sacolinha/cliente encontrada para testar a Live #{$liveId}.",
+			], 404);
+		}
+
+		$flows = app(LiveClosingFiveFlowsService::class);
+		$mode = $validated['mode'];
+
+		if ($mode === 'stage1') {
+			$res = $flows->sendStage1Template($targetUserId, $liveId, $testPhone);
+			$ok = !empty($res['success']);
+			return response()->json([
+				'success'    => $ok,
+				'mode'       => 'stage1',
+				'message_id' => $res['message_id'] ?? null,
+				'message'    => $ok
+					? "Template oficial (Etapa 1) enviado para +{$testPhone} usando dados da Live #{$liveId}!"
+					: ('Erro ao enviar Template: ' . ($res['error'] ?? 'Falha desconhecida')),
+			], $ok ? 200 : 422);
+		}
+
+		$res = $flows->sendStage2Flow($targetUserId, $liveId, $testPhone, $mode);
+		$ok = !empty($res['success']);
+		return response()->json([
+			'success'  => $ok,
+			'mode'     => $mode,
+			'pdf_ok'   => !empty($res['pdf_res']['success']),
+			'message'  => $ok
+				? "Fluxo '{$mode}' (PDF + mensagem + 3 botões) enviado para +{$testPhone}!"
+				: ('Erro ao enviar Etapa 2: ' . ($res['msg_res']['error'] ?? $res['error'] ?? 'Falha desconhecida')),
+		], $ok ? 200 : 422);
+	}
+
+	/**
+	 * Retorna métricas ao vivo do fechamento Meta Cloud API para uma live. Exclusivo Matriz.
+	 */
+	public function getMetaClosingStatus(int $liveId)
+	{
+		if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+			return response()->json(['success' => false], 403);
+		}
+
+		$totalClients = (int) DB::table('sacolinhas')
+			->where('live_id', $liveId)
+			->where('status', '!=', 'pedido')
+			->distinct()
+			->count('user_id');
+
+		if ($totalClients === 0) {
+			$totalClients = (int) DB::table('sacolinhas')
+				->where('live_id', $liveId)
+				->distinct()
+				->count('user_id');
+		}
+
+		$stage1Rows = DB::table('whatsapp_messages')
+			->where('account_sid', 'meta_cloud')
+			->where('live_id', $liveId)
+			->where('direction', 'outbound')
+			->where('message_type', 'first')
+			->get(['user_id', 'status', 'delivery_timestamp', 'read_timestamp', 'error_code']);
+
+		$stage1ByUser = [];
+		foreach ($stage1Rows as $r) {
+			$stage1ByUser[$r->user_id] = $r;
+		}
+
+		$sent = count($stage1ByUser);
+		$delivered = 0;
+		$read = 0;
+		$failed = 0;
+		foreach ($stage1ByUser as $r) {
+			if ($r->status === 'failed' || !empty($r->error_code)) {
+				$failed++;
+			} elseif ($r->status === 'read' || !empty($r->read_timestamp)) {
+				$read++;
+				$delivered++;
+			} elseif ($r->status === 'delivered' || !empty($r->delivery_timestamp)) {
+				$delivered++;
+			}
+		}
+
+		$stage2Clicked = (int) DB::table('whatsapp_messages')
+			->where('account_sid', 'meta_cloud')
+			->where('live_id', $liveId)
+			->where('direction', 'outbound')
+			->where('message_type', 'second')
+			->whereIn('status', ['sent', 'delivered', 'read'])
+			->distinct()
+			->count('user_id');
+
+		$stage3Buttons = (int) DB::table('whatsapp_messages')
+			->where('account_sid', 'meta_cloud')
+			->where('live_id', $liveId)
+			->where('direction', 'inbound')
+			->where('message_type', 'button')
+			->distinct()
+			->count('user_id');
+
+		return response()->json([
+			'success'          => true,
+			'configured'       => app(MetaWhatsappCloudService::class)->isConfigured(),
+			'live_id'          => $liveId,
+			'total_clients'    => $totalClients,
+			'stage1_sent'      => $sent,
+			'stage1_delivered' => $delivered,
+			'stage1_read'      => $read,
+			'stage1_failed'    => $failed,
+			'stage2_clicked'   => $stage2Clicked,
+			'stage3_buttons'   => $stage3Buttons,
 		]);
 	}
 }

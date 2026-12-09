@@ -542,7 +542,10 @@ function renderConversations() {
 		if (avatar.textContent !== firstName) avatar.textContent = firstName;
 
 		const info = item.querySelector('.conversation-info');
-		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}</h6>`;
+		const channelBadge = conv.last_channel === 'meta_cloud'
+			? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#d1fae5;color:#065f46;vertical-align:middle;margin-left:4px;">Meta Direto</span>`
+			: '';
+		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}${channelBadge}</h6>`;
 		if (conv.last_message_has_media === 1) {
 			infoHTML += `<div class="conversation-last-message"><i class="bi bi-image"></i> Mídia</div>`;
 		} else {

@@ -854,6 +854,9 @@ Route::prefix('admin')->middleware(['auth', 'check.admin'])->group(function () {
     Route::get('/live/{liveId}/status', [LiveController::class, 'status'])->name('admin.live.status');
     Route::post('/live/{liveId}/retry', [LiveController::class, 'retryFailed'])->name('admin.live.retry');
     Route::post('/lives/{liveId}/twilio-closing', [LiveController::class, 'sendTwilioClosingBatch'])->name('admin.lives.twilio-closing');
+    Route::post('/lives/{liveId}/meta-closing', [LiveController::class, 'sendMetaClosingBatch'])->name('admin.lives.meta-closing');
+    Route::post('/lives/{liveId}/meta-closing-test', [LiveController::class, 'sendMetaClosingTest'])->name('admin.lives.meta-closing-test');
+    Route::get('/lives/{liveId}/meta-closing-status', [LiveController::class, 'getMetaClosingStatus'])->name('admin.lives.meta-closing-status');
 });
 
 

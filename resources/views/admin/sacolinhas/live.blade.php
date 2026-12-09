@@ -106,6 +106,51 @@
                 </div>
             </div>
 
+            {{-- Painel Oficial Meta Cloud API Direta (5 Fluxos — Exclusivo Matriz) --}}
+            <div id="meta-closing-panel" class="hidden rounded-xl shadow-sm p-4 space-y-3" style="background-color:#ecfdf5; border:2px solid #10b981; color:#064e3b;">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h4 class="text-xs font-black uppercase tracking-wide flex items-center gap-2" style="color:#064e3b;">
+                            <i class="fab fa-whatsapp" style="color:#059669; font-size:15px;"></i>
+                            Fechamento Oficial Meta Direto (+55 48 8869-6081 • 5 Fluxos)
+                            <span id="meta-status-badge" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold" style="background-color:#d1fae5; color:#065f46; border:1px solid #6ee7b7;">API Oficial Ativa</span>
+                        </h4>
+                        <p class="text-[11px] mt-0.5" style="color:#065f46;">
+                            Envia o template utilitário <strong>fechamento_live_resumo</strong> (~R$ 0,04) → ao clicar, dispara grátis o <strong>PDF + perfil (1 a 5) + 3 botões + link curto</strong>.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" id="btn-meta-closing" onclick="enviarFechamentoMeta()"
+                                class="font-extrabold px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                                style="background-color:#047857; color:#ffffff !important; border:1px solid #065f46;">
+                            <i class="fab fa-whatsapp"></i> Enviar via Meta Direto (5 Fluxos)
+                        </button>
+                        <button type="button" id="btn-meta-test" onclick="abrirModalTesteMeta()"
+                                class="font-extrabold px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                                style="background-color:#1e293b; color:#ffffff !important; border:1px solid #0f172a;">
+                            <i class="fas fa-flask"></i> Testar Meta
+                        </button>
+                        <button type="button" id="btn-twilio-closing-top" onclick="enviarFechamentoTwilio()"
+                                class="font-extrabold px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                                style="background-color:#2563eb; color:#ffffff !important; border:1px solid #1d4ed8;"
+                                title="Enviar fechamento desta live pelo sistema antigo (API oficial Twilio)">
+                            <i class="fas fa-sms"></i> Enviar via Twilio (Antigo)
+                        </button>
+                    </div>
+                </div>
+                <div id="meta-stats-bar" class="flex flex-wrap items-center gap-2 pt-2 text-[11px] font-bold" style="border-top:1px solid #a7f3d0;">
+                    <span class="px-2 py-0.5 rounded" style="background-color:#ffffff; color:#111827; border:1px solid #a7f3d0;">Clientes: <strong id="meta-st-total">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#d1fae5; color:#065f46;">Templates: <strong id="meta-st-sent">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#dbeafe; color:#1e40af;">Entregues: <strong id="meta-st-delivered">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#ede9fe; color:#5b21b6;">Lidos: <strong id="meta-st-read">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#fef3c7; color:#92400e;">Clicaram "Ver resumo": <strong id="meta-st-clicked">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#fee2e2; color:#991b1b;">Falhas: <strong id="meta-st-failed">0</strong></span>
+                    <button type="button" onclick="carregarStatusMeta(selectedLiveId)" class="ml-auto px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer" style="background-color:#ffffff; color:#065f46; border:1px solid #6ee7b7;">
+                        <i class="fas fa-sync-alt"></i> Atualizar
+                    </button>
+                </div>
+            </div>
+
             {{-- Painel da Fila Cadenciada de Fechamento da Live (5s–55s + PDF + Anti-Ban) --}}
             <div id="closing-queue-panel" class="hidden bg-white rounded-xl shadow-sm p-4 space-y-3" style="border: 2px solid #86efac;">
                 <div class="flex flex-wrap items-center justify-between gap-3">
@@ -230,6 +275,62 @@
         </div>
     </div>
 </div>
+
+@if($isMatriz)
+{{-- Modal: Testar Fechamento Meta Cloud API (5 Fluxos) --}}
+<div id="modal-meta-closing-test" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4" style="background-color:rgba(15, 23, 42, 0.72);">
+    <div class="rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4 mx-4" style="background-color:#ffffff; color:#111827; border:2px solid #10b981;">
+        <div class="flex items-center justify-between">
+            <h3 class="text-base font-black flex items-center gap-2" style="color:#064e3b;">
+                <i class="fab fa-whatsapp" style="color:#059669; font-size:18px;"></i>
+                Testar Meta Direto — Live #<span id="meta-test-live-label"></span>
+            </h3>
+            <button type="button" onclick="fecharModalTesteMeta()" class="px-2 py-1 rounded text-sm font-bold cursor-pointer" style="background-color:#f3f4f6; color:#374151;">✕</button>
+        </div>
+
+        <p class="text-xs" style="color:#374151;">
+            Dispara um teste real pelo <strong>+55 48 8869-6081</strong> para o número abaixo usando uma sacola real desta live.
+        </p>
+
+        <div class="space-y-3">
+            <div>
+                <label class="block text-xs font-extrabold mb-1" style="color:#111827;">Telefone de Teste (WhatsApp):</label>
+                <input type="text" id="meta-test-phone" value="5548984136870"
+                       class="w-full rounded-lg px-3 py-2 text-sm font-bold"
+                       style="background-color:#f9fafb; color:#111827; border:1.5px solid #9ca3af;">
+            </div>
+
+            <div>
+                <label class="block text-xs font-extrabold mb-1" style="color:#111827;">O que deseja testar:</label>
+                <select id="meta-test-mode" class="w-full rounded-lg px-3 py-2 text-sm font-bold"
+                        style="background-color:#f9fafb; color:#111827; border:1.5px solid #9ca3af;">
+                    <option value="stage1">📨 Etapa 1 — Template Oficial (fechamento_live_resumo)</option>
+                    <option value="first_purchase">🎉 Etapa 2 — Perfil 1: Primeira Compra (PDF + 3 botões)</option>
+                    <option value="no_bag">✨ Etapa 2 — Perfil 2: Sem Sacolinha Aberta (PDF + 3 botões)</option>
+                    <option value="regular">🛍️ Etapa 2 — Perfil 3: Sacolinha Regular (PDF + 3 botões)</option>
+                    <option value="clube">👑 Etapa 2 — Perfil 4: Clube Mania (PDF + 3 botões)</option>
+                    <option value="pendencies">⚠️ Etapa 2 — Perfil 5: Pendências / Vencida (PDF + 3 botões)</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="meta-test-result" class="hidden rounded-lg p-3 text-xs font-bold"></div>
+
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="fecharModalTesteMeta()"
+                    class="px-4 py-2 rounded-lg text-xs font-extrabold cursor-pointer"
+                    style="background-color:#f3f4f6; color:#1f2937; border:1px solid #d1d5db;">
+                Fechar
+            </button>
+            <button type="button" id="btn-run-meta-test" onclick="executarTesteMeta()"
+                    class="px-4 py-2 rounded-lg text-xs font-extrabold cursor-pointer"
+                    style="background-color:#047857; color:#ffffff !important; border:1px solid #065f46;">
+                <i class="fas fa-paper-plane mr-1"></i> Disparar Teste Agora
+            </button>
+        </div>
+    </div>
+</div>
+@endif
 
 {{-- Scripts da Página --}}
 <script>
@@ -451,6 +552,10 @@
         carregarSacolas(id);
 
         if (IS_MATRIZ) {
+            const metaPanel = document.getElementById('meta-closing-panel');
+            if (metaPanel) metaPanel.classList.remove('hidden');
+            carregarStatusMeta(id);
+
             const panel = document.getElementById('closing-queue-panel');
             if (panel) panel.classList.remove('hidden');
             carregarStatusFilaFechamento(id);
@@ -612,6 +717,140 @@
             }
         } catch (e) {
             alert('Erro ao iniciar fila cadenciada de fechamento.');
+        }
+    }
+
+    async function carregarStatusMeta(liveId) {
+        if (!IS_MATRIZ || !liveId) return;
+        try {
+            const res = await fetch(`/admin/lives/${liveId}/meta-closing-status`, {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await res.json();
+            if (!data.success) return;
+            const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val ?? 0); };
+            setTxt('meta-st-total', data.total_clients);
+            setTxt('meta-st-sent', data.stage1_sent);
+            setTxt('meta-st-delivered', data.stage1_delivered);
+            setTxt('meta-st-read', data.stage1_read);
+            setTxt('meta-st-clicked', data.stage2_clicked);
+            setTxt('meta-st-failed', data.stage1_failed);
+        } catch (e) {
+            console.warn('Erro ao consultar status Meta:', e);
+        }
+    }
+
+    async function enviarFechamentoMeta() {
+        if (!selectedLiveId) return;
+
+        const msg = `Enviar fechamento OFICIAL da Live #${selectedLiveId} pela META CLOUD API DIRETA (+55 48 8869-6081 — 5 Fluxos)?\n\n`
+            + `• Gera os PDFs de todas as sacolas abertas desta live\n`
+            + `• Dispara o template utilitário oficial (fechamento_live_resumo, ~R$ 0,04)\n`
+            + `• Ao tocar em "Ver meu resumo", cada cliente recebe grátis o PDF + fluxo personalizado (1 a 5) + botões\n`
+            + `• Clientes que já receberam via Meta nesta live são puladas automaticamente`;
+
+        if (!confirm(msg)) return;
+
+        const btn = document.getElementById('btn-meta-closing');
+        const origHtml = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Gerando PDFs e enfileirando Meta...';
+        }
+
+        try {
+            const res = await fetch(`/admin/lives/${selectedLiveId}/meta-closing`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            alert(data.message || (data.success ? 'Envio via Meta Direto enfileirado com sucesso!' : 'Erro ao enfileirar envio via Meta Direto.'));
+            carregarStatusMeta(selectedLiveId);
+        } catch (e) {
+            alert('Erro de conexão ao disparar fechamento via Meta Direto.');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
+        }
+    }
+
+    function abrirModalTesteMeta() {
+        if (!selectedLiveId) {
+            alert('Selecione uma live primeiro.');
+            return;
+        }
+        const lbl = document.getElementById('meta-test-live-label');
+        if (lbl) lbl.textContent = selectedLiveId;
+        const box = document.getElementById('meta-test-result');
+        if (box) box.classList.add('hidden');
+        const modal = document.getElementById('modal-meta-closing-test');
+        if (modal) modal.classList.remove('hidden');
+    }
+
+    function fecharModalTesteMeta() {
+        const modal = document.getElementById('modal-meta-closing-test');
+        if (modal) modal.classList.add('hidden');
+    }
+
+    async function executarTesteMeta() {
+        if (!selectedLiveId) return;
+        const phone = (document.getElementById('meta-test-phone')?.value || '').trim();
+        const mode = document.getElementById('meta-test-mode')?.value || 'stage1';
+        const btn = document.getElementById('btn-run-meta-test');
+        const box = document.getElementById('meta-test-result');
+        const origHtml = btn ? btn.innerHTML : '';
+
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Enviando...';
+        }
+        if (box) box.classList.add('hidden');
+
+        try {
+            const res = await fetch(`/admin/lives/${selectedLiveId}/meta-closing-test`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                body: JSON.stringify({ mode, test_phone: phone })
+            });
+            const data = await res.json();
+            if (box) {
+                box.classList.remove('hidden');
+                if (data.success) {
+                    box.style.backgroundColor = '#d1fae5';
+                    box.style.color = '#065f46';
+                    box.style.border = '1px solid #6ee7b7';
+                    box.textContent = '✅ ' + (data.message || 'Teste disparado com sucesso!');
+                } else {
+                    box.style.backgroundColor = '#fee2e2';
+                    box.style.color = '#991b1b';
+                    box.style.border = '1px solid #fca5a5';
+                    box.textContent = '❌ ' + (data.message || 'Erro ao enviar teste.');
+                }
+            }
+            carregarStatusMeta(selectedLiveId);
+        } catch (e) {
+            if (box) {
+                box.classList.remove('hidden');
+                box.style.backgroundColor = '#fee2e2';
+                box.style.color = '#991b1b';
+                box.textContent = '❌ Erro de comunicação ao enviar teste.';
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+            }
         }
     }
 

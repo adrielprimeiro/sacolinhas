@@ -981,13 +981,42 @@
     function encerrarLive(liveId) {
         if (!confirm('Tem certeza que deseja encerrar esta live?')) return;
 
-        const enviar = confirm(
+        let enviar = false;
+        let canal = 'twilio';
+
+        @if(!$isParceiro)
+        const escolha = prompt(
+            'Escolha como deseja encerrar a Live #' + liveId + ':\n\n' +
+            '1 = Encerrar + Enviar via META DIRETO (5 Fluxos • +55 48 8869-6081)\n' +
+            '2 = Encerrar + Enviar via TWILIO (Antigo)\n' +
+            '0 = Encerrar SEM enviar WhatsApp agora',
+            '1'
+        );
+        if (escolha === null) return;
+        const opt = escolha.trim();
+        if (opt === '1') {
+            enviar = true;
+            canal = 'meta';
+        } else if (opt === '2') {
+            enviar = true;
+            canal = 'twilio';
+        } else if (opt === '0') {
+            enviar = false;
+            canal = 'none';
+        } else {
+            alert('Opção inválida. Digite 1, 2 ou 0.');
+            return;
+        }
+        @else
+        enviar = confirm(
             'Deseja encerrar a live E enviar as mensagens do WhatsApp?\n\n' +
             'OK = Encerrar com envio\n' +
             'Cancelar = Encerrar sem enviar'
         );
+        canal = enviar ? 'twilio' : 'none';
+        @endif
 
-        fetch(`/lives/${liveId}?enviar_whatsapp=${enviar ? 1 : 0}`, {
+        fetch(`/lives/${liveId}?enviar_whatsapp=${enviar ? 1 : 0}&canal_whatsapp=${canal}`, {
             method: 'DELETE',
             headers: {
                 'Content-Type': 'application/json',
