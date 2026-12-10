@@ -29,6 +29,6 @@ class AlertAdminTeamSupportJob implements ShouldQueue
 
     public function handle(SeverinoMetaSupervisorService $supervisor): void
     {
-        $supervisor->alertAdminViaWhatsapp($this->clientUserId, $this->liveId, $this->reason);
+        $supervisor->notifyAdminAllChannels($this->clientUserId, $this->liveId, $this->reason);
     }
 }

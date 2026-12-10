@@ -30,6 +30,85 @@ class SeverinoMetaSupervisorService
     }
 
     /**
+     * Dispara alerta simultâneo (ntfy push urgente + WhatsApp Oficial) para o supervisor
+     * com cooldown único de 60s por cliente.
+     */
+    public function notifyAdminAllChannels(
+        int $clientUserId,
+        ?int $liveId = null,
+        string $reason = 'clicou em Falar com Equipe',
+        bool $bypassCooldown = false
+    ): array {
+        $cooldownKey = "severino_alert_cooldown_{$clientUserId}";
+        if (!$bypassCooldown && !Cache::add($cooldownKey, now()->toDateTimeString(), now()->addSeconds(60))) {
+            Log::info('SeverinoMetaSupervisor: alerta ignorado por cooldown de 60s.', [
+                'client_user_id' => $clientUserId,
+            ]);
+            return ['success' => true, 'skipped' => 'cooldown'];
+        }
+
+        $ntfyRes = $this->sendNtfyAlert($clientUserId, $liveId, $reason);
+        $waRes = $this->alertAdminViaWhatsapp($clientUserId, $liveId, $reason, true);
+
+        return [
+            'success' => !empty($ntfyRes['success']) || !empty($waRes['success']),
+            'ntfy'    => $ntfyRes,
+            'wa'      => $waRes,
+        ];
+    }
+
+    /**
+     * Envia notificação push urgente via ntfy.sh para o celular do supervisor (< 1s, custo R$ 0,00).
+     */
+    public function sendNtfyAlert(
+        int $clientUserId,
+        ?int $liveId = null,
+        string $reason = 'clicou em Falar com Equipe'
+    ): array {
+        $topic = trim((string) config('services.whatsapp_cloud.ntfy_topic', ''));
+        if ($topic === '') {
+            return ['success' => false, 'skipped' => 'ntfy_topic_not_configured'];
+        }
+
+        $client = User::find($clientUserId);
+        $clientName = trim((string) ($client?->name ?? "Cliente #{$clientUserId}"));
+        $clientPhone = trim((string) ($client?->whatsapp ?: ($client?->phone ?: '')));
+
+        $livePart = $liveId ? " (Live #{$liveId})" : '';
+        $body = "A cliente {$clientName} {$reason}{$livePart}."
+            . ($clientPhone !== '' ? "\nWhatsApp: {$clientPhone}" : '')
+            . "\nToque para abrir o /admin/chat.";
+
+        try {
+            $resp = Http::withHeaders([
+                'Title'    => 'Falar com Equipe - Minha Mania',
+                'Priority' => '5',
+                'Tags'     => 'rotating_light,shopping_bags',
+                'Click'    => 'https://minhamania.net/admin/chat',
+            ])->withBody($body, 'text/plain; charset=utf-8')
+              ->timeout(10)
+              ->post('https://ntfy.sh/' . rawurlencode($topic));
+
+            if ($resp->successful()) {
+                Log::info('SeverinoMetaSupervisor: alerta ntfy enviado com sucesso.', [
+                    'topic'          => $topic,
+                    'client_user_id' => $clientUserId,
+                    'client_name'    => $clientName,
+                ]);
+                return ['success' => true, 'status' => $resp->status()];
+            }
+
+            Log::warning('SeverinoMetaSupervisor: falha ntfy HTTP ' . $resp->status(), [
+                'body' => mb_substr($resp->body(), 0, 150),
+            ]);
+            return ['success' => false, 'error' => 'HTTP ' . $resp->status()];
+        } catch (\Throwable $e) {
+            Log::warning('SeverinoMetaSupervisor: exceção ntfy: ' . $e->getMessage());
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
      * Envia alerta imediato no WhatsApp do supervisor (+55 48 98413-6870) pelo próprio +55 48 8869-6081
      * quando uma cliente clica em "Falar com Equipe" / "Ajustar Pedido" (ou comprovante suspeito).
      *
@@ -369,9 +448,9 @@ class SeverinoMetaSupervisorService
             Log::error('SeverinoMetaSupervisor: erro ao gravar resposta de comprovante: ' . $e->getMessage());
         }
 
-        // Se o comprovante parece ter sido pago para OUTRO destinatário, alerta o supervisor no WhatsApp!
+        // Se o comprovante parece ter sido pago para OUTRO destinatário, alerta o supervisor!
         if (isset($data['recipient_matches_store']) && $data['recipient_matches_store'] === false) {
-            $this->alertAdminViaWhatsapp($userId, $liveId, 'enviou um comprovante com destinatário diferente');
+            $this->notifyAdminAllChannels($userId, $liveId, 'enviou um comprovante com destinatário diferente');
         }
 
         return [

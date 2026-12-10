@@ -57,6 +57,7 @@ return [
         'closing_lang'     => env('META_WA_CLOSING_LANG', 'pt_BR'),
         'supervisor_phone' => env('META_WA_SUPERVISOR_PHONE', '+5548984136870'),
         'alert_template'   => env('META_WA_ALERT_TEMPLATE', 'alerta_atendimento_equipe'),
+        'ntfy_topic'       => env('META_WA_NTFY_TOPIC', ''),
     ],
 	
 	'gemini' => [
