@@ -30,8 +30,115 @@ class SeverinoMetaSupervisorService
     }
 
     /**
-     * Dispara uma ligação de voz real (Twilio Voice) para o telefone do supervisor
-     * quando uma cliente solicita atendimento humano ("Falar com Equipe" / "Ajustar Pedido").
+     * Envia alerta imediato no WhatsApp do supervisor (+55 48 98413-6870) pelo próprio +55 48 8869-6081
+     * quando uma cliente clica em "Falar com Equipe" / "Ajustar Pedido" (ou comprovante suspeito).
+     *
+     * - Dentro da janela gratuita de 24h do supervisor: envia balão interativo com botão "Abrir Chat Agora" (R$ 0,00).
+     * - Fora da janela de 24h: dispara o template oficial UTILITY `alerta_atendimento_equipe` (~R$ 0,04).
+     * - NÃO grava em whatsapp_messages para não poluir a lista de clientes do /admin/chat.
+     */
+    public function alertAdminViaWhatsapp(
+        int $clientUserId,
+        ?int $liveId = null,
+        string $reason = 'clicou em Falar com Equipe',
+        bool $bypassCooldown = false
+    ): array {
+        $client = User::find($clientUserId);
+        $clientName = trim((string) ($client?->name ?? "Cliente #{$clientUserId}"));
+        $clientPhone = trim((string) ($client?->whatsapp ?: ($client?->phone ?: '')));
+
+        // Cooldown curto (60s) por cliente para evitar spam por duplo clique
+        $cooldownKey = "severino_wa_alert_cooldown_{$clientUserId}";
+        if (!$bypassCooldown && !Cache::add($cooldownKey, now()->toDateTimeString(), now()->addSeconds(60))) {
+            Log::info('SeverinoMetaSupervisor: alerta WhatsApp ignorado por cooldown de 60s.', [
+                'client_user_id' => $clientUserId,
+                'client_name'    => $clientName,
+            ]);
+            return ['success' => true, 'skipped' => 'cooldown'];
+        }
+
+        $supervisorRaw = trim((string) config('services.whatsapp_cloud.supervisor_phone', '+5548984136870'));
+        $supervisorDigits = MetaWhatsappCloudService::normalizeBrazilPhone($supervisorRaw);
+        if (strlen($supervisorDigits) < 10) {
+            return ['success' => false, 'error' => 'Telefone do supervisor não configurado.'];
+        }
+
+        // Prefere o wa_id real já recebido pela Meta (resolve 9º dígito BR) e checa se janela 24h está aberta
+        $suffix8 = substr($supervisorDigits, -8);
+        $lastInboundSupervisor = DB::table('whatsapp_messages')
+            ->where('account_sid', 'meta_cloud')
+            ->where('direction', 'inbound')
+            ->whereNotNull('wa_id')
+            ->where('wa_id', 'like', "%{$suffix8}")
+            ->orderByDesc('id')
+            ->first(['wa_id', 'created_at']);
+
+        $targetTo = !empty($lastInboundSupervisor?->wa_id)
+            ? preg_replace('/\D+/', '', (string) $lastInboundSupervisor->wa_id)
+            : $supervisorDigits;
+
+        $windowOpen = $lastInboundSupervisor
+            && !empty($lastInboundSupervisor->created_at)
+            && now()->diffInHours(\Carbon\Carbon::parse($lastInboundSupervisor->created_at), true) < 23;
+
+        $liveLabel = $liveId ? "Live #{$liveId}" : 'Atendimento WhatsApp';
+        $chatUrl = 'https://minhamania.net/admin/chat';
+
+        // 1) Se janela 24h do supervisor está aberta -> envia mensagem interativa GRÁTIS com botão direto pro chat!
+        if ($windowOpen) {
+            $body = "A cliente *{$clientName}* {$reason}" . ($liveId ? " (*Live #{$liveId}*)" : '') . "."
+                . ($clientPhone !== '' ? "\n📱 WhatsApp: {$clientPhone}" : '')
+                . "\n\nToque abaixo para abrir o chat e responder:";
+
+            $res = $this->cloud->sendCtaUrlButton(
+                $targetTo,
+                $body,
+                'Abrir Chat Agora',
+                $chatUrl,
+                '🚨 Falar com Equipe',
+                'Supervisão Severino • Minha Mania'
+            );
+
+            if (!empty($res['success'])) {
+                Log::info('SeverinoMetaSupervisor: alerta WhatsApp (janela 24h grátis) enviado.', [
+                    'to'             => $targetTo,
+                    'message_id'     => $res['message_id'] ?? null,
+                    'client_user_id' => $clientUserId,
+                    'client_name'    => $clientName,
+                    'live_id'        => $liveId,
+                ]);
+                return array_merge($res, ['mode' => 'free_24h_window']);
+            }
+
+            // Se falhou por janela expirada (131047), cai para o template abaixo
+            Log::warning('SeverinoMetaSupervisor: envio livre falhou, tentando template oficial.', [
+                'error' => $res['error'] ?? null,
+            ]);
+        }
+
+        // 2) Fora da janela de 24h (ou fallback) -> Template oficial UTILITY `alerta_atendimento_equipe`
+        $alertTemplate = (string) config('services.whatsapp_cloud.alert_template', 'alerta_atendimento_equipe');
+        $tplRes = $this->cloud->sendTemplate(
+            $targetTo,
+            $alertTemplate,
+            [$clientName, $liveLabel],
+            'pt_BR'
+        );
+
+        Log::info('SeverinoMetaSupervisor: alerta WhatsApp via template oficial.', [
+            'success'        => !empty($tplRes['success']),
+            'to'             => $targetTo,
+            'template'       => $alertTemplate,
+            'message_id'     => $tplRes['message_id'] ?? null,
+            'error'          => $tplRes['error'] ?? null,
+            'client_user_id' => $clientUserId,
+        ]);
+
+        return array_merge($tplRes, ['mode' => 'utility_template']);
+    }
+
+    /**
+     * Dispara uma ligação de voz real (Twilio Voice) para o telefone do supervisor (mantido como opção).
      */
     public function callAdminForTeamSupport(
         int $clientUserId,
@@ -262,9 +369,9 @@ class SeverinoMetaSupervisorService
             Log::error('SeverinoMetaSupervisor: erro ao gravar resposta de comprovante: ' . $e->getMessage());
         }
 
-        // Se o comprovante parece ter sido pago para OUTRO destinatário, liga para o supervisor conferir!
+        // Se o comprovante parece ter sido pago para OUTRO destinatário, alerta o supervisor no WhatsApp!
         if (isset($data['recipient_matches_store']) && $data['recipient_matches_store'] === false) {
-            $this->callAdminForTeamSupport($userId, $liveId, 'enviou um comprovante com destinatário diferente');
+            $this->alertAdminViaWhatsapp($userId, $liveId, 'enviou um comprovante com destinatário diferente');
         }
 
         return [
