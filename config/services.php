@@ -39,6 +39,7 @@ return [
 		'account_sid'    => env('TWILIO_ACCOUNT_SID'),
 		'auth_token'     => env('TWILIO_AUTH_TOKEN'),
 		'whatsapp_from'  => env('TWILIO_WHATSAPP_FROM'),
+		'voice_from'     => env('TWILIO_VOICE_FROM'),
 		'webhook_token'  => env('TWILIO_WEBHOOK_TOKEN'),
 		'order_template' => env('TWILIO_WHATSAPP_ORDER_TEMPLATE_SID'),
 		'initial_template' => env('TWILIO_WHATSAPP_TEMPLATE_INICIAL_SID'),
@@ -54,6 +55,7 @@ return [
         'app_secret'       => env('META_WA_APP_SECRET'),
         'closing_template' => env('META_WA_CLOSING_TEMPLATE', 'fechamento_live_resumo'),
         'closing_lang'     => env('META_WA_CLOSING_LANG', 'pt_BR'),
+        'supervisor_phone' => env('META_WA_SUPERVISOR_PHONE', '+5548984136870'),
     ],
 	
 	'gemini' => [

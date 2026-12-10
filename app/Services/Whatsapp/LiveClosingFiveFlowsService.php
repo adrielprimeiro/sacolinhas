@@ -4,6 +4,7 @@ namespace App\Services\Whatsapp;
 
 use App\Http\Controllers\LiveController;
 use App\Http\Controllers\PortalClienteController;
+use App\Jobs\AlertAdminTeamSupportJob;
 use App\Models\User;
 use App\Services\MelhorEnvioService;
 use App\Services\ShippingCalculatorService;
@@ -339,6 +340,11 @@ class LiveClosingFiveFlowsService
 
         if ($replySpec === null) {
             return ['success' => false, 'handled' => false];
+        }
+
+        if ($action === 'falar_equipe') {
+            AlertAdminTeamSupportJob::dispatch($userId, $liveId, 'clicou em Falar com Equipe')
+                ->onQueue('whatsapp');
         }
 
         return $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, $action);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\ProcessMetaReceiptJob;
 use App\Models\User;
 use App\Services\Whatsapp\LiveClosingFiveFlowsService;
 use App\Services\Whatsapp\MetaWhatsappCloudService;
@@ -131,6 +132,7 @@ class MetaWhatsappWebhookController extends Controller
         $buttonPayload = null;
         $mediaUrl = null;
         $mediaMime = null;
+        $mediaPath = null;
 
         if ($type === 'text') {
             $body = trim((string) ($msg['text']['body'] ?? ''));
@@ -154,6 +156,7 @@ class MetaWhatsappWebhookController extends Controller
                 if ($downloaded) {
                     $mediaUrl = $downloaded['url'];
                     $mediaMime = $downloaded['mime'];
+                    $mediaPath = $downloaded['path'] ?? null;
                 }
             }
         } else {
@@ -212,6 +215,20 @@ class MetaWhatsappWebhookController extends Controller
             } elseif (preg_match('/^(?:cep\s*:?\s*)?(\d{5})[\s-]?(\d{3})$/i', trim($body), $cepMatch)) {
                 $cep8 = $cepMatch[1] . $cepMatch[2];
                 $flows->handleCepMessage($user->id, $liveId, $fromWaId, $cep8);
+            }
+        } elseif (in_array($type, ['image', 'document'], true) && $mediaPath) {
+            $mimeLower = strtolower((string) $mediaMime);
+            $isImageOrPdf = str_starts_with($mimeLower, 'image/') || str_contains($mimeLower, 'pdf');
+            if ($isImageOrPdf) {
+                ProcessMetaReceiptJob::dispatch(
+                    $user->id,
+                    $liveId,
+                    $fromWaId,
+                    $mediaPath,
+                    (string) $mediaMime,
+                    $body !== "[{$type}]" ? $body : null,
+                    $wamid !== '' ? $wamid : null
+                )->onQueue('whatsapp');
             }
         }
     }
