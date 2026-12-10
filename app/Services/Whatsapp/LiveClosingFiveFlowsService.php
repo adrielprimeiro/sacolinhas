@@ -293,8 +293,10 @@ class LiveClosingFiveFlowsService
             ],
 
             'confirmar_clube' => [
-                'body' => "Tudo certinho, *{$primeiroNome}*! 👑 Suas peças já foram somadas à sua sacolinha do *Clube Mania*.\n\n"
-                    . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui ou tocar no botão abaixo:",
+                'body' => "Tudo certinho, *{$primeiroNome}*! 👑\n"
+                    . "Suas peças já foram adicionadas à sua sacolinha do *Clube Mania*.\n\n"
+                    . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui!\n\n"
+                    . "Para acompanhar suas compras toque no botão abaixo:",
                 'cta_text' => 'Portal do Clube',
                 'footer' => 'Clube Mania • Acesso sem senha',
             ],
@@ -663,15 +665,17 @@ class LiveClosingFiveFlowsService
             // OPÇÃO 4 — Membro do Clube Mania
             'clube' => [
                 'header' => "👑 Clube Mania — Resumo da Live #{$liveId}",
-                'body' => "Oi *{$primeiroNome}*! Acima está o PDF das suas peças de hoje ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                'body' => "Oi *{$primeiroNome}*!\n"
+                    . "Como membro do *Clube Mania*, seus itens já entram direto na sacolinha sem trava! ✨\n\n"
                     . "*Sua sacolinha do Clube:*\n"
                     . "• Aberta em: *{$aberturaFmt}*\n"
                     . "• Total na sacolinha: *{$qtdSacolaTotal} peça(s)* — *R$ {$valSacolaTotalFmt}*\n"
-                    . $saldoLinha . "\n"
-                    . "Como membro do *Clube Mania*, seus itens já entram direto na sacolinha sem trava! ✨\n"
-                    . "📲 Seu portal do Clube (sem senha):\n{$portalLink}",
+                    . ($saldoCliente > 0
+                        ? "💰 *Saldo carteira:* R$ {$saldoFmt}\n"
+                        : ($saldoCliente < 0 ? "⚠️ *Saldo carteira:* - R$ {$saldoFmt}\n" : ''))
+                    . "\n📲 Seu portal do Clube (sem senha):\n{$portalLink}",
                 'buttons' => [
-                    ['id' => "confirmar_clube:{$liveId}", 'title' => 'Somar na Sacolinha'],
+                    ['id' => "confirmar_clube:{$liveId}", 'title' => 'Adicionar na Sacola'],
                     ['id' => "quero_envio:{$liveId}",     'title' => 'Pedir Envio Agora'],
                     ['id' => "falar_equipe:{$liveId}",    'title' => 'Ajustar Pedido'],
                 ],
