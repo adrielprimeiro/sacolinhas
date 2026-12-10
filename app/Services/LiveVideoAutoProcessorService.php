@@ -89,6 +89,111 @@ class LiveVideoAutoProcessorService
     }
 
     /**
+     * Executa yt-dlp lendo o progresso em tempo real (--newline) e atualizando o cache do painel
+     * sem travar a barra em 12% durante downloads longos do YouTube.
+     */
+    protected function runYtDlpWithProgress(string $cmd, Live $live, string $sourceLabel, ?callable $progressCallback = null): array
+    {
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+
+        $proc = @proc_open($cmd, $descriptors, $pipes);
+        if (!is_resource($proc)) {
+            return ['code' => 1, 'output' => ['Falha ao iniciar processo yt-dlp via proc_open.']];
+        }
+
+        fclose($pipes[0]);
+        $outputTail = [];
+        $lastCacheAt = 0.0;
+        $lastLogAt = 0.0;
+        $phaseLabel = 'vídeo';
+
+        while (($line = fgets($pipes[1])) !== false) {
+            $trimmed = trim($line);
+            if ($trimmed === '') {
+                continue;
+            }
+
+            $outputTail[] = $trimmed;
+            if (count($outputTail) > 50) {
+                array_shift($outputTail);
+            }
+
+            $now = microtime(true);
+
+            // Detecta troca para download de áudio ou merge final
+            if (stripos($trimmed, '[Merger]') !== false || stripos($trimmed, 'Merging formats') !== false) {
+                $this->updateStatus($live, 19, "Unindo vídeo e áudio do {$sourceLabel} em MP4 (Passo 1)...", 'processing', $progressCallback);
+                $lastCacheAt = $now;
+                continue;
+            }
+
+            if (stripos($trimmed, '.f140.') !== false || stripos($trimmed, '.m4a') !== false) {
+                $phaseLabel = 'áudio';
+            } elseif (stripos($trimmed, '.mp4') !== false) {
+                $phaseLabel = 'vídeo';
+            }
+
+            // Exemplo yt-dlp: [download]  76.4% of ~  1.70GiB at  4.12MiB/s ETA 01:45 (frag 1243/1625)
+            if (str_starts_with($trimmed, '[download]') && preg_match('/(\d+(?:\.\d+)?)%/', $trimmed, $mPct)) {
+                if (($now - $lastCacheAt) < 2.5) {
+                    continue;
+                }
+                $lastCacheAt = $now;
+
+                $dlPct = min(100.0, max(0.0, (float) $mPct[1]));
+                $barPct = $phaseLabel === 'áudio'
+                    ? (int) round(17 + ($dlPct / 100.0) * 2) // 17%..19%
+                    : (int) round(12 + ($dlPct / 100.0) * 5); // 12%..17%
+
+                $details = [];
+                if (preg_match('/at\s+([0-9.]+\s*[KMG]i?B\/s)/i', $trimmed, $mSpd)) {
+                    $details[] = trim($mSpd[1]);
+                }
+                if (preg_match('/ETA\s+([0-9:]+)/i', $trimmed, $mEta)) {
+                    $details[] = 'falta ' . $mEta[1];
+                }
+                if (preg_match('/\(frag\s+(\d+\/\d+)\)/i', $trimmed, $mFrag)) {
+                    $details[] = 'frag ' . $mFrag[1];
+                }
+
+                $suffix = !empty($details) ? ' (' . implode(' • ', $details) . ')' : '';
+                $msg = sprintf("Baixando %s do %s: %.0f%%%s (Passo 1)...", $phaseLabel, $sourceLabel, $dlPct, $suffix);
+
+                Cache::put("live_transcription_status_{$live->id}", [
+                    'status' => 'processing',
+                    'progress' => $barPct,
+                    'message' => $msg,
+                    'updated_at' => now()->toIso8601String(),
+                ], 3600);
+
+                if ($progressCallback) {
+                    $progressCallback($barPct, $msg);
+                }
+
+                if (($now - $lastLogAt) >= 30.0) {
+                    $lastLogAt = $now;
+                    Log::info("[AutoProcessor][Live #{$live->id}][{$barPct}%] {$msg}");
+                }
+            }
+        }
+
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($proc);
+
+        if (!empty($stderr)) {
+            $outputTail[] = trim($stderr);
+        }
+
+        return ['code' => $exitCode, 'output' => $outputTail];
+    }
+
+    /**
      * Executa comandos de console em paralelo com pool de processos controlados
      */
     protected function runParallelCommands(array $commands, int $concurrency = 2, ?callable $onProgress = null): array
@@ -296,7 +401,7 @@ class LiveVideoAutoProcessorService
                     : 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best';
 
                 $dlCmd = sprintf(
-                    'yt-dlp --user-agent %s --referer %s --retries 5 --fragment-retries 5 --retry-sleep exp=2:10 -f %s --merge-output-format mp4 --no-warnings --no-playlist -o %s %s 2>&1',
+                    'yt-dlp --user-agent %s --referer %s --concurrent-fragments 6 --retries 5 --fragment-retries 5 --retry-sleep exp=2:10 -f %s --merge-output-format mp4 --no-warnings --no-playlist --newline --progress -o %s %s 2>&1',
                     escapeshellarg($userAgent),
                     escapeshellarg($referer),
                     escapeshellarg($formatSpec),
@@ -307,9 +412,9 @@ class LiveVideoAutoProcessorService
                 $dlOutput = [];
                 $dlCode = 0;
                 for ($attempt = 1; $attempt <= 3; $attempt++) {
-                    $dlOutput = [];
-                    $dlCode = 0;
-                    exec($dlCmd, $dlOutput, $dlCode);
+                    $dlRes = $this->runYtDlpWithProgress($dlCmd, $live, $sourceLabel, $progressCallback);
+                    $dlOutput = $dlRes['output'];
+                    $dlCode = $dlRes['code'];
 
                     if ($dlCode === 0 && file_exists($destPath) && filesize($destPath) > 100000) {
                         break;
@@ -325,13 +430,15 @@ class LiveVideoAutoProcessorService
 
                 if (!file_exists($destPath) || filesize($destPath) < 100000) {
                     $dlFallback = sprintf(
-                        'yt-dlp --user-agent %s --referer %s --retries 3 --merge-output-format mp4 --no-warnings --no-playlist -o %s %s 2>&1',
+                        'yt-dlp --user-agent %s --referer %s --concurrent-fragments 6 --retries 3 --merge-output-format mp4 --no-warnings --no-playlist --newline --progress -o %s %s 2>&1',
                         escapeshellarg($userAgent),
                         escapeshellarg($referer),
                         $escapedDest,
                         $escapedUrl
                     );
-                    exec($dlFallback, $dlOutput, $dlCode);
+                    $fbRes = $this->runYtDlpWithProgress($dlFallback, $live, $sourceLabel, $progressCallback);
+                    $dlOutput = $fbRes['output'];
+                    $dlCode = $fbRes['code'];
                 }
             }
 

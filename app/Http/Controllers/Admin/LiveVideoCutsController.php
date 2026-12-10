@@ -710,7 +710,7 @@ class LiveVideoCutsController extends Controller
                         // Dispara em background via nohup escrevendo marcador __YTDLP_DONE__ somente após merge 100% concluído
                         $cmd = sprintf(
                             'nohup sh -c %s > %s 2>&1 &',
-                            escapeshellarg("yt-dlp -f \"{$formatSpec}\" --merge-output-format mp4 --retries 5 --fragment-retries 5 --no-warnings --no-playlist --newline -o {$escapedDest} {$escapedUrl} && echo \"__YTDLP_DONE__\""),
+                            escapeshellarg("yt-dlp -f \"{$formatSpec}\" --concurrent-fragments 6 --merge-output-format mp4 --retries 5 --fragment-retries 5 --no-warnings --no-playlist --newline -o {$escapedDest} {$escapedUrl} && echo \"__YTDLP_DONE__\""),
                             $escapedLog
                         );
                         exec($cmd);
