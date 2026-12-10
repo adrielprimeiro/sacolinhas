@@ -283,13 +283,13 @@ class LiveClosingFiveFlowsService
         }
 
         $replySpec = match ($action) {
-            'guardar_sacolinha' => [
-                'body' => "Perfeito, *{$primeiroNome}*! 🛍️ Suas peças estão reservadas na sua sacolinha (você pode juntar por até 30 dias).\n\n"
-                    . "Para confirmar o pagamento:\n"
-                    . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
-                    . "• *Cartão de crédito:* me avisa aqui ou toque no botão abaixo para pagar direto no seu portal (entra sem senha).",
-                'cta_text' => 'Abrir meu Portal',
-                'footer' => 'Acesso direto sem senha • Minha Mania',
+            'guardar_sacolinha' => $this->buildKeepBagReply($user, $primeiroNome, $liveId, $portalLink),
+
+            'quitar_sacolinha' => [
+                'body' => "Perfeito, *{$primeiroNome}*! ✅\n\n"
+                    . "Assim que você enviar o comprovante do *PIX* (`{$pix}`) ou pedir o link do cartão aqui, nossa equipe já deixa seus itens separadinhos na sua sacolinha! 🛍️",
+                'cta_text' => null,
+                'footer' => null,
             ],
 
             'confirmar_clube' => [
@@ -301,7 +301,7 @@ class LiveClosingFiveFlowsService
                 'footer' => 'Clube Mania • Acesso sem senha',
             ],
 
-            'quero_envio' => $this->buildShippingQuoteReply($user, $primeiroNome, $liveId),
+            'quero_envio' => $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, null, $portalLink),
 
             'confirmar_envio_final' => [
                 'body' => "Perfeito, *{$primeiroNome}*! ✅\n\n"
@@ -367,7 +367,7 @@ class LiveClosingFiveFlowsService
 
         $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
         $portalLink = $this->makeShortPortalLink($userId);
-        $replySpec = $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, $cep8);
+        $replySpec = $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, $cep8, $portalLink);
 
         $res = $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, 'cep_quote');
 
@@ -416,11 +416,104 @@ class LiveClosingFiveFlowsService
     }
 
     /**
+     * Monta a resposta de "Manter/Guardar Sacolinha" com prazo real de 30 dias,
+     * resumo financeiro da sacolinha aberta (com saldo da carteira) e botões Quitar / Falar com Equipe.
+     */
+    protected function buildKeepBagReply(?User $user, string $primeiroNome, ?int $liveId, string $portalLink): array
+    {
+        $pix = self::PIX_KEY_MATRIZ;
+        $liveSuffix = $liveId ? (string) $liveId : '0';
+
+        $sacolaRows = collect();
+        if ($user) {
+            $sacolaRows = DB::table('sacolinhas')
+                ->where('user_id', $user->id)
+                ->where('status', '!=', 'pedido')
+                ->get(['add_at', 'quantity', 'price']);
+
+            if ($sacolaRows->isEmpty() && $liveId) {
+                $sacolaRows = DB::table('sacolinhas')
+                    ->where('user_id', $user->id)
+                    ->where('live_id', $liveId)
+                    ->get(['add_at', 'quantity', 'price']);
+            }
+        }
+
+        $valorSacolinha = 0.0;
+        $oldestAddAt = null;
+        foreach ($sacolaRows as $row) {
+            $valorSacolinha += max(1, (int) ($row->quantity ?? 1)) * (float) ($row->price ?? 0);
+            if (!empty($row->add_at)) {
+                $dt = Carbon::parse($row->add_at);
+                if ($oldestAddAt === null || $dt->lt($oldestAddAt)) {
+                    $oldestAddAt = $dt;
+                }
+            }
+        }
+
+        $abertura = $oldestAddAt ?: now();
+        $vencimento = $abertura->copy()->addDays(30);
+        $vencimentoFmt = $vencimento->format('d/m');
+        $diasRestantes = (int) now()->startOfDay()->diffInDays($vencimento->copy()->startOfDay(), false);
+
+        if ($diasRestantes > 1) {
+            $prazoTxt = "até o dia *{$vencimentoFmt}* (vence em {$diasRestantes} dias)";
+        } elseif ($diasRestantes === 1) {
+            $prazoTxt = "até o dia *{$vencimentoFmt}* (vence amanhã)";
+        } elseif ($diasRestantes === 0) {
+            $prazoTxt = "até hoje (*{$vencimentoFmt}*)";
+        } else {
+            $prazoTxt = "*(prazo de 30 dias venceu em {$vencimentoFmt})*";
+        }
+
+        $saldoCliente = $user ? (float) (DB::table('conta_corrente')
+            ->where('user_id', $user->id)
+            ->orderByDesc('data_movimentacao')
+            ->orderByDesc('id')
+            ->value('saldo_atual') ?? 0) : 0.0;
+
+        $resumoLinhas = [
+            'Valor da Sacolinha: R$ ' . number_format($valorSacolinha, 2, ',', '.'),
+        ];
+
+        if ($saldoCliente < -0.009) {
+            $debitoAnterior = round(abs($saldoCliente), 2);
+            $valorTotal = round($valorSacolinha + $debitoAnterior, 2);
+            $resumoLinhas[] = 'Saldo Pendente Anterior: R$ ' . number_format($debitoAnterior, 2, ',', '.');
+            $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
+        } elseif ($saldoCliente > 0.009) {
+            $creditoAplicado = round(min($valorSacolinha, $saldoCliente), 2);
+            $valorTotal = round(max(0.0, $valorSacolinha - $creditoAplicado), 2);
+            $resumoLinhas[] = 'Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
+            $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
+        } else {
+            $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorSacolinha, 2, ',', '.') . '*';
+        }
+
+        $body = "Perfeito, *{$primeiroNome}*! 🛍️\n"
+            . "Para manter suas peças reservadas na sacolinha {$prazoTxt}:\n\n"
+            . implode("\n", $resumoLinhas) . "\n\n"
+            . "Para confirmar o pagamento:\n"
+            . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
+            . "• *Cartão de crédito:* me avisa aqui ou\n"
+            . "• *Acesse:* {$portalLink}";
+
+        return [
+            'body'    => $body,
+            'buttons' => [
+                ['id' => "quitar_sacolinha:{$liveSuffix}", 'title' => 'Quitar'],
+                ['id' => "falar_equipe:{$liveSuffix}",     'title' => 'Falar com Equipe'],
+            ],
+            'footer'  => 'Acesso direto sem senha • Minha Mania',
+        ];
+    }
+
+    /**
      * Calcula o frete (Jadlog .Package) sobre TODA a sacolinha aberta da cliente via
      * ShippingCalculatorService (modelo histórico) + MelhorEnvioService, somando o total da sacolinha
      * (considerando crédito/débito em conta corrente) para responder na hora.
      */
-    protected function buildShippingQuoteReply(?User $user, string $primeiroNome, ?int $liveId, ?string $cepOverride = null): array
+    protected function buildShippingQuoteReply(?User $user, string $primeiroNome, ?int $liveId, ?string $cepOverride = null, ?string $portalLink = null): array
     {
         $pix = self::PIX_KEY_MATRIZ;
 
@@ -558,13 +651,15 @@ class LiveClosingFiveFlowsService
 
             $freteFmt = number_format($valorFrete, 2, ',', '.');
             $liveSuffix = $liveId ? (string) $liveId : '0';
+            $linkSite = $portalLink ?: $this->makeShortPortalLink($user->id);
 
             $body = "Ótimo, *{$primeiroNome}*!\n"
                 . "📦 Já calculei o valor do frete para o CEP *{$cepFmt}*: *R$ {$freteFmt}*\n\n"
                 . implode("\n", $resumoLinhas) . "\n\n"
-                . "Pagamento:\n"
-                . "• Pelo *PIX* (`{$pix}` e mandar o comprovante aqui)\n"
-                . "• Pedir o link do cartão";
+                . "Para confirmar o pagamento:\n"
+                . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
+                . "• *Cartão de crédito:* me avisa aqui ou\n"
+                . "• *Acesse:* {$linkSite}";
 
             return [
                 'body'    => $body,
@@ -572,7 +667,7 @@ class LiveClosingFiveFlowsService
                     ['id' => "confirmar_envio_final:{$liveSuffix}", 'title' => 'Quitar e Enviar'],
                     ['id' => "falar_equipe:{$liveSuffix}",          'title' => 'Falar com Equipe'],
                 ],
-                'footer'  => null,
+                'footer'  => 'Acesso direto sem senha • Minha Mania',
             ];
         } catch (\Throwable $e) {
             Log::warning('buildShippingQuoteReply fallback: ' . $e->getMessage(), [
@@ -647,12 +742,16 @@ class LiveClosingFiveFlowsService
             // OPÇÃO 3 — Cliente Recorrente com sacolinha aberta
             'regular' => [
                 'header' => "🛍️ Resumo da sua Sacolinha, {$primeiroNome}",
-                'body' => "Acima está o PDF da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                'body' => "Acima está o PDF da *Live #{$liveId}*\n"
+                    . "{$pecasTxt} — *R$ {$valLiveFmt}*\n\n"
                     . "*Sua sacolinha atualizada:*\n"
                     . "• Aberta em: *{$aberturaFmt}*\n"
                     . "• Total acumulado: *{$qtdSacolaTotal} peça(s)* — *R$ {$valSacolaTotalFmt}*\n"
                     . $saldoLinha . "\n"
-                    . "• *PIX:* {$pix} | *Cartão:* peça o link ou acesse:\n{$portalLink}\n\n"
+                    . "Pagamento:\n"
+                    . "• *PIX:* {$pix}\n"
+                    . "• *Cartão:* peça o link ou\n"
+                    . "• *Acesse:* {$portalLink}\n\n"
                     . "Quer continuar juntando na sacolinha ou já fechar o envio?",
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Manter Sacolinha'],
