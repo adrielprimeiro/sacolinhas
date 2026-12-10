@@ -486,8 +486,6 @@ class LiveClosingFiveFlowsService
             $valorTotal = round(max(0.0, $valorSacolinha - $creditoAplicado), 2);
             $resumoLinhas[] = 'Saldo na Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
             $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
-        } else {
-            $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorSacolinha, 2, ',', '.') . '*';
         }
 
         $body = "Perfeito, *{$primeiroNome}*! 🛍️\n"
@@ -654,7 +652,8 @@ class LiveClosingFiveFlowsService
             $linkSite = $portalLink ?: $this->makeShortPortalLink($user->id);
 
             $body = "Ótimo, *{$primeiroNome}*!\n"
-                . "📦 Já calculei o valor do frete para o CEP *{$cepFmt}*: *R$ {$freteFmt}*\n\n"
+                . "📦 Já calculei o valor do frete.\n"
+                . "Para o CEP *{$cepFmt}*: *R$ {$freteFmt}*\n\n"
                 . implode("\n", $resumoLinhas) . "\n\n"
                 . "Para confirmar o pagamento:\n"
                 . "• *PIX:* {$pix} (envie o comprovante aqui mesmo!)\n"
@@ -706,17 +705,19 @@ class LiveClosingFiveFlowsService
             // OPÇÃO 1 — Primeira Compra
             'first_purchase' => [
                 'header' => "🎉 Bem-vinda à Minha Mania, {$primeiroNome}!",
-                'body' => "Acima está o PDF com seu pedido da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
+                'body' => "Acima está o PDF com seu pedido da *Live #{$liveId}*\n"
+                    . "{$pecasTxt} — *R$ {$valLiveFmt}*\n\n"
                     . "Como é sua *primeira compra*, funciona assim:\n"
-                    . "• Você pode *guardar na sacolinha* e juntar peças por até *30 dias* para economizar no frete, ou *pedir envio agora*.\n"
+                    . "• Você pode *guardar na sacolinha* e juntar peças por até *30 dias* para economizar no frete, ou *pedir envio agora*.\n\n"
+                    . "Pagamento:\n"
                     . "• *PIX:* {$pix}\n"
-                    . "• *Cartão de crédito:* toque em *Pagar / Envio* ou peça o link aqui.\n\n"
+                    . "• *Cartão de crédito:* me pede aqui que te envio o link\n\n"
                     . "📲 Prefere ver fotos, simular frete ou pagar no cartão sozinha? Acesse (sem senha):\n{$portalLink}\n\n"
                     . "Como prefere seguir?",
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Guardar Sacolinha'],
-                    ['id' => "quero_envio:{$liveId}",       'title' => 'Envio / Cartão'],
-                    ['id' => "falar_equipe:{$liveId}",      'title' => 'Ajustar / Dúvida'],
+                    ['id' => "quero_envio:{$liveId}",       'title' => 'Envio imediato'],
+                    ['id' => "falar_equipe:{$liveId}",      'title' => 'Falar com Equipe'],
                 ],
                 'footer' => 'Sem retorno em 24h as peças voltam ao estoque',
             ],
