@@ -484,7 +484,7 @@ class LiveClosingFiveFlowsService
         } elseif ($saldoCliente > 0.009) {
             $creditoAplicado = round(min($valorSacolinha, $saldoCliente), 2);
             $valorTotal = round(max(0.0, $valorSacolinha - $creditoAplicado), 2);
-            $resumoLinhas[] = 'Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
+            $resumoLinhas[] = 'Saldo na Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
             $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
         } else {
             $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorSacolinha, 2, ',', '.') . '*';
@@ -494,7 +494,7 @@ class LiveClosingFiveFlowsService
             . "Para manter suas peças reservadas na sacolinha {$prazoTxt}:\n\n"
             . implode("\n", $resumoLinhas) . "\n\n"
             . "Para confirmar o pagamento:\n"
-            . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
+            . "• *PIX:* {$pix} (envie o comprovante aqui mesmo!)\n"
             . "• *Cartão de crédito:* me avisa aqui ou\n"
             . "• *Acesse:* {$portalLink}";
 
@@ -642,7 +642,7 @@ class LiveClosingFiveFlowsService
                 $creditoAplicado = round(min($totalBruto, $saldoCliente), 2);
                 $valorTotal = round(max(0.0, $totalBruto - $creditoAplicado), 2);
                 $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
-                $resumoLinhas[] = 'Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
+                $resumoLinhas[] = 'Saldo da Carteira: - R$ ' . number_format($creditoAplicado, 2, ',', '.');
                 $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
             } else {
                 $resumoLinhas[] = 'Valor do Frete: R$ ' . number_format($valorFrete, 2, ',', '.');
@@ -657,7 +657,7 @@ class LiveClosingFiveFlowsService
                 . "📦 Já calculei o valor do frete para o CEP *{$cepFmt}*: *R$ {$freteFmt}*\n\n"
                 . implode("\n", $resumoLinhas) . "\n\n"
                 . "Para confirmar o pagamento:\n"
-                . "• *PIX:* `{$pix}` (envie o comprovante aqui mesmo!)\n"
+                . "• *PIX:* {$pix} (envie o comprovante aqui mesmo!)\n"
                 . "• *Cartão de crédito:* me avisa aqui ou\n"
                 . "• *Acesse:* {$linkSite}";
 
@@ -724,13 +724,13 @@ class LiveClosingFiveFlowsService
             // OPÇÃO 2 — Cliente Recorrente sem sacolinha aberta
             'no_bag' => [
                 'header' => "✨ Que bom te ver de novo, {$primeiroNome}!",
-                'body' => "Acima está o PDF da *Live #{$liveId}* ({$pecasTxt} — *R$ {$valLiveFmt}*).\n"
-                    . $saldoLinha . "\n"
+                'body' => "Acima está o PDF da *Live #{$liveId}*\n"
+                    . "{$pecasTxt} — *R$ {$valLiveFmt}*\n\n"
                     . "Agora é hora de escolher:\n"
                     . "• *PIX:* {$pix}\n"
                     . "• *Cartão de crédito:* me pede aqui que te envio o link\n"
                     . "• *Sacolinha:* você pode abrir uma nova e juntar peças por até *30 dias*.\n\n"
-                    . "📲 Atalho pro seu portal (cartão/frete sem senha):\n{$portalLink}",
+                    . "📲 Atalho pro seu portal (sem senha):\n{$portalLink}",
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Abrir Sacolinha'],
                     ['id' => "quero_envio:{$liveId}",       'title' => 'Cotar Frete/Envio'],
