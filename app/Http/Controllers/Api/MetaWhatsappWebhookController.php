@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\ProcessMetaReceiptJob;
 use App\Models\User;
 use App\Services\Whatsapp\LiveClosingFiveFlowsService;
+use App\Services\Whatsapp\LiveClosingFollowupService;
 use App\Services\Whatsapp\MetaWhatsappCloudService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -198,10 +199,15 @@ class MetaWhatsappWebhookController extends Controller
             return;
         }
 
+        // Atualiza relógio real da janela de 24h da Meta para a régua pós-live
+        app(LiveClosingFollowupService::class)->recordInboundActivity($user->id, $liveId);
+
         // Roteamento automático de Etapa 1 -> Etapa 2 (Template Quick Reply) e Etapa 2 -> Etapa 3 (Botões Interativos)
         if ($type === 'button') {
             $lowerBtn = mb_strtolower($buttonText . ' ' . $buttonPayload);
-            if (str_contains($lowerBtn, 'resumo') || str_contains($lowerBtn, 'confirm') || str_contains($lowerBtn, 'revisar')) {
+            if (str_contains($lowerBtn, 'não vou ficar') || str_contains($lowerBtn, 'nao vou ficar')) {
+                $flows->handleInteractiveButtonTap($user->id, $liveId, $fromWaId, 'nao_vou_ficar:' . ($liveId ?: 0));
+            } elseif (str_contains($lowerBtn, 'resumo') || str_contains($lowerBtn, 'confirm') || str_contains($lowerBtn, 'revisar')) {
                 if ($liveId) {
                     $flows->sendStage2Flow($user->id, $liveId, $fromWaId);
                 }
@@ -220,6 +226,13 @@ class MetaWhatsappWebhookController extends Controller
             $mimeLower = strtolower((string) $mediaMime);
             $isImageOrPdf = str_starts_with($mimeLower, 'image/') || str_contains($mimeLower, 'pdf');
             if ($isImageOrPdf) {
+                // Trava imediata anti-falso-devedor: enviou imagem/PDF após a live -> pausa régua de cobrança
+                app(LiveClosingFollowupService::class)->markPaused(
+                    $user->id,
+                    $liveId,
+                    'receipt_sent',
+                    'Cliente enviou imagem/PDF no WhatsApp após a live'
+                );
                 ProcessMetaReceiptJob::dispatch(
                     $user->id,
                     $liveId,

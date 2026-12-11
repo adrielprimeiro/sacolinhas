@@ -103,6 +103,7 @@ class LiveController extends Controller
             Cache::forget('live_capture_paused');
             Cache::forget('instagram_capture_stopped');
             Cache::forget('tiktok_capture_stopped');
+            Cache::forget('youtube_capture_stopped');
             Cache::put('insta_capture_active', true, 86400);
             Cache::put('tiktok_capture_active', true, 86400);
 
@@ -1519,6 +1520,46 @@ class LiveController extends Controller
 			->distinct()
 			->count('user_id');
 
+		$followupStats = [
+			'enabled'        => (bool) config('services.whatsapp_cloud.followup_24h_enabled', true),
+			'active'         => 0,
+			'reminders_sent' => 0,
+			'protected'      => 0,
+			'declined'       => 0,
+			'expired'        => 0,
+			'declined_names' => [],
+			'expired_names'  => [],
+		];
+
+		if (\Illuminate\Support\Facades\Schema::hasTable('live_closing_followups')) {
+			$fRows = DB::table('live_closing_followups as f')
+				->leftJoin('users as u', 'u.id', '=', 'f.user_id')
+				->where('f.live_id', $liveId)
+				->select('f.status', 'f.unopened_reminder_sent_at', 'f.touch1_sent_at', 'f.touch2_sent_at', 'u.name')
+				->get();
+
+			foreach ($fRows as $fr) {
+				if (!empty($fr->unopened_reminder_sent_at) || !empty($fr->touch1_sent_at) || !empty($fr->touch2_sent_at)) {
+					$followupStats['reminders_sent']++;
+				}
+				if ($fr->status === 'active') {
+					$followupStats['active']++;
+				} elseif ($fr->status === 'declined') {
+					$followupStats['declined']++;
+					if (!empty($fr->name)) {
+						$followupStats['declined_names'][] = $fr->name;
+					}
+				} elseif ($fr->status === 'expired') {
+					$followupStats['expired']++;
+					if (!empty($fr->name)) {
+						$followupStats['expired_names'][] = $fr->name;
+					}
+				} else {
+					$followupStats['protected']++;
+				}
+			}
+		}
+
 		return response()->json([
 			'success'          => true,
 			'configured'       => app(MetaWhatsappCloudService::class)->isConfigured(),
@@ -1530,6 +1571,7 @@ class LiveController extends Controller
 			'stage1_failed'    => $failed,
 			'stage2_clicked'   => $stage2Clicked,
 			'stage3_buttons'   => $stage3Buttons,
+			'followup_24h'     => $followupStats,
 		]);
 	}
 }

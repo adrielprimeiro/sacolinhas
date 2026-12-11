@@ -149,6 +149,14 @@
                         <i class="fas fa-sync-alt"></i> Atualizar
                     </button>
                 </div>
+                <div id="meta-followup-bar" class="flex flex-wrap items-center gap-2 pt-2 text-[11px] font-bold" style="border-top:1px dashed #a7f3d0;">
+                    <span class="px-2 py-0.5 rounded" style="background-color:#065f46; color:#ffffff;">⏰ Régua 24h: <strong id="meta-fu-state">Ativa</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#ffffff; color:#111827; border:1px solid #a7f3d0;">Acompanhando: <strong id="meta-fu-active">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#e0f2fe; color:#075985;">Lembretes enviados: <strong id="meta-fu-reminded">0</strong></span>
+                    <span class="px-2 py-0.5 rounded" style="background-color:#dcfce7; color:#166534;" title="Clube Mania, já pagou, enviou comprovante ou em atendimento humano">Protegidas (travas): <strong id="meta-fu-protected">0</strong></span>
+                    <span id="meta-fu-declined-pill" class="px-2 py-0.5 rounded" style="background-color:#fee2e2; color:#991b1b;">Não vou ficar: <strong id="meta-fu-declined">0</strong></span>
+                    <span id="meta-fu-expired-pill" class="px-2 py-0.5 rounded" style="background-color:#fef3c7; color:#92400e;">Vencidas &gt;24h: <strong id="meta-fu-expired">0</strong></span>
+                </div>
             </div>
 
             {{-- Painel da Fila Cadenciada de Fechamento da Live (5s–55s + PDF + Anti-Ban) --}}
@@ -735,6 +743,19 @@
             setTxt('meta-st-read', data.stage1_read);
             setTxt('meta-st-clicked', data.stage2_clicked);
             setTxt('meta-st-failed', data.stage1_failed);
+            if (data.followup_24h) {
+                const fu = data.followup_24h;
+                setTxt('meta-fu-state', fu.enabled ? 'Ativa' : 'Pausada');
+                setTxt('meta-fu-active', fu.active);
+                setTxt('meta-fu-reminded', fu.reminders_sent);
+                setTxt('meta-fu-protected', fu.protected);
+                setTxt('meta-fu-declined', fu.declined);
+                setTxt('meta-fu-expired', fu.expired);
+                const declPill = document.getElementById('meta-fu-declined-pill');
+                if (declPill) declPill.title = (fu.declined_names && fu.declined_names.length) ? ('Desistiram: ' + fu.declined_names.join(', ')) : 'Nenhuma desistência';
+                const expPill = document.getElementById('meta-fu-expired-pill');
+                if (expPill) expPill.title = (fu.expired_names && fu.expired_names.length) ? ('Vencidas: ' + fu.expired_names.join(', ')) : 'Nenhuma vencida';
+            }
         } catch (e) {
             console.warn('Erro ao consultar status Meta:', e);
         }

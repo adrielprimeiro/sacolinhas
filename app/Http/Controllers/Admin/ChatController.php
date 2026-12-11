@@ -684,6 +684,12 @@ class ChatController extends Controller
 			]);
 
 			\App\Services\Ai\ChatAssistantService::markHumanReplied($userId);
+			app(\App\Services\Whatsapp\LiveClosingFollowupService::class)->markPaused(
+				$userId,
+				null,
+				'human_support',
+				'Atendente humana respondeu no chat'
+			);
 
 			return response()->json([
 				'success' => true,

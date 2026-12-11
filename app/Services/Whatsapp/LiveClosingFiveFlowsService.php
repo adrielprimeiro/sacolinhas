@@ -121,6 +121,15 @@ class LiveClosingFiveFlowsService
             $waUi
         );
 
+        if (!$isTest && !empty($res['success'])) {
+            app(LiveClosingFollowupService::class)->registerStage1Sent(
+                $userId,
+                $liveId,
+                $totalItens,
+                (float) ($dadosLive?->valor_total ?? 0)
+            );
+        }
+
         return array_merge($res, [
             'user_id' => $userId,
             'live_id' => $liveId,
@@ -288,6 +297,10 @@ class LiveClosingFiveFlowsService
             $stage2Ui
         );
 
+        if (!$isTest) {
+            app(LiveClosingFollowupService::class)->markStage2Opened($userId, $liveId, $flow);
+        }
+
         return [
             'success' => !empty($msgRes['success']),
             'flow'    => $flow,
@@ -406,6 +419,44 @@ class LiveClosingFiveFlowsService
                 'footer' => null,
             ],
 
+            'ja_paguei' => [
+                'body' => "Oba, *{$primeiroNome}*! 💚\n\n"
+                    . "Pode mandar a foto ou PDF do comprovante aqui mesmo que nossa equipe já confere no extrato e dá baixa na sua sacolinha!",
+                'cta_text' => null,
+                'footer' => null,
+            ],
+
+            'nao_vou_ficar' => [
+                'body' => "Tudo bem, *{$primeiroNome}*! Sem problema nenhum 💛\n\n"
+                    . "Você confirma que podemos liberar as suas peças" . ($liveId ? " da *Live #{$liveId}*" : '') . " de volta para o estoque?",
+                'buttons' => [
+                    ['id' => 'confirmar_desistencia:' . ($liveId ?: 0), 'title' => 'Sim, liberar peças'],
+                    ['id' => 'manter_pedido:' . ($liveId ?: 0),         'title' => 'Não, quero ficar'],
+                ],
+                'footer' => 'Minha Mania Brechó 💖',
+            ],
+
+            'confirmar_desistencia' => [
+                'body' => "Combinado, *{$primeiroNome}*! ✅\n\n"
+                    . "Já avisei nossa equipe para liberar suas peças" . ($liveId ? " da *Live #{$liveId}*" : '') . " sem nenhum problema.\n\n"
+                    . "Obrigada por avisar a gente! Te esperamos na próxima live 💖",
+                'cta_text' => null,
+                'footer' => null,
+            ],
+
+            'manter_pedido' => [
+                'body' => "Que bom, *{$primeiroNome}*! 💖 Suas peças continuam reservadas.\n\n"
+                    . "Para confirmar o pagamento:\n"
+                    . "• *PIX:* {$pix} (envie o comprovante aqui mesmo!)\n"
+                    . "• *Cartão de crédito:* me avisa aqui que te envio o link",
+                'buttons' => [
+                    ['id' => 'quitar_sacolinha:' . ($liveId ?: 0), 'title' => 'Quitar'],
+                    ['id' => 'quero_envio:' . ($liveId ?: 0),      'title' => 'Cotar Frete/Envio'],
+                    ['id' => 'falar_equipe:' . ($liveId ?: 0),     'title' => 'Falar com Equipe'],
+                ],
+                'footer' => 'Minha Mania Brechó 💖',
+            ],
+
             default => null,
         };
 
@@ -414,8 +465,18 @@ class LiveClosingFiveFlowsService
         }
 
         if ($action === 'falar_equipe') {
+            app(LiveClosingFollowupService::class)->markPaused($userId, $liveId, 'human_support', 'Cliente clicou em Falar com Equipe');
             AlertAdminTeamSupportJob::dispatch($userId, $liveId, 'clicou em Falar com Equipe')
                 ->onQueue('whatsapp');
+        } elseif ($action === 'pagar_cartao') {
+            app(LiveClosingFollowupService::class)->markPaused($userId, $liveId, 'human_support', 'Cliente solicitou pagamento no cartão');
+        } elseif ($action === 'confirmar_desistencia') {
+            app(LiveClosingFollowupService::class)->markPaused($userId, $liveId, 'declined', 'Cliente confirmou Não vou ficar');
+            AlertAdminTeamSupportJob::dispatch(
+                $userId,
+                $liveId,
+                'confirmou NÃO VOU FICAR (liberar peças ao estoque)'
+            )->onQueue('whatsapp');
         }
 
         return $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, $action);

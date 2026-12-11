@@ -59,6 +59,8 @@ return [
         'alert_template'       => env('META_WA_ALERT_TEMPLATE', 'alerta_atendimento_equipe'),
         'ntfy_topic'           => env('META_WA_NTFY_TOPIC', ''),
         'include_portal_links' => filter_var(env('META_WA_INCLUDE_PORTAL_LINKS', false), FILTER_VALIDATE_BOOLEAN),
+        'followup_24h_enabled' => filter_var(env('META_WA_FOLLOWUP_24H_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'reminder_template'    => env('META_WA_REMINDER_TEMPLATE', 'lembrete_resumo_live'),
     ],
 	
 	'gemini' => [
