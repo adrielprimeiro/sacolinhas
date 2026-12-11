@@ -242,10 +242,10 @@ class LiveClosingFollowupService
             ->orderByDesc('id')
             ->value('saldo_atual') ?? 0);
 
-        if ($isClubeAtivo && ($followup->flow ?? '') !== 'pendencies' && $saldoAtual >= -0.01) {
+        if ($isClubeAtivo && ($followup->flow ?? '') !== 'pendencies') {
             return [
                 'status' => 'clube_exempt',
-                'reason' => 'Clube Mania ativo sem débito pendente (isento de trava 24h)',
+                'reason' => 'Clube Mania ativo (itens entram sem trava de 24h)',
             ];
         }
 
