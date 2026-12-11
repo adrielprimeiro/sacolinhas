@@ -286,34 +286,7 @@
         </div>
     </nav>
 
-    <!-- PWA Install Banner -->
-    <div id="pwaInstallBanner"
-         class="fixed bottom-20 md:bottom-6 left-4 right-4 md:left-auto md:right-6 md:max-w-md z-50 bg-white border border-pink-200 rounded-2xl p-4 shadow-2xl transition-all duration-300 transform translate-y-32 opacity-0 pointer-events-none">
-        <div class="flex items-start gap-3">
-            <img src="{{ asset('android-chrome-192x192.png') }}" alt="Ícone App Minha Mania" class="w-12 h-12 rounded-xl shadow-sm object-cover flex-shrink-0">
-            <div class="flex-1 min-w-0">
-                <div class="flex items-center justify-between">
-                    <h4 class="text-sm font-bold text-gray-900 leading-tight">Instalar App Minha Mania</h4>
-                    <button type="button" id="pwaCloseBannerBtn" class="text-gray-400 hover:text-gray-700 p-1 -mr-1" aria-label="Fechar">
-                        <i class="fas fa-times text-sm"></i>
-                    </button>
-                </div>
-                <p class="text-xs text-gray-600 mt-1 leading-snug">
-                    Instale em 1 clique para acessar suas sacolinhas e novidades direto da sua tela inicial!
-                </p>
-                <div class="mt-3 flex items-center gap-2">
-                    <button type="button" id="pwaInstallBtn" class="flex-1 bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-sm transition active-tap">
-                        <i class="fas fa-download mr-1"></i> Instalar Agora
-                    </button>
-                    <button type="button" id="pwaLaterBtn" class="bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold py-2 px-3 rounded-lg transition">
-                        Agora não
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- iOS Instructions Modal -->
+    <!-- iOS Instructions Modal (aberto apenas quando a cliente clica voluntariamente no menu lateral) -->
     <div id="pwaIosModal" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/60 hidden">
         <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-gray-100 transform transition-all">
             <div class="flex items-center justify-between pb-3 border-b border-gray-100">
@@ -404,10 +377,10 @@
         });
 
         // ============================================
-        // PWA & Service Worker Registration & Prompts
+        // PWA & Service Worker (Modo Silencioso — sem banner automático)
         // ============================================
         (function() {
-            // 1. Registro do Service Worker
+            // 1. Registro do Service Worker seguro (v2 - sem cache de rotas autenticadas)
             if ('serviceWorker' in navigator) {
                 window.addEventListener('load', function() {
                     navigator.serviceWorker.register('/sw.js')
@@ -425,74 +398,45 @@
                                window.navigator.standalone === true;
 
             if (isStandalone) {
-                return; // Já está no app instalado, não precisa exibir banners de instalação
+                return;
             }
 
             var deferredPrompt = null;
-            var banner = document.getElementById('pwaInstallBanner');
-            var installBtn = document.getElementById('pwaInstallBtn');
-            var closeBannerBtn = document.getElementById('pwaCloseBannerBtn');
-            var laterBtn = document.getElementById('pwaLaterBtn');
             var drawerInstallBtn = document.getElementById('pwaDrawerInstallBtn');
             var iosModal = document.getElementById('pwaIosModal');
             var iosCloseBtn = document.getElementById('pwaIosCloseBtn');
             var iosUnderstoodBtn = document.getElementById('pwaIosUnderstoodBtn');
 
-            // Detecção de iOS Safari
             var isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
             var isSafari = /Safari/.test(navigator.userAgent) && !/Chrome|CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
-
-            function showBanner() {
-                if (!banner) return;
-                var dismissedAt = localStorage.getItem('minhamania_pwa_dismissed');
-                if (dismissedAt) {
-                    var daysPassed = (Date.now() - parseInt(dismissedAt, 10)) / (1000 * 60 * 60 * 24);
-                    if (daysPassed < 5) return; // Dispensado recentemente (aguarda 5 dias)
-                }
-                banner.classList.remove('translate-y-32', 'opacity-0', 'pointer-events-none');
-            }
-
-            function hideBanner(dismissPermanently) {
-                if (!banner) return;
-                banner.classList.add('translate-y-32', 'opacity-0', 'pointer-events-none');
-                if (dismissPermanently) {
-                    localStorage.setItem('minhamania_pwa_dismissed', Date.now().toString());
-                }
-            }
 
             function handleInstallFlow() {
                 if (deferredPrompt) {
                     deferredPrompt.prompt();
                     deferredPrompt.userChoice.then(function(choiceResult) {
                         if (choiceResult.outcome === 'accepted') {
-                            hideBanner(true);
                             if (drawerInstallBtn) drawerInstallBtn.classList.add('hidden');
                         }
                         deferredPrompt = null;
                     });
                 } else if (isIos) {
-                    hideBanner();
                     if (iosModal) iosModal.classList.remove('hidden');
                 } else {
-                    alert('Para instalar o app, clique no menu do navegador (três pontinhos no canto superior) e selecione "Instalar aplicativo" ou "Adicionar à tela inicial".');
+                    alert('Para adicionar o atalho, toque no menu do navegador (três pontinhos no canto superior) e selecione "Instalar aplicativo" ou "Adicionar à tela inicial".');
                 }
             }
 
-            // Escuta o evento beforeinstallprompt (Android / Chrome / Edge)
+            // Apenas disponibiliza a opção discreta no menu lateral (sem pop-up automático)
             window.addEventListener('beforeinstallprompt', function(e) {
                 e.preventDefault();
                 deferredPrompt = e;
                 if (drawerInstallBtn) drawerInstallBtn.classList.remove('hidden');
-                setTimeout(showBanner, 2500);
             });
 
-            // No iOS Safari, disponibiliza o botão no Drawer e exibe o banner convidativo
             if (isIos && isSafari) {
                 if (drawerInstallBtn) drawerInstallBtn.classList.remove('hidden');
-                setTimeout(showBanner, 3000);
             }
 
-            if (installBtn) installBtn.addEventListener('click', handleInstallFlow);
             if (drawerInstallBtn) {
                 drawerInstallBtn.addEventListener('click', function() {
                     handleInstallFlow();
@@ -501,14 +445,10 @@
                 });
             }
 
-            if (closeBannerBtn) closeBannerBtn.addEventListener('click', function() { hideBanner(true); });
-            if (laterBtn) laterBtn.addEventListener('click', function() { hideBanner(true); });
-
             if (iosCloseBtn) iosCloseBtn.addEventListener('click', function() { if (iosModal) iosModal.classList.add('hidden'); });
             if (iosUnderstoodBtn) iosUnderstoodBtn.addEventListener('click', function() { if (iosModal) iosModal.classList.add('hidden'); });
 
             window.addEventListener('appinstalled', function() {
-                hideBanner(true);
                 if (drawerInstallBtn) drawerInstallBtn.classList.add('hidden');
                 deferredPrompt = null;
             });

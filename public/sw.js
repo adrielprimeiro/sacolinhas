@@ -1,9 +1,14 @@
 /**
- * Minha Mania - Service Worker
+ * Minha Mania - Service Worker (v2 - Modo Silencioso & Seguro)
  * Progressive Web App (PWA)
+ *
+ * Regras de segurança:
+ * - NUNCA faz cache de HTML autenticado, /portal, /checkout, /p/, /api, /admin ou JSON/AJAX.
+ * - Navegações HTML sempre vão direto para a rede; só exibe /offline.html se realmente estiver offline.
+ * - Cache apenas para assets estáticos imutáveis (ícones, fontes, CSS/JS/imagens estáticas).
  */
 
-const CACHE_NAME = 'minhamania-pwa-v1';
+const CACHE_NAME = 'minhamania-pwa-v2';
 const OFFLINE_URL = '/offline.html';
 
 const STATIC_PRECACHE = [
@@ -17,91 +22,94 @@ const STATIC_PRECACHE = [
   '/android-chrome-512x512.png'
 ];
 
-// Instalação do Service Worker e pré-cache de recursos vitais
+// Instalação do Service Worker e pré-cache apenas de recursos estáticos vitais
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(STATIC_PRECACHE);
-    }).then(() => {
-      return self.skipWaiting();
-    })
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(STATIC_PRECACHE))
+      .then(() => self.skipWaiting())
   );
 });
 
-// Ativação e limpeza de versões antigas de cache
+// Ativação e limpeza automática de versões antigas de cache (remove HTMLs cacheados da v1)
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((name) => {
-          if (name !== CACHE_NAME) {
-            return caches.delete(name);
-          }
-        })
-      );
-    }).then(() => {
-      return self.clients.claim();
-    })
+    caches.keys()
+      .then((cacheNames) =>
+        Promise.all(
+          cacheNames.map((name) => (name !== CACHE_NAME ? caches.delete(name) : Promise.resolve()))
+        )
+      )
+      .then(() => self.clients.claim())
   );
 });
 
-// Interceptação de requisições
 self.addEventListener('fetch', (event) => {
   const request = event.request;
-  const url = new URL(request.url);
 
-  // Apenas requisições GET são cacheadas
+  // Apenas requisições GET são avaliadas
   if (request.method !== 'GET') {
     return;
   }
 
-  // Não interceptar requisições para rotas administrativas, logout ou extensões
-  if (
-    url.pathname.startsWith('/admin') ||
-    url.pathname.startsWith('/live-admin') ||
-    url.pathname.startsWith('/telescope') ||
-    url.pathname === '/logout' ||
-    url.protocol === 'chrome-extension:'
-  ) {
+  const url = new URL(request.url);
+
+  // Ignora protocolos não-HTTP(S)
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return;
   }
 
-  // 1. Navegação de páginas HTML (Network First com Fallback para Offline)
-  if (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          // Se obteve resposta válida, clona e atualiza no cache para navegação offline futura
-          if (response && response.status === 200) {
-            const responseClone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(request, responseClone);
-            });
-          }
-          return response;
-        })
-        .catch(async () => {
-          // Se falhou (sem internet), tenta servir a página em cache
-          const cachedResponse = await caches.match(request);
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          // Se não houver em cache, exibe a página offline elegante
+  // NUNCA interceptar rotas autenticadas, financeiras, administrativas, autologin ou APIs
+  const bypassPrefixes = [
+    '/admin',
+    '/live-admin',
+    '/telescope',
+    '/api',
+    '/portal',
+    '/checkout',
+    '/p/',
+    '/login',
+    '/logout',
+    '/register',
+    '/password',
+    '/mercadopago',
+    '/sacolinha',
+    '/loja/auth'
+  ];
+
+  if (bypassPrefixes.some((prefix) => url.pathname === prefix || url.pathname.startsWith(prefix))) {
+    // Em navegação direta sem internet nessas rotas, cai na tela offline sem nunca servir cache velho
+    if (request.mode === 'navigate') {
+      event.respondWith(
+        fetch(request).catch(async () => {
           const offlinePage = await caches.match(OFFLINE_URL);
-          if (offlinePage) {
-            return offlinePage;
-          }
-          return new Response('Você está offline.', {
+          return offlinePage || new Response('Você está sem conexão com a internet.', {
+            status: 503,
             headers: { 'Content-Type': 'text/plain; charset=utf-8' }
           });
         })
+      );
+    }
+    return;
+  }
+
+  // 1. Navegações HTML gerais: SEMPRE rede direta (nunca grava HTML em cache para evitar dados/CSRF vencidos)
+  if (request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html')) {
+    event.respondWith(
+      fetch(request).catch(async () => {
+        const offlinePage = await caches.match(OFFLINE_URL);
+        return offlinePage || new Response('Você está sem conexão com a internet.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+      })
     );
     return;
   }
 
-  // 2. Assets estáticos (Imagens, Fontes, CSS, JS, Ícones) -> Stale-While-Revalidate
+  // 2. Apenas assets estáticos puros (CSS, JS, Fontes, Ícones, Imagens) -> Stale-While-Revalidate
   const isStaticAsset =
-    url.pathname.match(/\.(css|js|woff2?|ttf|png|jpe?g|gif|svg|ico|webp)$/i) ||
+    /\.(css|js|woff2?|ttf|png|jpe?g|gif|svg|ico|webp)$/i.test(url.pathname) ||
     url.hostname.includes('cdn.jsdelivr.net') ||
     url.hostname.includes('cdnjs.cloudflare.com') ||
     url.hostname.includes('fonts.googleapis.com') ||
@@ -120,9 +128,7 @@ self.addEventListener('fetch', (event) => {
             }
             return networkResponse;
           })
-          .catch(() => {
-            // Em caso de erro de rede, apenas ignora pois responderemos o cache se houver
-          });
+          .catch(() => cachedResponse);
 
         return cachedResponse || fetchPromise;
       })
@@ -130,10 +136,5 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Comportamento padrão para outras requisições GET
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      return cached || fetch(request);
-    })
-  );
+  // Demais requisições (JSON, XHR, etc.): sempre direto na rede, sem cache
 });
