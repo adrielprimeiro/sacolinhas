@@ -63,7 +63,7 @@ return [
         'include_portal_links'      => filter_var(env('META_WA_INCLUDE_PORTAL_LINKS', false), FILTER_VALIDATE_BOOLEAN),
         'followup_24h_enabled'      => filter_var(env('META_WA_FOLLOWUP_24H_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
         'reminder_template'         => env('META_WA_REMINDER_TEMPLATE', 'lembrete_resumo_live'),
-        'bag_30d_reminders_enabled' => filter_var(env('META_WA_BAG_30D_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'bag_30d_reminders_enabled' => filter_var(env('META_WA_BAG_30D_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'bag_reminder_template'     => env('META_WA_BAG_REMINDER_TEMPLATE', 'aviso_sacolinha_prazo'),
     ],
 	
