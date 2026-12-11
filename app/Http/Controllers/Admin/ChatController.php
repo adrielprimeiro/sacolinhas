@@ -62,6 +62,7 @@ class ChatController extends Controller
 				'wm.body as last_message_body',
 				'wm.created_at as last_message_at',
 				'wm.account_sid as last_account_sid',
+				'wm.media_content_type as last_media_content_type',
 				DB::raw("CASE WHEN wm.media_url IS NOT NULL AND wm.media_url != '' THEN 1 ELSE 0 END as last_message_has_media"),
 				'ca.assigned_admin_id',
 				'admin_user.name as assigned_admin_name',
@@ -98,9 +99,21 @@ class ChatController extends Controller
 			// Canal da última mensagem ('meta_cloud' vs 'twilio')
 			$conv->last_channel = ($conv->last_account_sid === 'meta_cloud') ? 'meta_cloud' : 'twilio';
 
-			// Formata a prévia da última mensagem se for template
-			if ($conv->last_message_body && str_starts_with($conv->last_message_body, 'TEMPLATE ')) {
-				$conv->last_message_body = '*(Template Automático)*';
+			// Formata a prévia da última mensagem para ficar limpa como no WhatsApp
+			if ($conv->last_message_body) {
+				$preview = (string) $conv->last_message_body;
+				if (str_starts_with($preview, 'TEMPLATE ')) {
+					$preview = '📋 Template automático enviado';
+				} else {
+					$preview = preg_replace('/^\[TESTE[^\]]*\]\s*/u', '', $preview);
+					$preview = preg_replace('/^Template\s+[a-z0-9_]+:\s*/i', '', $preview);
+					$preview = preg_replace('/\n\[Bot(?:ões|ão):[^\]]+\]$/u', '', $preview);
+					$preview = preg_replace('/\*([^*\n]+)\*/u', '$1', $preview);
+					$preview = preg_replace('/`([^`\n]+)`/u', '$1', $preview);
+					$preview = preg_replace('/~([^~\n]+)~/u', '$1', $preview);
+					$preview = trim(preg_replace('/\s+/', ' ', $preview));
+				}
+				$conv->last_message_body = $preview;
 			}
 
 			// Estado da IA nesta conversa (apenas Matriz)
@@ -134,6 +147,8 @@ class ChatController extends Controller
 		}
 
 		$limit = (int) request()->query('limit', 50);
+		$clientUser = User::find($userId, ['id', 'name']);
+		$clientFirstName = trim(explode(' ', trim((string) ($clientUser?->name ?? '')))[0] ?? '') ?: 'amiga';
 
 		$messages = DB::table('whatsapp_messages')
 			->leftJoin('users', 'whatsapp_messages.admin_id', '=', 'users.id')
@@ -144,46 +159,272 @@ class ChatController extends Controller
 			->get()
 			->reverse()
 			->values()
-			->map(function ($m) {
+			->map(function ($m) use ($clientFirstName) {
 				$m->has_media = !empty($m->media_url);
 				$m->download_url = $m->has_media ? route('admin.chat.download', ['id' => $m->id]) : null;
 				if (($m->message_type ?? '') === 'ai_chat' && empty($m->admin_name)) {
 					$m->admin_name = '🤖 Assistente IA';
 				}
-				
-				// Formatar mensagens de Template
-				if (str_starts_with($m->body, 'TEMPLATE ')) {
-					if (preg_match('/^TEMPLATE\s+([A-Za-z0-9]+)\s+VARS\s+(.*)$/', $m->body, $matches)) {
-						$sid = $matches[1];
-						$vars = json_decode($matches[2], true) ?? [];
-						
-						// Dicionário de templates conhecidos (textos aproximados)
-						$templates = [
-							'HXa53e481bb778394ef9db617d050bc19e' => "Oi {{1}}, você adicionou {{2}} peças na sacola que totalizam R$ {{3}}",
-							'HX683ab296fb0256860ac186db30c9462c' => "Oi {{1}}, você adicionou {{2}} peças na sacola que totalizam R$ {{3}}. Acesse seu portal: {{4}}",
-							'HX1adbad63d8d7d779e092cfffdbb10d18' => "Oi {{1}}, sua sacola com {{2}} itens está aguardando avaliação. Acesse: {{3}}",
-							'HX378937c73b703db60f41b0acfbd497e3' => "Oi {{1}}, você adicionou {{2}} peças na sacola que totalizam R$ {{3}}"
-						];
-						
-						$text = $templates[$sid] ?? "📋 [Mensagem de Template enviada]";
-						if (!isset($templates[$sid])) {
-							foreach($vars as $k => $v) {
-								$text .= "\n- Variável {{$k}}: $v";
-							}
-						} else {
-							foreach($vars as $k => $v) {
-								$text = str_replace("{{" . $k . "}}", $v, $text);
-							}
-						}
-						
-						$m->body = "*(Template Automático)*\n" . $text;
-					}
-				}
+
+				$m->wa_ui = $this->resolveWhatsappUiForMessage($m, $clientFirstName);
 
 				return $m;
 			});
 
 		return response()->json($messages);
+	}
+
+	/**
+	 * Constrói os metadados de visualização estilo WhatsApp (header, footer, botões, template, PDF)
+	 * tanto para mensagens novas (salvas em raw_payload.wa_ui) quanto retrocompatíveis já no banco.
+	 */
+	protected function resolveWhatsappUiForMessage(object $m, string $clientFirstName): ?array
+	{
+		$body = (string) ($m->body ?? '');
+		$raw = null;
+		if (!empty($m->raw_payload) && is_string($m->raw_payload)) {
+			$decoded = json_decode($m->raw_payload, true);
+			if (is_array($decoded)) {
+				$raw = $decoded;
+			}
+		}
+
+		// 1) Se já temos wa_ui salvo no momento do envio, usa diretamente
+		if (is_array($raw) && !empty($raw['wa_ui']) && is_array($raw['wa_ui'])) {
+			$ui = $raw['wa_ui'];
+			if (($ui['kind'] ?? '') === 'document' && empty($ui['filename']) && !empty($m->media_url)) {
+				$ui['filename'] = basename((string) parse_url((string) $m->media_url, PHP_URL_PATH)) ?: 'documento.pdf';
+			}
+			return $ui;
+		}
+
+		// 2) Mensagem recebida por clique em botão nativo
+		if (($m->direction ?? '') === 'inbound' && ($m->message_type ?? '') === 'button') {
+			return [
+				'kind' => 'button_reply',
+				'button_text' => $m->button_text ?: $body,
+			];
+		}
+
+		// 3) Templates Twilio legados ("TEMPLATE HX... VARS {...}")
+		if (str_starts_with($body, 'TEMPLATE ')) {
+			if (preg_match('/^TEMPLATE\s+([A-Za-z0-9]+)\s+VARS\s+(.*)$/s', $body, $matches)) {
+				$sid = $matches[1];
+				$vars = json_decode($matches[2], true) ?? [];
+
+				$templates = [
+					'HXa53e481bb778394ef9db617d050bc19e' => "Oi {{1}}, você adicionou {{2}} peças na sacola que totalizam R$ {{3}}",
+					'HX683ab296fb0256860ac186db30c9462c' => "Oi {{1}}, você adicionou {{2}} peças na sacola que totalizam R$ {{3}}. Acesse seu portal: {{4}}",
+					'HX1adbad63d8d7d779e092cfffdbb10d18' => "Oi {{1}}, sua sacola com {{2}} itens está aguardando avaliação. Acesse: {{3}}",
+					'HX378937c73b703db60f41b0acfbd497e3' => "Oi {{1}}, você adicionou {{2}} peças na sacola que totalizam R$ {{3}}",
+				];
+
+				$text = $templates[$sid] ?? "Mensagem de template enviada";
+				if (!isset($templates[$sid])) {
+					foreach ($vars as $k => $v) {
+						$text .= "\n• Variável {{$k}}: {$v}";
+					}
+				} else {
+					foreach ($vars as $k => $v) {
+						$text = str_replace("{{" . $k . "}}", (string) $v, $text);
+					}
+				}
+
+				$m->body = $text;
+				return [
+					'kind' => 'template',
+					'template_name' => $sid,
+					'header' => null,
+					'footer' => 'Template automático',
+					'buttons' => [],
+				];
+			}
+		}
+
+		// Extrai eventual prefixo de teste legado ("[TESTE ...]") sem perder a informação
+		$testLabel = null;
+		if (preg_match('/^\[(TESTE[^\]]*)\]\s*/u', $body, $testMatch)) {
+			$testLabel = trim($testMatch[1]);
+			$body = substr($body, strlen($testMatch[0]));
+			$m->body = $body;
+		}
+
+		// 4) Template inicial Meta legado ("Template fechamento_live_resumo: Oi ...")
+		if (preg_match('/^Template\s+([a-z0-9_]+):\s*(.*)$/is', $body, $tplMatch)) {
+			$tplName = $tplMatch[1];
+			$tplRest = trim($tplMatch[2]);
+
+			if ($tplName === 'fechamento_live_resumo') {
+				if (preg_match('/^Oi\s+(.+?)!\s*Seu resumo da Live #(\d+)\s*\((\d+)\s*peça\(s\)\s*[—-]\s*R\$\s*([0-9.,]+)\)\s*(?:já\s*)?está pronto\.?/iu', $tplRest, $p)) {
+					$m->body = "Oi {$p[1]}! Seu resumo da Live #{$p[2]} ({$p[3]} peça(s) — R$ {$p[4]}) já está pronto.\n\n"
+						. "Toque no botão abaixo para receber seu PDF e escolher como deseja prosseguir.";
+				} else {
+					$m->body = $tplRest;
+				}
+				return [
+					'kind'          => 'template',
+					'template_name' => $tplName,
+					'is_test'       => $testLabel !== null,
+					'test_label'    => $testLabel,
+					'header'        => null,
+					'footer'        => null,
+					'buttons'       => [
+						['type' => 'reply', 'title' => 'Ver meu resumo'],
+					],
+				];
+			}
+
+			$m->body = $tplRest;
+			return [
+				'kind'          => 'template',
+				'template_name' => $tplName,
+				'is_test'       => $testLabel !== null,
+				'test_label'    => $testLabel,
+				'header'        => null,
+				'footer'        => null,
+				'buttons'       => [],
+			];
+		}
+
+		// 5) Documentos PDF (cartão de arquivo estilo WhatsApp)
+		$isPdf = (($m->media_content_type ?? '') === 'application/pdf')
+			|| (!empty($m->media_url) && preg_match('/\.pdf($|\?)/i', (string) $m->media_url));
+		if ($isPdf && !empty($m->media_url)) {
+			$pathName = basename((string) parse_url((string) $m->media_url, PHP_URL_PATH));
+			$filename = ($pathName && str_ends_with(strtolower($pathName), '.pdf'))
+				? $pathName
+				: ('Fechamento_Live_' . ($m->live_id ?: 'resumo') . '.pdf');
+
+			return [
+				'kind'       => 'document',
+				'filename'   => $filename,
+				'is_test'    => $testLabel !== null,
+				'test_label' => $testLabel,
+			];
+		}
+
+		// 6) Mensagens legadas da Etapa 3 com marcador "[Botões: A | B]" ou "[Botão: Título → URL]"
+		if (preg_match('/\n\[Botões:\s*([^\]]+)\]\s*$/u', $body, $btnMatch)) {
+			$m->body = trim(substr($body, 0, -strlen($btnMatch[0])));
+			$titles = array_values(array_filter(array_map('trim', explode('|', $btnMatch[1]))));
+			$buttons = array_map(fn($t) => ['type' => 'reply', 'title' => $t], $titles);
+			return [
+				'kind'       => 'interactive_buttons',
+				'is_test'    => $testLabel !== null,
+				'test_label' => $testLabel,
+				'header'     => null,
+				'footer'     => null,
+				'buttons'    => $buttons,
+			];
+		}
+
+		if (preg_match('/\n\[Botão:\s*([^→\]]+)\s*→\s*([^\]]+)\]\s*$/u', $body, $ctaMatch)) {
+			$m->body = trim(substr($body, 0, -strlen($ctaMatch[0])));
+			return [
+				'kind'       => 'cta_url',
+				'is_test'    => $testLabel !== null,
+				'test_label' => $testLabel,
+				'header'     => null,
+				'footer'     => null,
+				'buttons'    => [
+					['type' => 'url', 'title' => trim($ctaMatch[1]), 'url' => trim($ctaMatch[2])],
+				],
+			];
+		}
+
+		// 7) Mensagens legadas da Etapa 2 (5 perfis) enviadas antes de salvarmos wa_ui no raw_payload
+		if (($m->account_sid ?? '') === 'meta_cloud' && ($m->direction ?? '') === 'outbound' && in_array($m->message_type ?? '', ['second', 'test'], true)) {
+			$nome = $clientFirstName;
+			if ($testLabel && preg_match('/•\s*(.+)$/u', $testLabel, $nm)) {
+				$nome = trim($nm[1]);
+			}
+			$liveLabel = $m->live_id ? "Live #{$m->live_id}" : 'Live';
+
+			if (str_contains($body, 'Como membro do *Clube Mania*')) {
+				return [
+					'kind'       => 'interactive_buttons',
+					'is_test'    => $testLabel !== null,
+					'test_label' => $testLabel,
+					'header'     => "👑 Clube Mania — Resumo da {$liveLabel}",
+					'footer'     => 'Benefício exclusivo Clube Mania',
+					'buttons'    => [
+						['type' => 'reply', 'title' => 'Adicionar na Sacola'],
+						['type' => 'reply', 'title' => 'Pedir Envio Agora'],
+						['type' => 'reply', 'title' => 'Ajustar Pedido'],
+					],
+				];
+			}
+
+			if (str_contains($body, 'Como é sua *primeira compra*')) {
+				return [
+					'kind'       => 'interactive_buttons',
+					'is_test'    => $testLabel !== null,
+					'test_label' => $testLabel,
+					'header'     => "🎉 Bem-vinda à Minha Mania, {$nome}!",
+					'footer'     => 'Sem retorno em 24h as peças voltam ao estoque',
+					'buttons'    => [
+						['type' => 'reply', 'title' => 'Guardar Sacolinha'],
+						['type' => 'reply', 'title' => 'Envio imediato'],
+						['type' => 'reply', 'title' => 'Falar com Equipe'],
+					],
+				];
+			}
+
+			if (str_contains($body, 'Agora é hora de escolher:')) {
+				return [
+					'kind'       => 'interactive_buttons',
+					'is_test'    => $testLabel !== null,
+					'test_label' => $testLabel,
+					'header'     => "✨ Que bom te ver de novo, {$nome}!",
+					'footer'     => 'Toque na sua opção abaixo',
+					'buttons'    => [
+						['type' => 'reply', 'title' => 'Abrir Sacolinha'],
+						['type' => 'reply', 'title' => 'Cotar Frete/Envio'],
+						['type' => 'reply', 'title' => 'Ajustar Pedido'],
+					],
+				];
+			}
+
+			if (str_contains($body, '*Sua sacolinha atualizada:*')) {
+				return [
+					'kind'       => 'interactive_buttons',
+					'is_test'    => $testLabel !== null,
+					'test_label' => $testLabel,
+					'header'     => "🛍️ Resumo da sua Sacolinha, {$nome}",
+					'footer'     => 'Você pode juntar peças por até 30 dias',
+					'buttons'    => [
+						['type' => 'reply', 'title' => 'Manter Sacolinha'],
+						['type' => 'reply', 'title' => 'Fechar e Enviar'],
+						['type' => 'reply', 'title' => 'Ajustar Pedido'],
+					],
+				];
+			}
+
+			if (str_contains($body, 'Notamos um valor em aberto:') || str_contains($body, 'passou do prazo de 30 dias')) {
+				return [
+					'kind'       => 'interactive_buttons',
+					'is_test'    => $testLabel !== null,
+					'test_label' => $testLabel,
+					'header'     => "⚠️ Atenção na sua Sacolinha, {$nome}",
+					'footer'     => 'Regularize em até 24h para garantir suas peças',
+					'buttons'    => [
+						['type' => 'reply', 'title' => 'Regularizar'],
+						['type' => 'reply', 'title' => 'Quitar e Enviar'],
+						['type' => 'reply', 'title' => 'Falar com Equipe'],
+					],
+				];
+			}
+		}
+
+		if ($testLabel !== null) {
+			return [
+				'kind'       => 'text',
+				'is_test'    => true,
+				'test_label' => $testLabel,
+			];
+		}
+
+		return null;
 	}
 
 	public function getAdmins()

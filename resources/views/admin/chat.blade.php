@@ -100,19 +100,49 @@
 		.conversation-time { font-size:.75em; color:#999; flex:0 0 auto; }
 		.unread-badge { position:absolute; top:8px; right:12px; background-color:#25d366; color:white; font-size:.7rem; font-weight:bold; min-width:18px; height:18px; border-radius:50%; display:flex; align-items:center; justify-content:center; padding:0 4px; box-shadow:0 1px 3px rgba(0,0,0,0.3); }
 
-		/* ===== Chat principal (inalterado) ===== */
+		/* ===== Chat principal estilo WhatsApp ===== */
 		.chat-main { flex:1; display:flex; flex-direction:column; min-width:0; }
 		.chat-header { background:#075e54; color:#fff; padding:14px 18px; border-bottom:1px solid #ddd; display:flex; align-items:center; justify-content:space-between; gap:10px; }
-		.chat-messages { flex:1; padding:18px; overflow-y:auto; background:#f0f0f0; display:flex; flex-direction:column; gap:10px; }
+		.chat-messages { flex:1; padding:18px; overflow-y:auto; background:#efeae2; display:flex; flex-direction:column; gap:8px; }
 		.message-row { display:flex; width:100%; }
-		.message-bubble { max-width:70%; padding:10px 12px; border-radius:8px; box-shadow:0 1px 2px rgba(0,0,0,.08); font-size:.95em; background:#fff; }
-		.sent-message { background:#dcf8c6; margin-left:auto; }
-		.received-message { background:#fff; margin-right:auto; }
-		.message-content { white-space:pre-wrap; }
-		.timestamp { font-size:.75em; color:#777; text-align:right; display:flex; justify-content:flex-end; gap:6px; align-items:center; margin-top:6px; }
+		.message-bubble { max-width:72%; min-width:120px; padding:8px 11px 6px 11px; border-radius:10px; box-shadow:0 1px 1.5px rgba(11,20,26,.13); font-size:0.93rem; color:#111b21; background:#ffffff; position:relative; }
+		.message-bubble.has-wa-buttons { padding-bottom:0; overflow:hidden; min-width:250px; }
+		.sent-message { background:#d9fdd3; color:#111b21; margin-left:auto; border-top-right-radius:3px; }
+		.received-message { background:#ffffff; color:#111b21; margin-right:auto; border-top-left-radius:3px; }
+		.wa-sender-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; font-size:0.71rem; }
+		.wa-sender-name { font-weight:700; color:#0b5b50; }
+		.wa-meta-pill { display:inline-block; padding:1px 6px; border-radius:999px; font-size:0.65rem; font-weight:700; background:#e2e8f0; color:#1e293b; }
+		.wa-meta-pill.template { background:#bbf7d0; color:#065f46; }
+		.wa-meta-pill.test { background:#fef3c7; color:#92400e; }
+		.wa-header { font-weight:700; font-size:0.96rem; line-height:1.34; color:#111b21; margin-bottom:5px; }
+		.message-content { white-space:pre-wrap; word-break:break-word; line-height:1.42; color:#111b21; }
+		.message-content strong { font-weight:700; color:#111b21; }
+		.message-content em { font-style:italic; }
+		.message-content del { text-decoration:line-through; color:#54656f; }
+		.message-content .wa-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:0.86em; background:rgba(17,27,33,0.08); color:#111b21; padding:1px 5px; border-radius:4px; }
+		.message-content .wa-link { color:#027eb5; text-decoration:underline; word-break:break-all; }
+		.wa-footer { font-size:0.77rem; color:#54656f; margin-top:6px; line-height:1.3; }
+		.wa-button-reply-tag { display:inline-flex; align-items:center; gap:4px; font-size:0.71rem; font-weight:600; color:#027eb5; margin-bottom:3px; }
+		.timestamp { font-size:0.71rem; color:#54656f; text-align:right; display:flex; justify-content:flex-end; gap:4px; align-items:center; margin-top:4px; }
+		.wa-tick-read { color:#0284c7; font-weight:700; letter-spacing:-1px; }
+		.wa-tick-delivered { color:#667781; letter-spacing:-1px; }
+		.wa-tick-sent { color:#667781; }
+		.wa-tick-failed { color:#dc2626; font-weight:700; }
 
-		.attachment-box { margin-top:8px; }
-		.attachment-link { display:inline-flex; gap:8px; align-items:center; text-decoration:none; }
+		.wa-buttons { margin:7px -11px 0 -11px; border-top:1px solid rgba(17,27,33,0.12); display:flex; flex-direction:column; }
+		.wa-btn-item { display:flex; align-items:center; justify-content:center; gap:6px; padding:9px 12px; font-size:0.87rem; font-weight:600; color:#027eb5; background:rgba(255,255,255,0.42); text-decoration:none; border-top:1px solid rgba(17,27,33,0.09); }
+		.wa-btn-item:first-child { border-top:none; }
+		a.wa-btn-item:hover { background:rgba(255,255,255,0.72); color:#0369a1; }
+
+		.wa-doc-card { display:flex; align-items:center; gap:10px; background:rgba(17,27,33,0.06); border:1px solid rgba(17,27,33,0.09); border-radius:8px; padding:8px 10px; margin-bottom:6px; text-decoration:none; color:#111b21; cursor:pointer; }
+		.wa-doc-card:hover { background:rgba(17,27,33,0.10); color:#111b21; }
+		.wa-doc-icon { width:34px; height:40px; border-radius:6px; background:#dc2626; color:#ffffff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:0.68rem; flex-shrink:0; letter-spacing:0.3px; }
+		.wa-doc-meta { min-width:0; flex:1; }
+		.wa-doc-name { font-weight:600; font-size:0.84rem; color:#111b21; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+		.wa-doc-sub { font-size:0.72rem; color:#54656f; }
+
+		.attachment-box { margin-bottom:6px; }
+		.attachment-link { display:inline-flex; gap:8px; align-items:center; text-decoration:none; color:#027eb5; font-weight:600; font-size:0.86rem; }
 		.attachment-link .bi { font-size:1.05rem; }
 
 		.chat-input {
@@ -575,7 +605,13 @@ function renderConversations() {
 			: '';
 		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}${channelBadge}${aiBadge}</h6>`;
 		if (conv.last_message_has_media === 1) {
-			infoHTML += `<div class="conversation-last-message"><i class="bi bi-image"></i> Mídia</div>`;
+			const isPdfLast = String(conv.last_media_content_type || '').toLowerCase() === 'application/pdf';
+			const mediaIcon = isPdfLast ? 'bi-file-earmark-pdf-fill text-danger' : 'bi-image';
+			const mediaLabel = isPdfLast ? 'PDF' : 'Mídia';
+			const previewTxt = conv.last_message_body && !/^\[(image|imagem|media|audio|video|document)\]$/i.test(conv.last_message_body)
+				? ' ' + escapeHtml(conv.last_message_body)
+				: ' ' + mediaLabel;
+			infoHTML += `<div class="conversation-last-message"><i class="bi ${mediaIcon}"></i>${previewTxt}</div>`;
 		} else {
 			infoHTML += `<div class="conversation-last-message">${escapeHtml(conv.last_message_body || '')}</div>`;
 		}
@@ -690,35 +726,64 @@ function renderMessages(messages, scrollToBottom = true) {
 		const row = document.createElement('div');
 		row.className = 'message-row';
 
+		const ui = (msg.wa_ui && typeof msg.wa_ui === 'object') ? msg.wa_ui : null;
+		const buttons = (ui && Array.isArray(ui.buttons)) ? ui.buttons.filter(b => b && b.title) : [];
+
 		const bubble = document.createElement('div');
 		const isOutbound = String(msg.direction) === 'outbound';
-		bubble.className = 'message-bubble ' + (isOutbound ? 'sent-message' : 'received-message');
+		bubble.className = 'message-bubble ' + (isOutbound ? 'sent-message' : 'received-message') + (buttons.length > 0 ? ' has-wa-buttons' : '');
 
 		if (isOutbound) {
-			const adminLabel = document.createElement('div');
-			adminLabel.style.fontSize = '0.70rem';
-			adminLabel.style.fontWeight = '600';
-			adminLabel.style.color = '#0b5b50';
-			adminLabel.style.marginBottom = '4px';
-			adminLabel.style.textAlign = 'right';
+			const senderBar = document.createElement('div');
+			senderBar.className = 'wa-sender-bar';
+
+			const pillsWrap = document.createElement('div');
+			pillsWrap.style.display = 'flex';
+			pillsWrap.style.gap = '4px';
+			pillsWrap.style.flexWrap = 'wrap';
+
+			if (ui && ui.is_test) {
+				const testPill = document.createElement('span');
+				testPill.className = 'wa-meta-pill test';
+				testPill.textContent = ui.test_label || 'TESTE';
+				pillsWrap.appendChild(testPill);
+			}
+			if (ui && ui.kind === 'template') {
+				const tplPill = document.createElement('span');
+				tplPill.className = 'wa-meta-pill template';
+				tplPill.textContent = 'Template';
+				pillsWrap.appendChild(tplPill);
+			}
+
+			const adminLabel = document.createElement('span');
+			adminLabel.className = 'wa-sender-name ms-auto';
 			adminLabel.textContent = msg.admin_name ? msg.admin_name : 'Sistema';
-			bubble.appendChild(adminLabel);
+
+			senderBar.appendChild(pillsWrap);
+			senderBar.appendChild(adminLabel);
+			bubble.appendChild(senderBar);
+		} else if (ui && ui.kind === 'button_reply') {
+			const replyTag = document.createElement('div');
+			replyTag.className = 'wa-button-reply-tag';
+			replyTag.innerHTML = `<i class="bi bi-reply-fill"></i><span>Tocou no botão</span>`;
+			bubble.appendChild(replyTag);
 		}
 
-		const content = document.createElement('div');
-		content.className = 'message-content';
-		content.innerHTML = escapeHtml(msg.body || '');
-
-		bubble.appendChild(content);
+		// Mídia no topo do balão (PDF ou Imagem), igual ao WhatsApp
+		const isImage = msg.has_media && msg.download_url && (
+			(msg.media_content_type && msg.media_content_type.startsWith('image/')) ||
+			(msg.media_url && /\.(jpg|jpeg|png|gif|webp)($|\?)/i.test(msg.media_url))
+		);
+		const isPdf = msg.has_media && msg.download_url && (
+			(msg.media_content_type && msg.media_content_type === 'application/pdf') ||
+			(msg.media_url && /\.pdf($|\?)/i.test(msg.media_url))
+		);
 
 		if (msg.has_media && msg.download_url) {
-			const attach = document.createElement('div');
-			attach.className = 'attachment-box';
-
-			const isImage = (msg.media_content_type && msg.media_content_type.startsWith('image/')) ||
-			                (msg.media_url && /\.(jpg|jpeg|png|gif|webp)($|\?)/i.test(msg.media_url));
-
 			if (isImage) {
+				const attach = document.createElement('div');
+				attach.className = 'attachment-box';
+
 				const link = document.createElement('a');
 				link.href = '#';
 				link.onclick = (e) => {
@@ -729,12 +794,13 @@ function renderMessages(messages, scrollToBottom = true) {
 				const img = document.createElement('img');
 				img.src = msg.download_url;
 				img.alt = 'Anexo';
-				img.className = 'img-thumbnail mt-2';
-				img.style.maxHeight = '150px';
-				img.style.maxWidth = '200px';
+				img.style.maxHeight = '220px';
+				img.style.maxWidth = '260px';
+				img.style.borderRadius = '8px';
 				img.style.cursor = 'pointer';
 				img.style.objectFit = 'cover';
-				
+				img.style.display = 'block';
+
 				img.onload = () => {
 					if (scrollToBottom || box.scrollHeight - box.scrollTop <= box.clientHeight + 100) {
 						box.scrollTop = box.scrollHeight;
@@ -743,7 +809,29 @@ function renderMessages(messages, scrollToBottom = true) {
 
 				link.appendChild(img);
 				attach.appendChild(link);
+				bubble.appendChild(attach);
+			} else if (isPdf) {
+				const docCard = document.createElement('a');
+				docCard.className = 'wa-doc-card';
+				docCard.href = '#';
+				const docName = (ui && ui.filename) ? ui.filename : ('documento-' + msg.id + '.pdf');
+				docCard.onclick = (e) => {
+					e.preventDefault();
+					openMediaViewer(msg.download_url, 'application/pdf', docName);
+				};
+				docCard.innerHTML = `
+					<div class="wa-doc-icon">PDF</div>
+					<div class="wa-doc-meta">
+						<div class="wa-doc-name">${escapeHtml(docName)}</div>
+						<div class="wa-doc-sub">Documento PDF • Clique para abrir</div>
+					</div>
+					<i class="bi bi-download" style="color:#54656f; font-size:1.05rem;"></i>
+				`;
+				bubble.appendChild(docCard);
 			} else {
+				const attach = document.createElement('div');
+				attach.className = 'attachment-box';
+
 				const link = document.createElement('a');
 				link.className = 'attachment-link';
 				link.href = '#';
@@ -761,16 +849,67 @@ function renderMessages(messages, scrollToBottom = true) {
 				link.appendChild(icon);
 				link.appendChild(label);
 				attach.appendChild(link);
+				bubble.appendChild(attach);
 			}
+		}
 
-			bubble.appendChild(attach);
+		// Cabeçalho em negrito (mensagens interativas WhatsApp)
+		if (ui && ui.header) {
+			const headerEl = document.createElement('div');
+			headerEl.className = 'wa-header';
+			headerEl.innerHTML = formatWhatsAppText(ui.header);
+			bubble.appendChild(headerEl);
+		}
+
+		// Corpo formatado no padrão nativo do WhatsApp (*negrito*, _itálico_, ~tachado~, `código`, links)
+		let rawBody = String(msg.body || '');
+		const isMediaPlaceholder = msg.has_media && /^\[(image|imagem|foto|photo|video|audio|document|mídia|media)\]$/i.test(rawBody.trim());
+		if (rawBody.trim() === '[reaction]') {
+			rawBody = '👍 Reagiu à mensagem';
+		}
+
+		if (rawBody.trim() !== '' && !isMediaPlaceholder) {
+			const content = document.createElement('div');
+			content.className = 'message-content';
+			content.innerHTML = formatWhatsAppText(rawBody);
+			bubble.appendChild(content);
+		}
+
+		// Rodapé suave (mensagens interativas / templates)
+		if (ui && ui.footer) {
+			const footerEl = document.createElement('div');
+			footerEl.className = 'wa-footer';
+			footerEl.innerHTML = formatWhatsAppText(ui.footer);
+			bubble.appendChild(footerEl);
 		}
 
 		const ts = document.createElement('div');
 		ts.className = 'timestamp';
 		ts.innerHTML = `<span>${msg.created_at ? formatTime(msg.created_at) : ''}</span>${isOutbound ? renderTicks(msg) : ''}`;
-
 		bubble.appendChild(ts);
+
+		// Botões nativos na base do balão (Quick Reply / CTA URL), igual ao WhatsApp
+		if (buttons.length > 0) {
+			const btnWrap = document.createElement('div');
+			btnWrap.className = 'wa-buttons';
+			buttons.forEach(btn => {
+				if (btn.type === 'url' && btn.url) {
+					const a = document.createElement('a');
+					a.className = 'wa-btn-item';
+					a.href = btn.url;
+					a.target = '_blank';
+					a.rel = 'noopener noreferrer';
+					a.innerHTML = `<i class="bi bi-box-arrow-up-right"></i><span>${escapeHtml(btn.title)}</span>`;
+					btnWrap.appendChild(a);
+				} else {
+					const div = document.createElement('div');
+					div.className = 'wa-btn-item';
+					div.innerHTML = `<i class="bi bi-reply-fill"></i><span>${escapeHtml(btn.title)}</span>`;
+					btnWrap.appendChild(div);
+				}
+			});
+			bubble.appendChild(btnWrap);
+		}
 
 		row.appendChild(bubble);
 		box.appendChild(row);
@@ -787,11 +926,11 @@ function renderMessages(messages, scrollToBottom = true) {
 function renderTicks(message) {
 	const status = String(message.status || '').toLowerCase();
 	if (!status) return '';
-	if (status === 'read') return `<span title="Lida">✓✓</span>`;
-	if (status === 'delivered') return `<span title="Entregue">✓✓</span>`;
-	if (status === 'sent' || status === 'queued') return `<span title="Enviada">✓</span>`;
-	if (status === 'failed' || status === 'undelivered') return `<span title="Falhou">!</span>`;
-	return `<span title="${escapeHtml(status)}">✓</span>`;
+	if (status === 'read') return `<span class="wa-tick-read" title="Lida">✓✓</span>`;
+	if (status === 'delivered') return `<span class="wa-tick-delivered" title="Entregue">✓✓</span>`;
+	if (status === 'sent' || status === 'queued') return `<span class="wa-tick-sent" title="Enviada">✓</span>`;
+	if (status === 'failed' || status === 'undelivered') return `<span class="wa-tick-failed" title="Falhou">!</span>`;
+	return `<span class="wa-tick-sent" title="${escapeHtml(status)}">✓</span>`;
 }
 
 function setupSendMessage() {
@@ -927,6 +1066,49 @@ function escapeHtml(text) {
 		.replaceAll('>', '&gt;')
 		.replaceAll('"', '&quot;')
 		.replaceAll("'", '&#039;');
+}
+
+/**
+ * Formata texto seguindo a sintaxe nativa do WhatsApp:
+ * *negrito*, _itálico_, ~tachado~, `código`, ```bloco``` e URLs clicáveis.
+ */
+function formatWhatsAppText(rawText) {
+	let text = escapeHtml(rawText || '');
+	const tokens = [];
+	const pushToken = (html) => {
+		const idx = tokens.length;
+		tokens.push(html);
+		return `\u0000WATOKEN${idx}\u0000`;
+	};
+
+	// 1) Protege blocos de código ```...``` e código inline `...`
+	text = text.replace(/```([\s\S]+?)```/g, (_, code) =>
+		pushToken(`<code class="wa-code">${code}</code>`)
+	);
+	text = text.replace(/`([^`\n]+)`/g, (_, code) =>
+		pushToken(`<code class="wa-code">${code}</code>`)
+	);
+
+	// 2) Protege URLs (evita que "_" dentro da URL vire itálico)
+	text = text.replace(/(https?:\/\/[^\s<]+)/gi, (url) => {
+		const clean = url.replace(/[.,!?;:)]+$/, '');
+		const trail = url.slice(clean.length);
+		return pushToken(`<a href="${clean}" target="_blank" rel="noopener noreferrer" class="wa-link">${clean}</a>`) + trail;
+	});
+
+	// 3) Negrito (*texto* — padrão WhatsApp, ignora "* " de lista)
+	text = text.replace(/(^|[^A-Za-z0-9À-ÿ*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=[^A-Za-z0-9À-ÿ*]|$)/g, '$1<strong>$2</strong>');
+
+	// 4) Itálico (_texto_)
+	text = text.replace(/(^|[^A-Za-z0-9À-ÿ_])_([^\s_](?:[^_\n]*[^\s_])?)_(?=[^A-Za-z0-9À-ÿ_]|$)/g, '$1<em>$2</em>');
+
+	// 5) Tachado (~texto~)
+	text = text.replace(/(^|[^A-Za-z0-9À-ÿ~])~([^\s~](?:[^~\n]*[^\s~])?)~(?=[^A-Za-z0-9À-ÿ~]|$)/g, '$1<del>$2</del>');
+
+	// 6) Restaura tokens protegidos (códigos e links)
+	text = text.replace(/\u0000WATOKEN(\d+)\u0000/g, (_, i) => tokens[Number(i)] ?? '');
+
+	return text;
 }
 
 async function markMessagesAsRead(userId) {

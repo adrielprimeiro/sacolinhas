@@ -94,13 +94,31 @@ class LiveClosingFiveFlowsService
             $lang
         );
 
+        $templateBody = "Oi {$primeiroNome}! Seu resumo da Live #{$liveId} ({$totalItens} peça(s) — R$ {$valorTotalFmt}) já está pronto.\n\n"
+            . "Toque no botão abaixo para receber seu PDF e escolher como deseja prosseguir.";
+
+        $waUi = [
+            'kind'          => 'template',
+            'template_name' => $templateName,
+            'is_test'       => $isTest,
+            'test_label'    => $isTest ? "TESTE • cliente #{$userId} ({$primeiroNome})" : null,
+            'header'        => null,
+            'footer'        => null,
+            'buttons'       => [
+                ['type' => 'reply', 'title' => 'Ver meu resumo'],
+            ],
+        ];
+
         $this->logOutboundMessage(
             $logUserId ?? $userId,
             $liveId,
             $to,
-            ($isTest ? "[TESTE cliente #{$userId} {$primeiroNome}] " : '') . "Template {$templateName}: Oi {$primeiroNome}! Seu resumo da Live #{$liveId} ({$totalItens} peça(s) — R$ {$valorTotalFmt}) está pronto.",
+            $templateBody,
             $isTest ? 'test' : 'first',
-            $res
+            $res,
+            null,
+            null,
+            $waUi
         );
 
         return array_merge($res, [
@@ -199,11 +217,17 @@ class LiveClosingFiveFlowsService
                 $logUserId ?? $userId,
                 $liveId,
                 $to,
-                ($isTest ? "[TESTE {$primeiroNome}] " : '') . $pdfCaption,
+                $pdfCaption,
                 $isTest ? 'test' : 'second',
                 $pdfRes,
                 $pdfInfo['url'],
-                'application/pdf'
+                'application/pdf',
+                [
+                    'kind'       => 'document',
+                    'filename'   => $pdfFilename,
+                    'is_test'    => $isTest,
+                    'test_label' => $isTest ? "TESTE • {$primeiroNome}" : null,
+                ]
             );
 
             if (!$isTest && !empty($pdfRes['success'])) {
@@ -239,13 +263,29 @@ class LiveClosingFiveFlowsService
             $built['footer'] ?? 'Minha Mania Brechó 💖'
         );
 
+        $stage2Ui = [
+            'kind'       => 'interactive_buttons',
+            'flow'       => $flow,
+            'is_test'    => $isTest,
+            'test_label' => $isTest ? "TESTE {$flow} • {$primeiroNome}" : null,
+            'header'     => $built['header'] ?? null,
+            'footer'     => $built['footer'] ?? 'Minha Mania Brechó 💖',
+            'buttons'    => array_values(array_map(
+                fn($b) => ['type' => 'reply', 'title' => (string) ($b['title'] ?? '')],
+                $built['buttons'] ?? []
+            )),
+        ];
+
         $this->logOutboundMessage(
             $logUserId ?? $userId,
             $liveId,
             $to,
-            ($isTest ? "[TESTE {$flow} • {$primeiroNome}]\n" : '') . $built['body'],
+            $built['body'],
             $isTest ? 'test' : 'second',
-            $msgRes
+            $msgRes,
+            null,
+            null,
+            $stage2Ui
         );
 
         return [
@@ -422,6 +462,7 @@ class LiveClosingFiveFlowsService
         string $portalLink,
         string $action
     ): array {
+        $waUi = null;
         if (!empty($replySpec['buttons']) && is_array($replySpec['buttons'])) {
             $res = $this->cloud->sendInteractiveButtons(
                 $toPhone,
@@ -430,8 +471,16 @@ class LiveClosingFiveFlowsService
                 $replySpec['header'] ?? null,
                 $replySpec['footer'] ?? null
             );
-            $btnTitles = implode(' | ', array_map(fn($b) => $b['title'] ?? '', $replySpec['buttons']));
-            $logBody = $replySpec['body'] . "\n[Botões: {$btnTitles}]";
+            $logBody = $replySpec['body'];
+            $waUi = [
+                'kind'    => 'interactive_buttons',
+                'header'  => $replySpec['header'] ?? null,
+                'footer'  => $replySpec['footer'] ?? null,
+                'buttons' => array_values(array_map(
+                    fn($b) => ['type' => 'reply', 'title' => (string) ($b['title'] ?? '')],
+                    $replySpec['buttons']
+                )),
+            ];
         } elseif (!empty($replySpec['cta_text']) && $this->includePortalLinks() && $portalLink !== '') {
             $res = $this->cloud->sendCtaUrlButton(
                 $toPhone,
@@ -441,13 +490,21 @@ class LiveClosingFiveFlowsService
                 $replySpec['header'] ?? null,
                 $replySpec['footer'] ?? 'Minha Mania Brechó 💖'
             );
-            $logBody = $replySpec['body'] . "\n[Botão: {$replySpec['cta_text']} → {$portalLink}]";
+            $logBody = $replySpec['body'];
+            $waUi = [
+                'kind'    => 'cta_url',
+                'header'  => $replySpec['header'] ?? null,
+                'footer'  => $replySpec['footer'] ?? 'Minha Mania Brechó 💖',
+                'buttons' => [
+                    ['type' => 'url', 'title' => (string) $replySpec['cta_text'], 'url' => $portalLink],
+                ],
+            ];
         } else {
             $res = $this->cloud->sendText($toPhone, $replySpec['body'], false);
             $logBody = $replySpec['body'];
         }
 
-        $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res);
+        $this->logOutboundMessage($userId, $liveId, $toPhone, $logBody, 'chat', $res, null, null, $waUi);
 
         return array_merge($res, ['handled' => true, 'action' => $action]);
     }
@@ -966,11 +1023,19 @@ class LiveClosingFiveFlowsService
         string $messageType,
         array $res,
         ?string $mediaUrl = null,
-        ?string $mediaContentType = null
+        ?string $mediaContentType = null,
+        ?array $waUi = null
     ): void {
         try {
             $wamid = $res['message_id'] ?? null;
             $status = !empty($res['success']) ? 'sent' : 'failed';
+            $rawPayload = $res['raw'] ?? $res;
+            if ($waUi !== null) {
+                if (!is_array($rawPayload)) {
+                    $rawPayload = ['meta' => $rawPayload];
+                }
+                $rawPayload['wa_ui'] = $waUi;
+            }
             DB::table('whatsapp_messages')->insert([
                 'user_id'            => $userId,
                 'live_id'            => $liveId,
@@ -988,7 +1053,7 @@ class LiveClosingFiveFlowsService
                 'message_type'       => $messageType,
                 'wa_id'              => MetaWhatsappCloudService::normalizeBrazilPhone($to),
                 'failed_reason'      => $status === 'failed' ? mb_substr((string) ($res['error'] ?? 'Falha Meta Cloud API'), 0, 250) : null,
-                'raw_payload'        => json_encode($res['raw'] ?? $res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'raw_payload'        => json_encode($rawPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'status_updated_at'  => now(),
                 'created_at'         => now(),
                 'updated_at'         => now(),
