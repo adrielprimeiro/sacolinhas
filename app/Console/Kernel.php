@@ -14,6 +14,7 @@ class Kernel extends ConsoleKernel
         $schedule->command('me:sync')->everyThreeHours();
         $schedule->command('portal:cancelar-expirados')->hourly();
         $schedule->command('whatsapp:process-live-followups')->everyFifteenMinutes()->withoutOverlapping();
+        $schedule->command('whatsapp:process-bag-reminders')->dailyAt('10:00')->timezone('America/Sao_Paulo')->withoutOverlapping();
         $schedule->command('lives:clean-old-recordings --days=15 --clean-duplicate-cuts')->dailyAt('04:00');
     }
 

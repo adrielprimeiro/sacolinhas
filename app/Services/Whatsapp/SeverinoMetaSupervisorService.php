@@ -30,8 +30,8 @@ class SeverinoMetaSupervisorService
     }
 
     /**
-     * Dispara alerta simultâneo (ntfy push urgente + WhatsApp Oficial) para o supervisor
-     * com cooldown único de 60s por cliente.
+     * Dispara alerta ao supervisor apenas se META_WA_SUPERVISOR_ALERTS_ENABLED=true.
+     * Desativado por padrão por decisão operacional (sem ntfy nem alerta no WhatsApp pessoal).
      */
     public function notifyAdminAllChannels(
         int $clientUserId,
@@ -39,6 +39,14 @@ class SeverinoMetaSupervisorService
         string $reason = 'clicou em Falar com Equipe',
         bool $bypassCooldown = false
     ): array {
+        if (!config('services.whatsapp_cloud.supervisor_alerts_enabled', false)) {
+            Log::info('SeverinoMetaSupervisor: alertas externos (ntfy/WhatsApp) desativados por configuração.', [
+                'client_user_id' => $clientUserId,
+                'reason'         => $reason,
+            ]);
+            return ['success' => true, 'skipped' => 'alerts_disabled'];
+        }
+
         $cooldownKey = "severino_alert_cooldown_{$clientUserId}";
         if (!$bypassCooldown && !Cache::add($cooldownKey, now()->toDateTimeString(), now()->addSeconds(60))) {
             Log::info('SeverinoMetaSupervisor: alerta ignorado por cooldown de 60s.', [
@@ -65,9 +73,17 @@ class SeverinoMetaSupervisorService
         ?int $liveId = null,
         string $reason = 'clicou em Falar com Equipe'
     ): array {
+        if (!config('services.whatsapp_cloud.supervisor_alerts_enabled', false)) {
+            return ['success' => true, 'skipped' => 'alerts_disabled'];
+        }
+
         $topic = trim((string) config('services.whatsapp_cloud.ntfy_topic', ''));
         if ($topic === '') {
             return ['success' => false, 'skipped' => 'ntfy_topic_not_configured'];
+        }
+
+        if (!config('services.whatsapp_cloud.supervisor_alerts_enabled', false)) {
+            return ['success' => true, 'skipped' => 'alerts_disabled'];
         }
 
         $client = User::find($clientUserId);
@@ -122,6 +138,10 @@ class SeverinoMetaSupervisorService
         string $reason = 'clicou em Falar com Equipe',
         bool $bypassCooldown = false
     ): array {
+        if (!config('services.whatsapp_cloud.supervisor_alerts_enabled', false)) {
+            return ['success' => true, 'skipped' => 'alerts_disabled'];
+        }
+
         $client = User::find($clientUserId);
         $clientName = trim((string) ($client?->name ?? "Cliente #{$clientUserId}"));
         $clientPhone = trim((string) ($client?->whatsapp ?: ($client?->phone ?: '')));
@@ -225,6 +245,10 @@ class SeverinoMetaSupervisorService
         string $reason = 'clicou em Falar com Equipe',
         bool $bypassCooldown = false
     ): array {
+        if (!config('services.whatsapp_cloud.supervisor_alerts_enabled', false)) {
+            return ['success' => true, 'skipped' => 'alerts_disabled'];
+        }
+
         $client = User::find($clientUserId);
         $clientName = trim((string) ($client?->name ?? "Cliente #{$clientUserId}"));
 

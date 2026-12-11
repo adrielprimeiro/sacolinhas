@@ -947,6 +947,14 @@ class PedidoController extends Controller
 
             DB::commit();
 
+            if ($novoStatus === 'cancelado' && $statusAnterior !== 'cancelado' && (empty($pedido->brecho_id) || (int) $pedido->brecho_id === 1) && !empty($pedido->user_id)) {
+                app(\App\Services\Whatsapp\LiveClosingFollowupService::class)->assignConversationToSamira(
+                    (int) $pedido->user_id,
+                    $pedido->live_id ? (int) $pedido->live_id : null,
+                    "Pedido #{$pedido->numero_pedido} cancelado — retirar itens fisicamente"
+                );
+            }
+
             Log::info('✅ Status do pedido e itens associados atualizados', [
                 'pedido_id' => $pedidoId,
                 'status_anterior_pedido' => $statusAnterior,

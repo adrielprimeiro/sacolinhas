@@ -457,6 +457,13 @@ class LiveClosingFiveFlowsService
                 'footer' => 'Minha Mania Brechó 💖',
             ],
 
+            'vou_juntar_mais' => [
+                'body' => "Combinado, *{$primeiroNome}*! 🛍️💖\n\n"
+                    . "Aproveite as próximas lives para completar a sua caixinha dentro do prazo de 30 dias. Quando quiser calcular o frete e fechar o envio, é só me chamar por aqui!",
+                'cta_text' => null,
+                'footer' => null,
+            ],
+
             default => null,
         };
 
@@ -466,17 +473,16 @@ class LiveClosingFiveFlowsService
 
         if ($action === 'falar_equipe') {
             app(LiveClosingFollowupService::class)->markPaused($userId, $liveId, 'human_support', 'Cliente clicou em Falar com Equipe');
-            AlertAdminTeamSupportJob::dispatch($userId, $liveId, 'clicou em Falar com Equipe')
-                ->onQueue('whatsapp');
         } elseif ($action === 'pagar_cartao') {
             app(LiveClosingFollowupService::class)->markPaused($userId, $liveId, 'human_support', 'Cliente solicitou pagamento no cartão');
         } elseif ($action === 'confirmar_desistencia') {
-            app(LiveClosingFollowupService::class)->markPaused($userId, $liveId, 'declined', 'Cliente confirmou Não vou ficar');
-            AlertAdminTeamSupportJob::dispatch(
+            $followupSvc = app(LiveClosingFollowupService::class);
+            $followupSvc->markPaused($userId, $liveId, 'declined', 'Cliente confirmou Não vou ficar');
+            $followupSvc->assignConversationToSamira(
                 $userId,
                 $liveId,
-                'confirmou NÃO VOU FICAR (liberar peças ao estoque)'
-            )->onQueue('whatsapp');
+                'Cliente confirmou Não vou ficar — retirar itens fisicamente da sacolinha'
+            );
         }
 
         return $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, $action);

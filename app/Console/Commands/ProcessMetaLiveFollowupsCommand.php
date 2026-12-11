@@ -48,7 +48,7 @@ class ProcessMetaLiveFollowupsCommand extends Command
         $summary = $service->processPendingFollowups($dryRun);
 
         $this->info(sprintf(
-            'Régua 24h (%s | %s): checadas=%d | pausadas_trava=%d | tpl_nao_abriu=%d | toque1=%d | toque2=%d | vencidas=%d | ntfy=%d',
+            'Régua 24h (%s | %s): checadas=%d | pausadas_trava=%d | tpl_nao_abriu=%d | toque1=%d | toque2=%d | vencidas=%d | atrib_samira=%d',
             $dryRun ? 'DRY-RUN' : 'LIVE',
             $summary['now_brt'] ?? now()->format('H:i'),
             $summary['checked'] ?? 0,
@@ -57,7 +57,7 @@ class ProcessMetaLiveFollowupsCommand extends Command
             $summary['touch1_sent'] ?? 0,
             $summary['touch2_sent'] ?? 0,
             $summary['marked_expired'] ?? 0,
-            $summary['expired_ntfy_sent'] ?? 0
+            $summary['assigned_samira'] ?? 0
         ));
 
         foreach (($summary['details'] ?? []) as $d) {

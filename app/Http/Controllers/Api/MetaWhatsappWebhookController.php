@@ -207,6 +207,10 @@ class MetaWhatsappWebhookController extends Controller
             $lowerBtn = mb_strtolower($buttonText . ' ' . $buttonPayload);
             if (str_contains($lowerBtn, 'não vou ficar') || str_contains($lowerBtn, 'nao vou ficar')) {
                 $flows->handleInteractiveButtonTap($user->id, $liveId, $fromWaId, 'nao_vou_ficar:' . ($liveId ?: 0));
+            } elseif (str_contains($lowerBtn, 'frete') || str_contains($lowerBtn, 'envio')) {
+                $flows->handleInteractiveButtonTap($user->id, $liveId, $fromWaId, 'quero_envio:' . ($liveId ?: 0));
+            } elseif (str_contains($lowerBtn, 'equipe') || str_contains($lowerBtn, 'ajustar')) {
+                $flows->handleInteractiveButtonTap($user->id, $liveId, $fromWaId, 'falar_equipe:' . ($liveId ?: 0));
             } elseif (str_contains($lowerBtn, 'resumo') || str_contains($lowerBtn, 'confirm') || str_contains($lowerBtn, 'revisar')) {
                 if ($liveId) {
                     $flows->sendStage2Flow($user->id, $liveId, $fromWaId);

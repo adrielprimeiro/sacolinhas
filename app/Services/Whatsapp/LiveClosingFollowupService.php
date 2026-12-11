@@ -202,6 +202,74 @@ class LiveClosingFollowupService
     }
 
     /**
+     * Atribui automaticamente a conversa no /admin/chat para a Samira
+     * retirar fisicamente os itens da sacolinha quando houver cancelamento/desistência/vencimento.
+     */
+    public function assignConversationToSamira(int $userId, ?int $liveId = null, string $reason = 'Retirada física de itens cancelados'): bool
+    {
+        try {
+            $samiraId = (int) config('services.whatsapp_cloud.samira_admin_id', 227);
+            $exists = $samiraId > 0 && DB::table('users')
+                ->where('id', $samiraId)
+                ->where(function ($q) {
+                    $q->where('is_admin', 1)->orWhereIn('role', ['admin', 'admin_master']);
+                })
+                ->exists();
+
+            if (!$exists) {
+                $samiraId = (int) (DB::table('users')
+                    ->where('name', 'like', '%Samira%')
+                    ->where(function ($q) {
+                        $q->where('is_admin', 1)->orWhereIn('role', ['admin', 'admin_master']);
+                    })
+                    ->value('id') ?? 0);
+            }
+
+            if ($samiraId <= 0) {
+                Log::warning('LiveClosingFollowupService: usuária Samira não encontrada para atribuição automática.', [
+                    'user_id' => $userId,
+                    'reason'  => $reason,
+                ]);
+                return false;
+            }
+
+            $lastInboundAt = DB::table('whatsapp_messages')
+                ->where('user_id', $userId)
+                ->where('direction', 'inbound')
+                ->max('created_at');
+
+            $expiresAt = $lastInboundAt ? Carbon::parse($lastInboundAt)->addHours(24) : null;
+            $now = now();
+
+            DB::table('chat_assignments')->updateOrInsert(
+                ['user_id' => $userId],
+                [
+                    'assigned_admin_id'    => $samiraId,
+                    'assigned_by_admin_id' => $samiraId,
+                    'assigned_at'          => $now,
+                    'expires_at'           => $expiresAt,
+                    'created_at'           => $now,
+                    'updated_at'           => $now,
+                ]
+            );
+
+            Log::info('LiveClosingFollowupService: conversa atribuída automaticamente à Samira para retirada física.', [
+                'user_id'           => $userId,
+                'live_id'           => $liveId,
+                'assigned_admin_id' => $samiraId,
+                'reason'            => $reason,
+            ]);
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::error('LiveClosingFollowupService::assignConversationToSamira erro: ' . $e->getMessage(), [
+                'user_id' => $userId,
+            ]);
+            return false;
+        }
+    }
+
+    /**
      * Avalia as 5 travas anti-falso-devedor em tempo real.
      * Retorna null se a cliente REALMENTE segue elegível para lembrete, ou ['status' => ..., 'reason' => ...] caso deva pausar.
      */
@@ -387,7 +455,7 @@ class LiveClosingFollowupService
             'touch1_sent'        => 0,
             'touch2_sent'        => 0,
             'marked_expired'     => 0,
-            'expired_ntfy_sent'  => 0,
+            'assigned_samira'    => 0,
             'details'            => [],
         ];
 
@@ -488,10 +556,14 @@ class LiveClosingFollowupService
                         DB::table('live_closing_followups')
                             ->where('id', $row->id)
                             ->update([
-                                'status'       => 'expired',
-                                'pause_reason' => 'Não abriu o resumo no prazo de 24h',
-                                'updated_at'   => now(),
+                                'status'              => 'expired',
+                                'pause_reason'        => 'Não abriu o resumo no prazo de 24h',
+                                'expired_notified_at' => now(),
+                                'updated_at'          => now(),
                             ]);
+                        if ($this->assignConversationToSamira((int) $row->user_id, (int) $row->live_id, 'Prazo 24h vencido (não abriu resumo) — retirar itens')) {
+                            $summary['assigned_samira']++;
+                        }
                     }
                     continue;
                 }
@@ -551,10 +623,14 @@ class LiveClosingFollowupService
                     DB::table('live_closing_followups')
                         ->where('id', $row->id)
                         ->update([
-                            'status'       => 'expired',
-                            'pause_reason' => 'Prazo de 24h encerrado sem confirmação de pagamento',
-                            'updated_at'   => now(),
+                            'status'              => 'expired',
+                            'pause_reason'        => 'Prazo de 24h encerrado sem confirmação de pagamento',
+                            'expired_notified_at' => now(),
+                            'updated_at'          => now(),
                         ]);
+                    if ($this->assignConversationToSamira((int) $row->user_id, (int) $row->live_id, 'Prazo 24h vencido sem pagamento — retirar itens')) {
+                        $summary['assigned_samira']++;
+                    }
                 }
                 continue;
             }
@@ -640,11 +716,6 @@ class LiveClosingFollowupService
                     }
                 }
             }
-        }
-
-        // Resumo consolidado de vencidas (> 24h) para a equipe via ntfy (09:00–20:00)
-        if (!$inQuietHours && $hourFloat <= 20.0) {
-            $summary['expired_ntfy_sent'] = $this->notifyTeamExpiredBatch($dryRun);
         }
 
         return $summary;

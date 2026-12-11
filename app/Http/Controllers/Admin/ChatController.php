@@ -78,8 +78,34 @@ class ChatController extends Controller
 
 		$conversations = $query->get();
 
+		// Mapa de cancelamentos/vencimentos recentes ainda com peças abertas na sacolinha (para a Samira retirar fisicamente)
+		$removalAlertsByUser = [];
+		if ($isMaster && \Illuminate\Support\Facades\Schema::hasTable('live_closing_followups')) {
+			$pendingRemovals = DB::table('live_closing_followups as f')
+				->whereIn('f.status', ['declined', 'expired'])
+				->where('f.updated_at', '>=', now()->subDays(7))
+				->whereExists(function ($q) {
+					$q->select(DB::raw(1))
+					  ->from('sacolinhas as s')
+					  ->whereColumn('s.user_id', 'f.user_id')
+					  ->whereColumn('s.live_id', 'f.live_id')
+					  ->where('s.status', '!=', 'pedido');
+				})
+				->orderByDesc('f.id')
+				->get(['f.user_id', 'f.live_id', 'f.status']);
+
+			foreach ($pendingRemovals as $pr) {
+				if (!isset($removalAlertsByUser[$pr->user_id])) {
+					$removalAlertsByUser[$pr->user_id] = [
+						'status'  => $pr->status,
+						'live_id' => (int) $pr->live_id,
+					];
+				}
+			}
+		}
+
 		// Adiciona contagem de não lidas e calcula window_expires_at
-		$conversations->each(function ($conv) use ($isMaster) {
+		$conversations->each(function ($conv) use ($isMaster, $removalAlertsByUser) {
 			$conv->unread_count = DB::table('whatsapp_messages')
 				->where('user_id', $conv->user_id)
 				->where('direction', 'inbound')
@@ -122,6 +148,7 @@ class ChatController extends Controller
 				$conv->ai_paused = $aiState['paused'];
 				$conv->ai_escalation_reason = $aiState['reason'];
 				$conv->ai_in_human_cooldown = $aiState['in_human_cooldown'];
+				$conv->pending_physical_removal = $removalAlertsByUser[$conv->user_id] ?? null;
 			}
 		});
 

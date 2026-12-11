@@ -57,10 +57,14 @@ return [
         'closing_lang'     => env('META_WA_CLOSING_LANG', 'pt_BR'),
         'supervisor_phone' => env('META_WA_SUPERVISOR_PHONE', '+5548984136870'),
         'alert_template'       => env('META_WA_ALERT_TEMPLATE', 'alerta_atendimento_equipe'),
-        'ntfy_topic'           => env('META_WA_NTFY_TOPIC', ''),
-        'include_portal_links' => filter_var(env('META_WA_INCLUDE_PORTAL_LINKS', false), FILTER_VALIDATE_BOOLEAN),
-        'followup_24h_enabled' => filter_var(env('META_WA_FOLLOWUP_24H_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
-        'reminder_template'    => env('META_WA_REMINDER_TEMPLATE', 'lembrete_resumo_live'),
+        'ntfy_topic'                => env('META_WA_NTFY_TOPIC', ''),
+        'supervisor_alerts_enabled' => filter_var(env('META_WA_SUPERVISOR_ALERTS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'samira_admin_id'           => (int) env('META_WA_SAMIRA_ADMIN_ID', 227),
+        'include_portal_links'      => filter_var(env('META_WA_INCLUDE_PORTAL_LINKS', false), FILTER_VALIDATE_BOOLEAN),
+        'followup_24h_enabled'      => filter_var(env('META_WA_FOLLOWUP_24H_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'reminder_template'         => env('META_WA_REMINDER_TEMPLATE', 'lembrete_resumo_live'),
+        'bag_30d_reminders_enabled' => filter_var(env('META_WA_BAG_30D_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'bag_reminder_template'     => env('META_WA_BAG_REMINDER_TEMPLATE', 'aviso_sacolinha_prazo'),
     ],
 	
 	'gemini' => [

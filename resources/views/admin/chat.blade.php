@@ -603,7 +603,12 @@ function renderConversations() {
 		const aiBadge = (isMaster && conv.ai_paused && conv.ai_escalation_reason)
 			? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#fef3c7;color:#92400e;vertical-align:middle;margin-left:4px;" title="${escapeHtml(conv.ai_escalation_reason)}">⚠️ Humano</span>`
 			: '';
-		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}${channelBadge}${aiBadge}</h6>`;
+		const removalBadge = (isMaster && conv.pending_physical_removal)
+			? (conv.pending_physical_removal.status === 'declined'
+				? ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#fee2e2;color:#991b1b;vertical-align:middle;margin-left:4px;" title="Cliente desistiu — retirar itens fisicamente da sacolinha">📦 Retirar #${escapeHtml(conv.pending_physical_removal.live_id)}</span>`
+				: ` <span style="display:inline-block;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;background:#ffedd5;color:#9a3412;vertical-align:middle;margin-left:4px;" title="Prazo 24h vencido — conferir e retirar itens fisicamente">⏰ Venceu #${escapeHtml(conv.pending_physical_removal.live_id)}</span>`)
+			: '';
+		let infoHTML = `<h6 class="conversation-name">${escapeHtml(conv.user_name || 'Usuário #' + conv.user_id)}${channelBadge}${aiBadge}${removalBadge}</h6>`;
 		if (conv.last_message_has_media === 1) {
 			const isPdfLast = String(conv.last_media_content_type || '').toLowerCase() === 'application/pdf';
 			const mediaIcon = isPdfLast ? 'bi-file-earmark-pdf-fill text-danger' : 'bi-image';
