@@ -36,6 +36,11 @@ class LiveClosingFiveFlowsService
         $this->cloud = $cloud;
     }
 
+    protected function includePortalLinks(): bool
+    {
+        return (bool) config('services.whatsapp_cloud.include_portal_links', false);
+    }
+
     /**
      * ETAPA 1 — Dispara o Template Utilitário Oficial (com botão clicável "Ver meu resumo").
      * Custa apenas 1 mensagem Utility (~R$ 0,04) e abre janela GRATUITA de 24h assim que a cliente toca no botão.
@@ -158,8 +163,10 @@ class LiveClosingFiveFlowsService
         $oldestDateFmt = $resolved['oldestItemDateFmt'] ?? $aberturaFmt;
         $isExpired = !empty($resolved['isExpired']);
 
-        // Link curto autologin sem senha (https://minhamania.net/p/XXXXXXXXXX)
-        $portalLink = $this->makeShortPortalLink($userId, "/portal/boas-vindas?flow={$flow}");
+        // Link curto autologin sem senha (apenas quando META_WA_INCLUDE_PORTAL_LINKS=true)
+        $portalLink = $this->includePortalLinks()
+            ? $this->makeShortPortalLink($userId, "/portal/boas-vindas?flow={$flow}")
+            : '';
 
         // 1) Garante e envia o PDF da live (prioriza upload direto na Media API da Meta para 100% de confiabilidade)
         $pdfInfo = $this->ensureLivePdfReady($userId, $liveId, !$isTest);
@@ -263,7 +270,8 @@ class LiveClosingFiveFlowsService
         $primeiroNome = trim(explode(' ', trim((string) ($user?->name ?? '')))[0] ?? '') ?: 'amiga';
         $pix = self::PIX_KEY_MATRIZ;
 
-        $portalLink = $this->makeShortPortalLink($userId);
+        $includePortal = $this->includePortalLinks();
+        $portalLink = $includePortal ? $this->makeShortPortalLink($userId) : '';
 
         // Parse formato "acao:liveId" ou "acao"
         $parts = explode(':', $buttonId);
@@ -288,45 +296,68 @@ class LiveClosingFiveFlowsService
 
             'quitar_sacolinha' => [
                 'body' => "Perfeito, *{$primeiroNome}*! ✅\n\n"
-                    . "Assim que você enviar o comprovante do *PIX* (`{$pix}`) ou pedir o link do cartão aqui, nossa equipe já deixa seus itens separadinhos na sua sacolinha! 🛍️",
+                    . "Assim que você enviar o comprovante do *PIX* ({$pix}) ou pedir o link do cartão aqui, nossa equipe já deixa seus itens separadinhos na sua sacolinha! 🛍️",
                 'cta_text' => null,
                 'footer' => null,
             ],
 
-            'confirmar_clube' => [
-                'body' => "Tudo certinho, *{$primeiroNome}*! 👑\n"
-                    . "Suas peças já foram adicionadas à sua sacolinha do *Clube Mania*.\n\n"
-                    . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui!\n\n"
-                    . "Para acompanhar suas compras toque no botão abaixo:",
-                'cta_text' => 'Portal do Clube',
-                'footer' => 'Clube Mania • Acesso sem senha',
-            ],
+            'confirmar_clube' => $includePortal
+                ? [
+                    'body' => "Tudo certinho, *{$primeiroNome}*! 👑\n"
+                        . "Suas peças já foram adicionadas à sua sacolinha do *Clube Mania*.\n\n"
+                        . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui!\n\n"
+                        . "Para acompanhar suas compras toque no botão abaixo:",
+                    'cta_text' => 'Portal do Clube',
+                    'footer' => 'Clube Mania • Acesso sem senha',
+                ]
+                : [
+                    'body' => "Tudo certinho, *{$primeiroNome}*! 👑\n"
+                        . "Suas peças já foram adicionadas à sua sacolinha do *Clube Mania*.\n\n"
+                        . "Quando quiser pedir o envio com o benefício do Clube, é só me chamar por aqui!",
+                    'cta_text' => null,
+                    'footer' => null,
+                ],
 
             'quero_envio' => $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, null, $portalLink),
 
             'confirmar_envio_final' => [
                 'body' => "Perfeito, *{$primeiroNome}*! ✅\n\n"
-                    . "Já deixamos anotado o seu pedido de envio. Assim que você enviar o comprovante do *PIX* (`{$pix}`) ou pedir o link do cartão aqui, nossa equipe já prepara a sua caixinha! 📦",
+                    . "Já deixamos anotado o seu pedido de envio. Assim que você enviar o comprovante do *PIX* ({$pix}) ou pedir o link do cartão aqui, nossa equipe já prepara a sua caixinha! 📦",
                 'cta_text' => null,
                 'footer' => null,
             ],
 
-            'pagar_cartao' => [
-                'body' => "Claro, *{$primeiroNome}*! 💳\n\n"
-                    . "• Toque no botão abaixo para pagar no cartão de crédito direto pelo seu portal (entra sem senha), ou\n"
-                    . "• Aguarde um instante que nossa equipe te manda o link aqui:",
-                'cta_text' => 'Pagar no Cartão',
-                'footer' => 'Pagamento seguro • Minha Mania',
-            ],
+            'pagar_cartao' => $includePortal
+                ? [
+                    'body' => "Claro, *{$primeiroNome}*! 💳\n\n"
+                        . "• Toque no botão abaixo para pagar no cartão de crédito direto pelo seu portal (entra sem senha), ou\n"
+                        . "• Aguarde um instante que nossa equipe te manda o link aqui:",
+                    'cta_text' => 'Pagar no Cartão',
+                    'footer' => 'Pagamento seguro • Minha Mania',
+                ]
+                : [
+                    'body' => "Claro, *{$primeiroNome}*! 💳\n\n"
+                        . "Aguarde um instante que nossa equipe já te envia o link do cartão por aqui!",
+                    'cta_text' => null,
+                    'footer' => null,
+                ],
 
-            'regularizar_pendencia' => [
-                'body' => "Obrigado, *{$primeiroNome}*! 💛\n\n"
-                    . "• Você pode regularizar pelo *PIX* (`{$pix}` e mandar o comprovante aqui),\n"
-                    . "• Pedir o link do cartão ou\n"
-                    . "• Resolver em 1 toque no botão abaixo:",
-                'cta_text' => 'Regularizar Agora',
-                'footer' => 'Acesso direto sem senha • Minha Mania',
-            ],
+            'regularizar_pendencia' => $includePortal
+                ? [
+                    'body' => "Obrigado, *{$primeiroNome}*! 💛\n\n"
+                        . "• Você pode regularizar pelo *PIX* ({$pix} e mandar o comprovante aqui),\n"
+                        . "• Pedir o link do cartão ou\n"
+                        . "• Resolver em 1 toque no botão abaixo:",
+                    'cta_text' => 'Regularizar Agora',
+                    'footer' => 'Acesso direto sem senha • Minha Mania',
+                ]
+                : [
+                    'body' => "Obrigado, *{$primeiroNome}*! 💛\n\n"
+                        . "• Você pode regularizar pelo *PIX* ({$pix} e mandar o comprovante aqui)\n"
+                        . "• Ou pedir o link do cartão por aqui que nossa equipe te envia!",
+                    'cta_text' => null,
+                    'footer' => null,
+                ],
 
             'falar_equipe' => [
                 'body' => "Combinado, *{$primeiroNome}*! 💬\n\n"
@@ -372,7 +403,7 @@ class LiveClosingFiveFlowsService
         }
 
         $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
-        $portalLink = $this->makeShortPortalLink($userId);
+        $portalLink = $this->includePortalLinks() ? $this->makeShortPortalLink($userId) : '';
         $replySpec = $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, $cep8, $portalLink);
 
         $res = $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, 'cep_quote');
@@ -401,7 +432,7 @@ class LiveClosingFiveFlowsService
             );
             $btnTitles = implode(' | ', array_map(fn($b) => $b['title'] ?? '', $replySpec['buttons']));
             $logBody = $replySpec['body'] . "\n[Botões: {$btnTitles}]";
-        } elseif (!empty($replySpec['cta_text'])) {
+        } elseif (!empty($replySpec['cta_text']) && $this->includePortalLinks() && $portalLink !== '') {
             $res = $this->cloud->sendCtaUrlButton(
                 $toPhone,
                 $replySpec['body'],
@@ -494,13 +525,15 @@ class LiveClosingFiveFlowsService
             $resumoLinhas[] = '*Valor Total: R$ ' . number_format($valorTotal, 2, ',', '.') . '*';
         }
 
+        $includePortal = $this->includePortalLinks();
         $body = "Perfeito, *{$primeiroNome}*! 🛍️\n"
             . "Para manter suas peças reservadas na sacolinha {$prazoTxt}:\n\n"
             . implode("\n", $resumoLinhas) . "\n\n"
             . "Para confirmar o pagamento:\n"
             . "• *PIX:* {$pix} (envie o comprovante aqui mesmo!)\n"
-            . "• *Cartão de crédito:* me avisa aqui ou\n"
-            . "• *Acesse:* {$portalLink}";
+            . ($includePortal && $portalLink !== ''
+                ? "• *Cartão de crédito:* me avisa aqui ou\n• *Acesse:* {$portalLink}"
+                : "• *Cartão de crédito:* me avisa aqui que te envio o link");
 
         return [
             'body'    => $body,
@@ -508,7 +541,7 @@ class LiveClosingFiveFlowsService
                 ['id' => "quitar_sacolinha:{$liveSuffix}", 'title' => 'Quitar'],
                 ['id' => "falar_equipe:{$liveSuffix}",     'title' => 'Falar com Equipe'],
             ],
-            'footer'  => 'Acesso direto sem senha • Minha Mania',
+            'footer'  => $includePortal ? 'Acesso direto sem senha • Minha Mania' : null,
         ];
     }
 
@@ -520,15 +553,24 @@ class LiveClosingFiveFlowsService
     protected function buildShippingQuoteReply(?User $user, string $primeiroNome, ?int $liveId, ?string $cepOverride = null, ?string $portalLink = null): array
     {
         $pix = self::PIX_KEY_MATRIZ;
+        $includePortal = $this->includePortalLinks();
 
-        $fallback = [
-            'body' => "Ótimo, *{$primeiroNome}*!\n"
-                . "📦 Vamos preparar o seu envio.\n\n"
-                . "• Me manda aqui o seu *CEP* que eu calculo o frete na hora, ou\n"
-                . "• Toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
-            'cta_text' => 'Calcular e Enviar',
-            'footer'   => 'Acesso direto sem senha • Minha Mania',
-        ];
+        $fallback = $includePortal
+            ? [
+                'body' => "Ótimo, *{$primeiroNome}*!\n"
+                    . "📦 Vamos preparar o seu envio.\n\n"
+                    . "• Me manda aqui o seu *CEP* que eu calculo o frete na hora, ou\n"
+                    . "• Toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
+                'cta_text' => 'Calcular e Enviar',
+                'footer'   => 'Acesso direto sem senha • Minha Mania',
+            ]
+            : [
+                'body' => "Ótimo, *{$primeiroNome}*!\n"
+                    . "📦 Vamos preparar o seu envio.\n\n"
+                    . "Me manda aqui o seu *CEP* (apenas os 8 números) que eu calculo o frete na hora pra você!",
+                'cta_text' => null,
+                'footer'   => null,
+            ];
 
         if (!$user) {
             return $fallback;
@@ -655,7 +697,7 @@ class LiveClosingFiveFlowsService
 
             $freteFmt = number_format($valorFrete, 2, ',', '.');
             $liveSuffix = $liveId ? (string) $liveId : '0';
-            $linkSite = $portalLink ?: $this->makeShortPortalLink($user->id);
+            $linkSite = $includePortal ? ($portalLink ?: $this->makeShortPortalLink($user->id)) : '';
 
             $body = "Ótimo, *{$primeiroNome}*!\n"
                 . "📦 Já calculei o valor do frete.\n"
@@ -663,8 +705,9 @@ class LiveClosingFiveFlowsService
                 . implode("\n", $resumoLinhas) . "\n\n"
                 . "Para confirmar o pagamento:\n"
                 . "• *PIX:* {$pix} (envie o comprovante aqui mesmo!)\n"
-                . "• *Cartão de crédito:* me avisa aqui ou\n"
-                . "• *Acesse:* {$linkSite}";
+                . ($includePortal && $linkSite !== ''
+                    ? "• *Cartão de crédito:* me avisa aqui ou\n• *Acesse:* {$linkSite}"
+                    : "• *Cartão de crédito:* me avisa aqui que te envio o link");
 
             return [
                 'body'    => $body,
@@ -672,7 +715,7 @@ class LiveClosingFiveFlowsService
                     ['id' => "confirmar_envio_final:{$liveSuffix}", 'title' => 'Quitar e Enviar'],
                     ['id' => "falar_equipe:{$liveSuffix}",          'title' => 'Falar com Equipe'],
                 ],
-                'footer'  => 'Acesso direto sem senha • Minha Mania',
+                'footer'  => $includePortal ? 'Acesso direto sem senha • Minha Mania' : null,
             ];
         } catch (\Throwable $e) {
             Log::warning('buildShippingQuoteReply fallback: ' . $e->getMessage(), [
@@ -702,6 +745,7 @@ class LiveClosingFiveFlowsService
         string $portalLink
     ): array {
         $pix = self::PIX_KEY_MATRIZ;
+        $includePortal = $this->includePortalLinks();
         $pecasTxt = $qtdLive === 1 ? '1 peça' : "{$qtdLive} peças";
         $saldoLinha = $saldoCliente > 0
             ? "💰 *Seu saldo/crédito:* R$ {$saldoFmt}\n"
@@ -718,7 +762,9 @@ class LiveClosingFiveFlowsService
                     . "Pagamento:\n"
                     . "• *PIX:* {$pix}\n"
                     . "• *Cartão de crédito:* me pede aqui que te envio o link\n\n"
-                    . "📲 Prefere ver fotos, simular frete ou pagar no cartão sozinha? Acesse (sem senha):\n{$portalLink}\n\n"
+                    . ($includePortal && $portalLink !== ''
+                        ? "📲 Prefere ver fotos, simular frete ou pagar no cartão sozinha? Acesse (sem senha):\n{$portalLink}\n\n"
+                        : '')
                     . "Como prefere seguir?",
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Guardar Sacolinha'],
@@ -736,8 +782,10 @@ class LiveClosingFiveFlowsService
                     . "Agora é hora de escolher:\n"
                     . "• *PIX:* {$pix}\n"
                     . "• *Cartão de crédito:* me pede aqui que te envio o link\n"
-                    . "• *Sacolinha:* você pode abrir uma nova e juntar peças por até *30 dias*.\n\n"
-                    . "📲 Atalho pro seu portal (sem senha):\n{$portalLink}",
+                    . "• *Sacolinha:* você pode abrir uma nova e juntar peças por até *30 dias*."
+                    . ($includePortal && $portalLink !== ''
+                        ? "\n\n📲 Atalho pro seu portal (sem senha):\n{$portalLink}"
+                        : ''),
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Abrir Sacolinha'],
                     ['id' => "quero_envio:{$liveId}",       'title' => 'Cotar Frete/Envio'],
@@ -757,8 +805,9 @@ class LiveClosingFiveFlowsService
                     . $saldoLinha . "\n"
                     . "Pagamento:\n"
                     . "• *PIX:* {$pix}\n"
-                    . "• *Cartão:* peça o link ou\n"
-                    . "• *Acesse:* {$portalLink}\n\n"
+                    . ($includePortal && $portalLink !== ''
+                        ? "• *Cartão:* peça o link ou\n• *Acesse:* {$portalLink}\n\n"
+                        : "• *Cartão:* me pede aqui que te envio o link\n\n")
                     . "Quer continuar juntando na sacolinha ou já fechar o envio?",
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Manter Sacolinha'],
@@ -771,7 +820,8 @@ class LiveClosingFiveFlowsService
             // OPÇÃO 4 — Membro do Clube Mania
             'clube' => [
                 'header' => "👑 Clube Mania — Resumo da Live #{$liveId}",
-                'body' => "Oi *{$primeiroNome}*!\n"
+                'body' => trim(
+                    "Oi *{$primeiroNome}*!\n"
                     . "Como membro do *Clube Mania*, seus itens já entram direto na sacolinha sem trava! ✨\n\n"
                     . "*Sua sacolinha do Clube:*\n"
                     . "• Aberta em: *{$aberturaFmt}*\n"
@@ -779,7 +829,10 @@ class LiveClosingFiveFlowsService
                     . ($saldoCliente > 0
                         ? "💰 *Saldo carteira:* R$ {$saldoFmt}\n"
                         : ($saldoCliente < 0 ? "⚠️ *Saldo carteira:* - R$ {$saldoFmt}\n" : ''))
-                    . "\n📲 Seu portal do Clube (sem senha):\n{$portalLink}",
+                    . ($includePortal && $portalLink !== ''
+                        ? "\n📲 Seu portal do Clube (sem senha):\n{$portalLink}"
+                        : '')
+                ),
                 'buttons' => [
                     ['id' => "confirmar_clube:{$liveId}", 'title' => 'Adicionar na Sacola'],
                     ['id' => "quero_envio:{$liveId}",     'title' => 'Pedir Envio Agora'],
@@ -810,7 +863,9 @@ class LiveClosingFiveFlowsService
                 'header' => "✨ Fechamento da Live #{$liveId}",
                 'body' => "Acima está o PDF do seu pedido ({$pecasTxt} — *R$ {$valLiveFmt}*).\n\n"
                     . "• *PIX:* {$pix}\n"
-                    . "• *Cartão de crédito:* peça o link aqui ou acesse:\n{$portalLink}",
+                    . ($includePortal && $portalLink !== ''
+                        ? "• *Cartão de crédito:* peça o link aqui ou acesse:\n{$portalLink}"
+                        : "• *Cartão de crédito:* me pede aqui que te envio o link"),
                 'buttons' => [
                     ['id' => "guardar_sacolinha:{$liveId}", 'title' => 'Guardar Sacolinha'],
                     ['id' => "quero_envio:{$liveId}",       'title' => 'Quero Envio'],
