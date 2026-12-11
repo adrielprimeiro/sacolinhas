@@ -102,37 +102,8 @@ Route::get('/password/reset', function () {
 
 // ===== ROTAS PÚBLICAS =====
 
-Route::get('/', function () {
-    if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
-        return redirect()->route('dashboard');
-    }
-
-    $baseQuery = \App\Http\Controllers\LojaController::applyEligibleScope(\App\Models\Item::query());
-
-    $totalAvailable = (clone $baseQuery)->count();
-    $popularSizes = \App\Http\Controllers\LojaController::getPopularSizes(10);
-
-    $featuredItems = (clone $baseQuery)
-        ->with(['medias' => function ($mq) {
-            $mq->orderByDesc('is_cover')
-               ->orderBy('position')
-               ->orderBy('id');
-        }, 'categorias'])
-        ->orderByDesc('created_at')
-        ->orderByDesc('id')
-        ->limit(12)
-        ->get();
-
-    $sacolinhaCount = 0;
-    if (auth()->check()) {
-        $sacolinhaCount = (int) \Illuminate\Support\Facades\DB::table('sacolinhas')
-            ->where('user_id', auth()->id())
-            ->where('status', '!=', 'pedido')
-            ->count();
-    }
-
-    return view('welcome', compact('featuredItems', 'totalAvailable', 'popularSizes', 'sacolinhaCount'));
-});
+Route::get('/', [LojaController::class, 'home'])->name('home');
+Route::get('/loja/reels-feed', [LojaController::class, 'reelsFeed'])->name('loja.reels_feed');
 
 // Verificação automática de domínio para TikTok Developers
 Route::get('/tiktok{hash}.txt', function ($hash) {
@@ -345,6 +316,7 @@ Route::middleware('auth')->group(function () {
         Route::post('live-chat/toggle-pause', [\App\Http\Controllers\Admin\LiveChatController::class, 'togglePause'])->name('admin.live-chat.toggle-pause');
         Route::post('live-chat/toggle-instagram', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleInstagram'])->name('admin.live-chat.toggle-instagram');
         Route::post('live-chat/toggle-tiktok', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleTiktok'])->name('admin.live-chat.toggle-tiktok');
+        Route::post('live-chat/toggle-youtube', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleYoutube'])->name('admin.live-chat.toggle-youtube');
         Route::post('live-chat/message', [\App\Http\Controllers\Admin\LiveChatController::class, 'receiveMessage'])->name('admin.live-chat.message');
         Route::post('live-chat/toggle-mark-message', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleMarkMessage'])->name('admin.live-chat.toggle-mark');
         Route::post('live-chat/update-user-phone', [\App\Http\Controllers\Admin\LiveChatController::class, 'updateUserPhone'])->name('admin.live-chat.update-phone');

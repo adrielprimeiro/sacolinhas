@@ -663,4 +663,313 @@ class LojaController extends Controller
 
         return response($xml, 200)->header('Content-Type', 'application/xml; charset=utf-8');
     }
+
+    /**
+     * Home da Loja Online (Exclusivo Matriz):
+     * Stories automáticos + Hero compacto + Faixa Reels (1.700+ cortes de live com filtro de tamanho) + Vitrine direta.
+     */
+    public function home()
+    {
+        if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
+            return redirect()->route('dashboard');
+        }
+
+        $homeData = Cache::remember('loja_home_data_v1', now()->addMinutes(3), function () {
+            $baseQuery = self::applyEligibleScope(Item::query());
+            $totalAvailable = (clone $baseQuery)->count();
+            $videoCount = (clone $baseQuery)
+                ->whereHas('medias', fn($q) => $q->where('media_type', 'video')->whereNotNull('url')->where('url', '!=', ''))
+                ->count();
+
+            $popularSizes = self::getPopularSizes(10);
+
+            $featuredItems = (clone $baseQuery)
+                ->with(['medias' => function ($mq) {
+                    $mq->orderByDesc('is_cover')
+                       ->orderBy('position')
+                       ->orderBy('id');
+                }, 'categorias'])
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit(12)
+                ->get();
+
+            $reelRawItems = (clone $baseQuery)
+                ->whereHas('medias', fn($q) => $q->where('media_type', 'video')->whereNotNull('url')->where('url', '!=', ''))
+                ->with(['medias' => function ($mq) {
+                    $mq->orderByDesc('is_cover')
+                       ->orderBy('position')
+                       ->orderBy('id');
+                }])
+                ->orderByDesc('id')
+                ->limit(14)
+                ->get();
+
+            $reelItems = $reelRawItems
+                ->map(fn($it) => $this->serializeReelItem($it))
+                ->filter(fn($r) => !empty($r['video_url']))
+                ->values()
+                ->all();
+
+            $activeLive = DB::table('lives')
+                ->where('ativo', 1)
+                ->where(function ($q) {
+                    $q->whereNull('brecho_id')->orWhere('brecho_id', 1);
+                })
+                ->orderByDesc('id')
+                ->first(['id', 'tipo_live', 'plataformas']);
+
+            $stories = $this->buildAutomaticStories($baseQuery, $reelItems, $activeLive);
+
+            return [
+                'totalAvailable' => $totalAvailable,
+                'videoCount'     => $videoCount,
+                'popularSizes'   => $popularSizes,
+                'featuredItems'  => $featuredItems,
+                'reelItems'      => $reelItems,
+                'stories'        => $stories,
+                'activeLive'     => $activeLive,
+            ];
+        });
+
+        $sacolinhaCount = 0;
+        if (auth()->check()) {
+            $sacolinhaCount = (int) DB::table('sacolinhas')
+                ->where('user_id', auth()->id())
+                ->where('status', '!=', 'pedido')
+                ->count();
+        }
+
+        return view('welcome', array_merge($homeData, [
+            'sacolinhaCount' => $sacolinhaCount,
+        ]));
+    }
+
+    /**
+     * API leve para o Feed de Reels na Home (filtrável por tamanho, paginado e sempre só peças disponíveis).
+     */
+    public function reelsFeed(Request $request)
+    {
+        $tamanho = strtoupper(trim((string) $request->query('tamanho', '')));
+        $page = max(1, (int) $request->query('page', 1));
+        $limit = min(20, max(6, (int) $request->query('limit', 12)));
+
+        $query = $this->baseAvailableQuery()
+            ->whereHas('medias', function ($q) {
+                $q->where('media_type', 'video')
+                  ->whereNotNull('url')
+                  ->where('url', '!=', '');
+            })
+            ->with(['medias' => function ($mq) {
+                $mq->orderByDesc('is_cover')
+                   ->orderBy('position')
+                   ->orderBy('id');
+            }]);
+
+        if ($tamanho !== '' && $tamanho !== 'TODOS') {
+            if (strlen($tamanho) <= 3) {
+                $query->whereRaw('UPPER(TRIM(tamanho)) = ?', [$tamanho]);
+            } else {
+                $query->where('tamanho', 'like', "%{$tamanho}%");
+            }
+        }
+
+        $total = (clone $query)->count();
+        $rows = $query
+            ->orderByDesc('id')
+            ->skip(($page - 1) * $limit)
+            ->take($limit)
+            ->get();
+
+        $items = $rows
+            ->map(fn($it) => $this->serializeReelItem($it))
+            ->filter(fn($r) => !empty($r['video_url']))
+            ->values()
+            ->all();
+
+        return response()->json([
+            'success'  => true,
+            'tamanho'  => $tamanho !== '' ? $tamanho : 'TODOS',
+            'page'     => $page,
+            'total'    => $total,
+            'has_more' => ($page * $limit) < $total,
+            'items'    => $items,
+        ]);
+    }
+
+    /**
+     * Monta as bolinhas estilo Stories 100% automáticas a partir do acervo real disponível.
+     */
+    protected function buildAutomaticStories($baseQuery, array $reelItems, ?object $activeLive): array
+    {
+        $stories = [];
+
+        if ($activeLive) {
+            $stories[] = [
+                'key'      => 'ao_vivo',
+                'label'    => 'Ao Vivo',
+                'url'      => 'https://www.instagram.com/de_minha_mania/',
+                'external' => true,
+                'action'   => 'link',
+                'badge'    => 'LIVE',
+                'ring'     => 'live',
+                'thumb'    => $reelItems[0]['thumb_url'] ?? asset('android-chrome-192x192.png'),
+                'icon'     => 'fa-broadcast-tower',
+            ];
+        }
+
+        if (!empty($reelItems)) {
+            $stories[] = [
+                'key'      => 'reels',
+                'label'    => 'Em Vídeo',
+                'url'      => route('loja.index', ['com_video' => 1]),
+                'external' => false,
+                'action'   => 'open_reels',
+                'badge'    => '▶',
+                'ring'     => 'reels',
+                'thumb'    => $reelItems[0]['thumb_url'] ?? asset('android-chrome-192x192.png'),
+                'icon'     => 'fa-play',
+            ];
+        }
+
+        // Sobras da última live
+        $sobraThumb = null;
+        if (Schema::hasTable('live_items')) {
+            $sobraItem = (clone $baseQuery)
+                ->whereIn('items.id', function ($sub) {
+                    $sub->select('item_id')
+                        ->from('live_items')
+                        ->whereNull('user_id')
+                        ->where(function ($w) {
+                            $w->whereNull('buyer_name')->orWhere('buyer_name', '')->orWhere('buyer_name', '0');
+                        });
+                })
+                ->with('medias')
+                ->orderByDesc('items.id')
+                ->first();
+            $sobraThumb = $sobraItem ? $this->resolveItemCoverUrl($sobraItem) : null;
+        }
+        if ($sobraThumb) {
+            $stories[] = [
+                'key'      => 'sobras',
+                'label'    => 'Da Live',
+                'url'      => route('loja.index', ['sobras' => 1]),
+                'external' => false,
+                'action'   => 'link',
+                'badge'    => null,
+                'ring'     => 'default',
+                'thumb'    => $sobraThumb,
+                'icon'     => 'fa-sparkles',
+            ];
+        }
+
+        // Categorias reais mais fortes do acervo (100% dinâmico)
+        $categorySpecs = [
+            ['slug' => 'precinho',                           'label' => 'Precinho',   'badge' => '🔥', 'ring' => 'promo'],
+            ['slug' => 'feminino-roupas-vestido-curto',      'label' => 'Vestidos',   'badge' => null, 'ring' => 'default'],
+            ['slug' => 'feminino-roupas-blusas-manga-curta', 'label' => 'Blusas',     'badge' => null, 'ring' => 'default'],
+            ['slug' => 'feminino-roupas-calcas',             'label' => 'Calças',     'badge' => null, 'ring' => 'default'],
+            ['slug' => 'feminino-roupas-saias',              'label' => 'Saias',      'badge' => null, 'ring' => 'default'],
+            ['slug' => 'feminino-calcados',                  'label' => 'Calçados',   'badge' => null, 'ring' => 'default'],
+            ['slug' => 'feminino-acessorios',                'label' => 'Acessórios', 'badge' => null, 'ring' => 'default'],
+        ];
+
+        foreach ($categorySpecs as $spec) {
+            $cat = Categoria::where('slug', $spec['slug'])->first();
+            if (!$cat) {
+                continue;
+            }
+            $ids = $this->collectCategoryIds($cat);
+            $sampleItem = (clone $baseQuery)
+                ->where(function ($q) use ($ids, $cat) {
+                    $q->whereHas('categorias', fn($sq) => $sq->whereIn('categorias.id', $ids))
+                      ->orWhereIn('codigo_da_categoria', $ids)
+                      ->orWhere('codigo_da_categoria', $cat->slug);
+                })
+                ->with('medias')
+                ->orderByDesc('items.id')
+                ->first();
+
+            if (!$sampleItem) {
+                continue;
+            }
+
+            $thumb = $this->resolveItemCoverUrl($sampleItem);
+            if (!$thumb) {
+                continue;
+            }
+
+            $stories[] = [
+                'key'      => $spec['slug'],
+                'label'    => $spec['label'],
+                'url'      => route('loja.index', ['categoria' => $spec['slug']]),
+                'external' => false,
+                'action'   => 'link',
+                'badge'    => $spec['badge'],
+                'ring'     => $spec['ring'],
+                'thumb'    => $thumb,
+                'icon'     => 'fa-tag',
+            ];
+        }
+
+        return $stories;
+    }
+
+    protected function serializeReelItem(Item $item): array
+    {
+        $videoMedia = $item->medias?->first(fn($m) => $m->media_type === 'video' && !empty($m->url));
+        $thumbUrl = $this->resolveItemCoverUrl($item);
+        $videoUrl = $videoMedia ? $this->resolvePublicMediaUrl($videoMedia->url) : null;
+
+        $preco = (float) ($item->preco ?? 0);
+        $finalPrice = (float) ($item->final_price ?? $preco);
+        $hasPromo = $preco > 0 && $finalPrice < $preco;
+        $promoPercent = $hasPromo ? (int) round(100 - ($finalPrice / $preco * 100)) : 0;
+
+        return [
+            'id'              => (int) $item->id,
+            'codigo'          => (string) ($item->codigo ?? ''),
+            'nome'            => (string) ($item->nome_do_produto ?? 'Peça única'),
+            'marca'           => (string) ($item->marca ?: 'Curadoria Minha Mania'),
+            'tamanho'         => (string) ($item->tamanho ?? ''),
+            'preco_fmt'       => 'R$ ' . number_format($preco, 2, ',', '.'),
+            'final_price_fmt' => 'R$ ' . number_format($finalPrice, 2, ',', '.'),
+            'has_promo'       => $hasPromo,
+            'promo_percent'   => $promoPercent,
+            'thumb_url'       => $thumbUrl,
+            'video_url'       => $videoUrl,
+            'show_url'        => route('loja.show', $item->id),
+        ];
+    }
+
+    protected function resolveItemCoverUrl(Item $item): ?string
+    {
+        $imageMedia = $item->medias?->first(fn($m) => $m->media_type === 'image' && (!empty($m->thumbnail_url) || !empty($m->url)));
+        if ($imageMedia) {
+            return $this->resolvePublicMediaUrl($imageMedia->thumbnail_url ?: $imageMedia->url);
+        }
+
+        $videoMedia = $item->medias?->first(fn($m) => $m->media_type === 'video' && !empty($m->thumbnail_url));
+        if ($videoMedia) {
+            return $this->resolvePublicMediaUrl($videoMedia->thumbnail_url);
+        }
+
+        if (!empty($item->image)) {
+            return $this->resolvePublicMediaUrl($item->image);
+        }
+
+        return null;
+    }
+
+    protected function resolvePublicMediaUrl(?string $raw): ?string
+    {
+        $raw = trim((string) $raw);
+        if ($raw === '') {
+            return null;
+        }
+        if (str_starts_with($raw, 'http://') || str_starts_with($raw, 'https://')) {
+            return $raw;
+        }
+        return \Illuminate\Support\Facades\Storage::url($raw);
+    }
 }
