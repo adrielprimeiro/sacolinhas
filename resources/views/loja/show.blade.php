@@ -316,7 +316,7 @@
 
                                 <p class="text-center text-xs text-zinc-600 font-medium">
                                     <i class="fas fa-shield-alt text-emerald-600 mr-1"></i>
-                                    Reserve agora e junte peças por até <strong>15 dias</strong> em um frete só.
+                                    Reserve agora e junte peças por até <strong>30 dias</strong> em um frete só.
                                 </p>
 
                                 <div class="grid grid-cols-2 gap-2.5 pt-1">

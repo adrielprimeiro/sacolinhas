@@ -59,7 +59,7 @@
       "name": "Loja Online",
       "short_name": "Loja",
       "description": "Garimpar peças disponíveis na loja",
-      "url": "/loja",
+      "url": "/",
       "icons": [{ "src": "/android-chrome-192x192.png", "sizes": "192x192" }]
     },
     {

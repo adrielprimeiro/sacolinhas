@@ -100,9 +100,9 @@ Route::get('/password/reset', function () {
     return view('auth.forgot-password');
 })->name('password.request');
 
-// ===== ROTAS PÚBLICAS =====
+// ===== ROTAS PÚBLICAS (SITE ÚNICO UNIFICADO) =====
 
-Route::get('/', [LojaController::class, 'home'])->name('home');
+Route::get('/', [LojaController::class, 'index'])->name('loja.index');
 Route::get('/loja/reels-feed', [LojaController::class, 'reelsFeed'])->name('loja.reels_feed');
 
 // Verificação automática de domínio para TikTok Developers
@@ -995,7 +995,11 @@ Route::post('/items/{item}/media', [ItemController::class, 'uploadMedia'])
     ->middleware(['auth', 'check.admin']);
 	
 //rotas de Loja
-Route::get('/loja', [LojaController::class, 'index'])->name('loja.index');
+// Redireciona /loja antiga (301) para a raiz unificada preservando todos os filtros
+Route::get('/loja', function (Request $request) {
+    $qs = $request->getQueryString();
+    return redirect('/' . ($qs ? '?' . $qs : ''), 301);
+});
 Route::get('/loja/produtos/{item}', [LojaController::class, 'show'])->name('loja.show');
 
 //Edição de imagem do intem

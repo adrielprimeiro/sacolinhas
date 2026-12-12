@@ -222,6 +222,31 @@ class LojaController extends Controller
             }
         }
 
+        // Filtro direto por live específica (ex: sobras da última live)
+        if ($request->filled('live_id') && is_numeric($request->input('live_id'))) {
+            $filterLiveId = (int) $request->input('live_id');
+            if (Schema::hasTable('live_items')) {
+                $liveLeftoverIds = DB::table('live_items')
+                    ->where('live_id', $filterLiveId)
+                    ->whereNull('user_id')
+                    ->where(function ($sub) {
+                        $sub->whereNull('buyer_name')
+                            ->orWhere('buyer_name', '')
+                            ->orWhere('buyer_name', '0');
+                    })
+                    ->pluck('item_id')
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                if (!empty($liveLeftoverIds)) {
+                    $query->whereIn('items.id', $liveLeftoverIds);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            }
+        }
+
         // Ordenação
         $ordem = $request->string('ordem', 'recentes')->toString();
         switch ($ordem) {
@@ -290,75 +315,94 @@ class LojaController extends Controller
                 ->count();
         }
 
-        // 1. Encontrar todos os IDs de categorias que possuem itens elegíveis (preço > 0, thumbnail e não reprovados)
-        $eligibleItemIdsSub = $this->baseAvailableQuery()->select('items.id');
-        $categoriesWithItems = DB::table('categoria_item')
-            ->whereIn('item_id', $eligibleItemIdsSub)
-            ->distinct()
-            ->pluck('categoria_id')
-            ->toArray();
+        // Categorias visíveis (cacheadas 3 min para performance mobile)
+        $categorias = Cache::remember('loja_visible_categories_v1', now()->addMinutes(3), function () {
+            $eligibleItemIdsSub = $this->baseAvailableQuery()->select('items.id');
+            $categoriesWithItems = DB::table('categoria_item')
+                ->whereIn('item_id', $eligibleItemIdsSub)
+                ->distinct()
+                ->pluck('categoria_id')
+                ->toArray();
 
-        // 2. Encontrar todos os ancestrais dessas categorias para saber quais mostrar no menu
-        $allVisibleCategoryIds = [];
-        if (!empty($categoriesWithItems)) {
-            $currentLevelIds = $categoriesWithItems;
-            $allVisibleCategoryIds = $categoriesWithItems;
+            $allVisibleCategoryIds = [];
+            if (!empty($categoriesWithItems)) {
+                $currentLevelIds = $categoriesWithItems;
+                $allVisibleCategoryIds = $categoriesWithItems;
 
-            while (!empty($currentLevelIds)) {
-                $parents = Categoria::whereIn('id', $currentLevelIds)
-                    ->whereNotNull('parent_id')
-                    ->pluck('parent_id')
-                    ->unique()
-                    ->toArray();
+                while (!empty($currentLevelIds)) {
+                    $parents = Categoria::whereIn('id', $currentLevelIds)
+                        ->whereNotNull('parent_id')
+                        ->pluck('parent_id')
+                        ->unique()
+                        ->toArray();
 
-                $allVisibleCategoryIds = array_unique(array_merge($allVisibleCategoryIds, $parents));
-                $currentLevelIds = $parents;
-            }
-        }
-
-        // 3. Carregar as categorias raiz visíveis
-        $categorias = Categoria::whereNull('parent_id')
-            ->whereIn('id', $allVisibleCategoryIds)
-            ->with(['children' => function ($query) use ($allVisibleCategoryIds) {
-                $query->whereIn('id', $allVisibleCategoryIds)
-                    ->withCount(['items' => fn($q) => self::applyEligibleScope($q)])
-                    ->with(['children' => function ($query) use ($allVisibleCategoryIds) {
-                        $query->whereIn('id', $allVisibleCategoryIds)
-                            ->withCount(['items' => fn($q) => self::applyEligibleScope($q)])
-                            ->with(['children' => function ($query) use ($allVisibleCategoryIds) {
-                                $query->whereIn('id', $allVisibleCategoryIds)
-                                    ->withCount(['items' => fn($q) => self::applyEligibleScope($q)]);
-                            }]);
-                    }]);
-            }])
-            ->withCount(['items' => fn($q) => self::applyEligibleScope($q)])
-            ->get();
-
-        $processCategoryTree = function ($cat) use (&$processCategoryTree) {
-            $count = $cat->items_count ?? 0;
-
-            if ($cat->children->isNotEmpty()) {
-                foreach ($cat->children as $child) {
-                    $count += $processCategoryTree($child);
+                    $allVisibleCategoryIds = array_unique(array_merge($allVisibleCategoryIds, $parents));
+                    $currentLevelIds = $parents;
                 }
-
-                $cat->setRelation('children', $cat->children->sortByDesc('total_recursive_items')->values());
             }
 
-            $cat->total_recursive_items = $count;
-            return $count;
-        };
+            $cats = Categoria::whereNull('parent_id')
+                ->whereIn('id', $allVisibleCategoryIds)
+                ->with(['children' => function ($query) use ($allVisibleCategoryIds) {
+                    $query->whereIn('id', $allVisibleCategoryIds)
+                        ->withCount(['items' => fn($q) => self::applyEligibleScope($q)])
+                        ->with(['children' => function ($query) use ($allVisibleCategoryIds) {
+                            $query->whereIn('id', $allVisibleCategoryIds)
+                                ->withCount(['items' => fn($q) => self::applyEligibleScope($q)])
+                                ->with(['children' => function ($query) use ($allVisibleCategoryIds) {
+                                    $query->whereIn('id', $allVisibleCategoryIds)
+                                        ->withCount(['items' => fn($q) => self::applyEligibleScope($q)]);
+                                }]);
+                        }]);
+                }])
+                ->withCount(['items' => fn($q) => self::applyEligibleScope($q)])
+                ->get();
 
-        foreach ($categorias as $cat) {
-            $processCategoryTree($cat);
-        }
+            $processCategoryTree = function ($cat) use (&$processCategoryTree) {
+                $count = $cat->items_count ?? 0;
+                if ($cat->children->isNotEmpty()) {
+                    foreach ($cat->children as $child) {
+                        $count += $processCategoryTree($child);
+                    }
+                    $cat->setRelation('children', $cat->children->sortByDesc('total_recursive_items')->values());
+                }
+                $cat->total_recursive_items = $count;
+                return $count;
+            };
 
-        $categorias = $categorias->sortByDesc('total_recursive_items')->values();
+            foreach ($cats as $cat) {
+                $processCategoryTree($cat);
+            }
+
+            return $cats->sortByDesc('total_recursive_items')->values();
+        });
 
         $categoriaAtiva = null;
         if ($request->filled('categoria')) {
             $categoriaAtiva = Categoria::where('slug', $request->string('categoria')->toString())->first();
         }
+
+        $isFilteredView = $request->filled('q')
+            || $request->filled('categoria')
+            || $request->filled('codigo_da_categoria')
+            || $request->filled('marca')
+            || $request->filled('cor')
+            || $request->filled('tamanho')
+            || $request->filled('estado')
+            || $request->filled('preco_min')
+            || $request->filled('preco_max')
+            || $request->boolean('com_video')
+            || $request->boolean('sobras')
+            || $request->filled('live_id')
+            || ($ordem !== 'recentes')
+            || ((int) $request->query('page', 1) > 1);
+
+        $showcase = $this->getUnifiedShowcaseData();
+        $stories = $showcase['stories'];
+        $reelItems = $showcase['reelItems'];
+        $latestLive = $showcase['latestLive'];
+        $activeLive = $showcase['activeLive'];
+        $reelsScope = $showcase['reelsScope'];
 
         return view('loja.index', compact(
             'items',
@@ -367,7 +411,13 @@ class LojaController extends Controller
             'popularSizes',
             'quickStats',
             'ordem',
-            'sacolinhaCount'
+            'sacolinhaCount',
+            'isFilteredView',
+            'stories',
+            'reelItems',
+            'latestLive',
+            'activeLive',
+            'reelsScope'
         ));
     }
 
@@ -665,51 +715,20 @@ class LojaController extends Controller
     }
 
     /**
-     * Home da Loja Online (Exclusivo Matriz):
-     * Stories automáticos + Hero compacto + Faixa Reels (1.700+ cortes de live com filtro de tamanho) + Vitrine direta.
+     * Alias de compatibilidade: a Home unificada agora é o próprio index() da Loja.
      */
-    public function home()
+    public function home(Request $request)
     {
-        if (auth()->check() && method_exists(auth()->user(), 'isBrechoParceiro') && auth()->user()->isBrechoParceiro()) {
-            return redirect()->route('dashboard');
-        }
+        return $this->index($request);
+    }
 
-        $homeData = Cache::remember('loja_home_data_v1', now()->addMinutes(3), function () {
+    /**
+     * Monta dados cacheados de Stories + Faixa Reels "Acabou de sair da Live #XXX".
+     */
+    protected function getUnifiedShowcaseData(): array
+    {
+        return Cache::remember('loja_unified_showcase_v2', now()->addMinutes(3), function () {
             $baseQuery = self::applyEligibleScope(Item::query());
-            $totalAvailable = (clone $baseQuery)->count();
-            $videoCount = (clone $baseQuery)
-                ->whereHas('medias', fn($q) => $q->where('media_type', 'video')->whereNotNull('url')->where('url', '!=', ''))
-                ->count();
-
-            $popularSizes = self::getPopularSizes(10);
-
-            $featuredItems = (clone $baseQuery)
-                ->with(['medias' => function ($mq) {
-                    $mq->orderByDesc('is_cover')
-                       ->orderBy('position')
-                       ->orderBy('id');
-                }, 'categorias'])
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->limit(12)
-                ->get();
-
-            $reelRawItems = (clone $baseQuery)
-                ->whereHas('medias', fn($q) => $q->where('media_type', 'video')->whereNotNull('url')->where('url', '!=', ''))
-                ->with(['medias' => function ($mq) {
-                    $mq->orderByDesc('is_cover')
-                       ->orderBy('position')
-                       ->orderBy('id');
-                }])
-                ->orderByDesc('id')
-                ->limit(14)
-                ->get();
-
-            $reelItems = $reelRawItems
-                ->map(fn($it) => $this->serializeReelItem($it))
-                ->filter(fn($r) => !empty($r['video_url']))
-                ->values()
-                ->all();
 
             $activeLive = DB::table('lives')
                 ->where('ativo', 1)
@@ -719,38 +738,98 @@ class LojaController extends Controller
                 ->orderByDesc('id')
                 ->first(['id', 'tipo_live', 'plataformas']);
 
-            $stories = $this->buildAutomaticStories($baseQuery, $reelItems, $activeLive);
+            // Encontra a última live da Matriz que possui sobras disponíveis com vídeo
+            $latestLive = null;
+            $latestLiveItemIds = [];
+
+            if (Schema::hasTable('live_items')) {
+                $recentLives = DB::table('lives')
+                    ->where('id', '>', 1)
+                    ->where(function ($q) {
+                        $q->whereNull('brecho_id')->orWhere('brecho_id', 1);
+                    })
+                    ->orderByDesc('id')
+                    ->limit(15)
+                    ->get(['id', 'data', 'tipo_live']);
+
+                foreach ($recentLives as $lv) {
+                    $candidateIds = DB::table('live_items')
+                        ->where('live_id', $lv->id)
+                        ->whereNull('user_id')
+                        ->where(function ($sub) {
+                            $sub->whereNull('buyer_name')
+                                ->orWhere('buyer_name', '')
+                                ->orWhere('buyer_name', '0');
+                        })
+                        ->pluck('item_id')
+                        ->unique()
+                        ->values()
+                        ->all();
+
+                    if (empty($candidateIds)) {
+                        continue;
+                    }
+
+                    $availVideoCount = (clone $baseQuery)
+                        ->whereIn('items.id', $candidateIds)
+                        ->whereHas('medias', fn($q) => $q->where('media_type', 'video')->whereNotNull('url')->where('url', '!=', ''))
+                        ->count();
+
+                    if ($availVideoCount > 0) {
+                        $latestLive = [
+                            'id'       => (int) $lv->id,
+                            'data_fmt' => !empty($lv->data) ? \Carbon\Carbon::parse($lv->data)->format('d/m') : null,
+                            'count'    => $availVideoCount,
+                        ];
+                        $latestLiveItemIds = $candidateIds;
+                        break;
+                    }
+                }
+            }
+
+            $reelQuery = (clone $baseQuery)
+                ->whereHas('medias', fn($q) => $q->where('media_type', 'video')->whereNotNull('url')->where('url', '!=', ''))
+                ->with(['medias' => function ($mq) {
+                    $mq->orderByDesc('is_cover')
+                       ->orderBy('position')
+                       ->orderBy('id');
+                }]);
+
+            $reelsScope = 'all';
+            if (!empty($latestLiveItemIds)) {
+                $reelQuery->whereIn('items.id', $latestLiveItemIds);
+                $reelsScope = 'latest_live';
+            }
+
+            $reelItems = $reelQuery
+                ->orderByDesc('id')
+                ->limit(14)
+                ->get()
+                ->map(fn($it) => $this->serializeReelItem($it))
+                ->filter(fn($r) => !empty($r['video_url']))
+                ->values()
+                ->all();
+
+            $stories = $this->buildAutomaticStories($baseQuery, $reelItems, $activeLive, $latestLive);
 
             return [
-                'totalAvailable' => $totalAvailable,
-                'videoCount'     => $videoCount,
-                'popularSizes'   => $popularSizes,
-                'featuredItems'  => $featuredItems,
-                'reelItems'      => $reelItems,
-                'stories'        => $stories,
-                'activeLive'     => $activeLive,
+                'activeLive' => $activeLive,
+                'latestLive' => $latestLive,
+                'reelsScope' => $reelsScope,
+                'reelItems'  => $reelItems,
+                'stories'    => $stories,
             ];
         });
-
-        $sacolinhaCount = 0;
-        if (auth()->check()) {
-            $sacolinhaCount = (int) DB::table('sacolinhas')
-                ->where('user_id', auth()->id())
-                ->where('status', '!=', 'pedido')
-                ->count();
-        }
-
-        return view('welcome', array_merge($homeData, [
-            'sacolinhaCount' => $sacolinhaCount,
-        ]));
     }
 
     /**
-     * API leve para o Feed de Reels na Home (filtrável por tamanho, paginado e sempre só peças disponíveis).
+     * API leve para o Feed de Reels (suporta scope=latest_live ou scope=all + filtro por tamanho + paginação).
      */
     public function reelsFeed(Request $request)
     {
         $tamanho = strtoupper(trim((string) $request->query('tamanho', '')));
+        $scope = strtolower(trim((string) $request->query('scope', 'all')));
+        $liveIdParam = $request->query('live_id');
         $page = max(1, (int) $request->query('page', 1));
         $limit = min(20, max(6, (int) $request->query('limit', 12)));
 
@@ -765,6 +844,36 @@ class LojaController extends Controller
                    ->orderBy('position')
                    ->orderBy('id');
             }]);
+
+        $appliedLiveId = null;
+        if ($scope === 'latest_live' && Schema::hasTable('live_items')) {
+            $targetLiveId = is_numeric($liveIdParam) ? (int) $liveIdParam : null;
+            if (!$targetLiveId) {
+                $showcase = $this->getUnifiedShowcaseData();
+                $targetLiveId = $showcase['latestLive']['id'] ?? null;
+            }
+            if ($targetLiveId) {
+                $appliedLiveId = $targetLiveId;
+                $liveIds = DB::table('live_items')
+                    ->where('live_id', $targetLiveId)
+                    ->whereNull('user_id')
+                    ->where(function ($sub) {
+                        $sub->whereNull('buyer_name')
+                            ->orWhere('buyer_name', '')
+                            ->orWhere('buyer_name', '0');
+                    })
+                    ->pluck('item_id')
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                if (!empty($liveIds)) {
+                    $query->whereIn('items.id', $liveIds);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            }
+        }
 
         if ($tamanho !== '' && $tamanho !== 'TODOS') {
             if (strlen($tamanho) <= 3) {
@@ -789,6 +898,8 @@ class LojaController extends Controller
 
         return response()->json([
             'success'  => true,
+            'scope'    => $scope,
+            'live_id'  => $appliedLiveId,
             'tamanho'  => $tamanho !== '' ? $tamanho : 'TODOS',
             'page'     => $page,
             'total'    => $total,
@@ -800,7 +911,7 @@ class LojaController extends Controller
     /**
      * Monta as bolinhas estilo Stories 100% automáticas a partir do acervo real disponível.
      */
-    protected function buildAutomaticStories($baseQuery, array $reelItems, ?object $activeLive): array
+    protected function buildAutomaticStories($baseQuery, array $reelItems, ?object $activeLive, ?array $latestLive = null): array
     {
         $stories = [];
 
@@ -814,52 +925,34 @@ class LojaController extends Controller
                 'badge'    => 'LIVE',
                 'ring'     => 'live',
                 'thumb'    => $reelItems[0]['thumb_url'] ?? asset('android-chrome-192x192.png'),
-                'icon'     => 'fa-broadcast-tower',
             ];
         }
 
         if (!empty($reelItems)) {
             $stories[] = [
                 'key'      => 'reels',
-                'label'    => 'Em Vídeo',
-                'url'      => route('loja.index', ['com_video' => 1]),
+                'label'    => $latestLive ? ('Live #' . $latestLive['id']) : 'Em Vídeo',
+                'url'      => route('loja.index', $latestLive ? ['live_id' => $latestLive['id']] : ['com_video' => 1]),
                 'external' => false,
                 'action'   => 'open_reels',
                 'badge'    => '▶',
                 'ring'     => 'reels',
                 'thumb'    => $reelItems[0]['thumb_url'] ?? asset('android-chrome-192x192.png'),
-                'icon'     => 'fa-play',
             ];
         }
 
-        // Sobras da última live
-        $sobraThumb = null;
-        if (Schema::hasTable('live_items')) {
-            $sobraItem = (clone $baseQuery)
-                ->whereIn('items.id', function ($sub) {
-                    $sub->select('item_id')
-                        ->from('live_items')
-                        ->whereNull('user_id')
-                        ->where(function ($w) {
-                            $w->whereNull('buyer_name')->orWhere('buyer_name', '')->orWhere('buyer_name', '0');
-                        });
-                })
-                ->with('medias')
-                ->orderByDesc('items.id')
-                ->first();
-            $sobraThumb = $sobraItem ? $this->resolveItemCoverUrl($sobraItem) : null;
-        }
+        // Sobras das lives
+        $sobraThumb = $reelItems[1]['thumb_url'] ?? ($reelItems[0]['thumb_url'] ?? null);
         if ($sobraThumb) {
             $stories[] = [
                 'key'      => 'sobras',
-                'label'    => 'Da Live',
+                'label'    => 'Sobras',
                 'url'      => route('loja.index', ['sobras' => 1]),
                 'external' => false,
                 'action'   => 'link',
                 'badge'    => null,
                 'ring'     => 'default',
                 'thumb'    => $sobraThumb,
-                'icon'     => 'fa-sparkles',
             ];
         }
 
@@ -908,7 +1001,6 @@ class LojaController extends Controller
                 'badge'    => $spec['badge'],
                 'ring'     => $spec['ring'],
                 'thumb'    => $thumb,
-                'icon'     => 'fa-tag',
             ];
         }
 
