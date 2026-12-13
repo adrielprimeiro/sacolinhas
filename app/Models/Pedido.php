@@ -32,6 +32,7 @@ class Pedido extends Model
         'cidade_entrega',
         'estado_entrega',
         'codigo_rastreamento',
+        'rastreio_notificado_em',
         'melhor_envio_id',
         'data_envio',
         'data_entrega_prevista',
@@ -45,6 +46,7 @@ class Pedido extends Model
 
     protected $casts = [
         'data_pedido' => 'datetime',
+        'rastreio_notificado_em' => 'datetime',
         'data_envio' => 'datetime',
         'data_entrega_prevista' => 'date',
         'data_entrega_realizada' => 'datetime',
@@ -329,8 +331,16 @@ class Pedido extends Model
 
                 // Atualizar status do pedido com base nos eventos
                 $eventStatus = strtolower($event['status']);
-                if ($eventStatus === 'postado' && !isset($updates['data_envio'])) {
-                    $updates['data_envio'] = $event['data_hora'];
+                if ($eventStatus === 'postado') {
+                    if (!isset($updates['data_envio'])) {
+                        $updates['data_envio'] = $event['data_hora'];
+                    }
+                    if (
+                        !isset($updates['status_pedido'])
+                        && !in_array(strtolower((string) $this->status_pedido), ['enviado', 'entregue', 'concluido', 'cancelado'], true)
+                    ) {
+                        $updates['status_pedido'] = 'enviado';
+                    }
                 }
                 if ($eventStatus === 'entregue') {
                     $updates['data_entrega_realizada'] = $event['data_hora'];

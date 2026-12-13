@@ -20,6 +20,10 @@ class PedidoObserver
             return;
         }
 
+        // Disparo automático de WhatsApp com código e link do Melhor Rastreio (exclusivo Matriz)
+        // Executado antes da checagem de valor > 0 para contemplar pedidos quitados 100% com crédito/carteira.
+        $this->maybeNotifyOrderShipped($pedido);
+
         // O valor_total do pedido no banco já representa o valor bruto total (itens + frete - descontos)
         // recalculado pelo trigger após inserção dos itens_pedido.
         $valorBruto = (float) $pedido->valor_total_original;
@@ -303,6 +307,79 @@ class PedidoObserver
             }
         } catch (\Throwable $e) {
             Log::error("Erro no PedidoObserver ao deletar registros: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Dispara automaticamente o WhatsApp oficial (Meta Cloud API) quando um pedido da Matriz
+     * entra em status `enviado` com código de rastreamento preenchido (idempotente e sem spam retroativo).
+     */
+    protected function maybeNotifyOrderShipped(Pedido $pedido): void
+    {
+        try {
+            if (!config('services.whatsapp_cloud.order_shipped_enabled', true)) {
+                return;
+            }
+
+            if (strtolower((string) $pedido->status_pedido) !== 'enviado') {
+                return;
+            }
+
+            $trackingCode = trim((string) ($pedido->codigo_rastreamento ?? ''));
+            if ($trackingCode === '') {
+                return;
+            }
+
+            if (!empty($pedido->rastreio_notificado_em)) {
+                return;
+            }
+
+            // Só dispara quando o status virou 'enviado', quando o rastreio foi preenchido/alterado, ou na criação já como enviado
+            if (
+                !$pedido->wasRecentlyCreated
+                && !$pedido->wasChanged('status_pedido')
+                && !$pedido->wasChanged('codigo_rastreamento')
+            ) {
+                return;
+            }
+
+            // Proteção contra spam retroativo (ex: sincronização de um pedido antigo postado há semanas)
+            if (!empty($pedido->data_envio)) {
+                try {
+                    $dataEnvio = \Carbon\Carbon::parse($pedido->data_envio);
+                    if ($dataEnvio->lt(now()->subDays(7))) {
+                        Log::info('PedidoObserver: envio antigo (>7 dias) ignorado no disparo automático de rastreio.', [
+                            'pedido_id'  => $pedido->id,
+                            'data_envio' => $dataEnvio->toDateTimeString(),
+                        ]);
+                        return;
+                    }
+                } catch (\Throwable $ignore) {
+                }
+            }
+
+            static $hasTrackingNotifiedColumn = null;
+            if ($hasTrackingNotifiedColumn === null) {
+                $hasTrackingNotifiedColumn = \Illuminate\Support\Facades\Schema::hasColumn('pedidos', 'rastreio_notificado_em');
+            }
+            if (!$hasTrackingNotifiedColumn) {
+                return;
+            }
+
+            // Lock atômico no banco para impedir duplicidade entre webhook + cron + salvamento simultâneo
+            $claimed = \Illuminate\Support\Facades\DB::table('pedidos')
+                ->where('id', $pedido->id)
+                ->whereNull('rastreio_notificado_em')
+                ->update(['rastreio_notificado_em' => now()]);
+
+            if ($claimed === 1) {
+                $pedido->setAttribute('rastreio_notificado_em', now());
+                \App\Jobs\SendOrderShippedWhatsappJob::dispatch((int) $pedido->id)
+                    ->onQueue('whatsapp')
+                    ->afterCommit();
+            }
+        } catch (\Throwable $e) {
+            Log::error("PedidoObserver::maybeNotifyOrderShipped erro no pedido {$pedido->id}: " . $e->getMessage());
         }
     }
 }

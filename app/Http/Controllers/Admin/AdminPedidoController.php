@@ -285,6 +285,36 @@ class AdminPedidoController extends Controller
         return back()->with('success', 'Informações de rastreio sincronizadas com sucesso!');
     }
 
+    /**
+     * Dispara ou reenvia manualmente a notificação de envio + rastreio no WhatsApp oficial (Exclusivo Matriz).
+     */
+    public function enviarRastreioWhatsapp(Request $request, Pedido $pedido)
+    {
+        if (
+            (auth()->check() && auth()->user()->isBrechoParceiro())
+            || (!empty($pedido->brecho_id) && (int) $pedido->brecho_id > 1)
+        ) {
+            abort(403, 'Funcionalidade disponível apenas para a Matriz (Minha Mania).');
+        }
+
+        $trackingCode = trim((string) ($pedido->codigo_rastreamento ?? ''));
+        if ($trackingCode === '') {
+            return back()->with('error', 'Cadastre primeiro o código de rastreamento do pedido antes de enviar pelo WhatsApp.');
+        }
+
+        $res = app(\App\Services\Whatsapp\OrderShippedWhatsappService::class)
+            ->notifyOrderShipped((int) $pedido->id, true);
+
+        if (!empty($res['success'])) {
+            $via = ($res['mode'] ?? '') === 'free_24h_cta'
+                ? 'janela gratuita de 24h'
+                : 'template oficial Meta';
+            return back()->with('success', "Rastreio ({$trackingCode}) enviado no WhatsApp da cliente com sucesso ({$via})!");
+        }
+
+        return back()->with('error', 'Falha ao enviar rastreio no WhatsApp: ' . ($res['error'] ?? $res['skipped'] ?? 'erro desconhecido'));
+    }
+
     public function update(Request $request, Pedido $pedido)
     {
         if (auth()->check() && auth()->user()->isBrechoParceiro()) {

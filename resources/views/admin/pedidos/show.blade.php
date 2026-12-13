@@ -323,7 +323,19 @@
                     <span class="flex items-center gap-2">
                         <i class="fas fa-shipping-fast text-blue-500"></i> Entrega
                     </span>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        @if(!$isPedidoParceiro && (!auth()->check() || !auth()->user()->isBrechoParceiro()) && !empty($pedido->codigo_rastreamento))
+                        <form action="{{ route('admin.pedido.enviarRastreioWhatsapp', $pedido->id) }}" method="POST" class="inline"
+                              onsubmit="return confirm('{{ $pedido->rastreio_notificado_em ? 'O rastreio já foi enviado no WhatsApp desta cliente. Deseja reenviar agora?' : 'Enviar código de rastreio e link do Melhor Rastreio no WhatsApp da cliente agora?' }}');">
+                            @csrf
+                            <button type="submit"
+                                    style="background-color:#15803d;color:#ffffff;"
+                                    class="hover:opacity-90 text-xs font-bold py-1.5 px-3 rounded shadow-sm transition duration-200 inline-flex items-center gap-1">
+                                <i class="fab fa-whatsapp"></i>
+                                {{ $pedido->rastreio_notificado_em ? 'Reenviar Rastreio no Zap' : 'Enviar Rastreio no Zap' }}
+                            </button>
+                        </form>
+                        @endif
                         @if($pedido->codigo_rastreamento || $pedido->status_pedido !== 'pendente')
                         <form action="{{ route('admin.pedido.sincronizarMelhorEnvio', $pedido->id) }}" method="POST" class="inline">
                             @csrf
@@ -360,7 +372,31 @@
                         <div class="grid grid-cols-2 gap-4">
                             <div>
                                 <span class="text-gray-400 font-bold uppercase text-[10px] tracking-widest block mb-1">Rastreio</span>
-                                <span class="text-gray-800 font-medium">{{ $pedido->codigo_rastreamento ?? '—' }}</span>
+                                @if(!empty($pedido->codigo_rastreamento))
+                                    <a href="https://melhorrastreio.com.br/app/{{ rawurlencode(trim($pedido->codigo_rastreamento)) }}"
+                                       target="_blank" rel="noopener noreferrer"
+                                       class="text-blue-700 hover:text-blue-900 hover:underline font-mono font-semibold inline-flex items-center gap-1 break-all">
+                                        {{ $pedido->codigo_rastreamento }}
+                                        <i class="fas fa-external-link-alt text-[10px]"></i>
+                                    </a>
+                                    @if(!$isPedidoParceiro && (!auth()->check() || !auth()->user()->isBrechoParceiro()))
+                                        <div class="mt-1">
+                                            @if(!empty($pedido->rastreio_notificado_em))
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
+                                                    <i class="fab fa-whatsapp"></i>
+                                                    Zap enviado {{ \Carbon\Carbon::parse($pedido->rastreio_notificado_em)->tz('America/Sao_Paulo')->format('d/m H:i') }}
+                                                </span>
+                                            @elseif(strtolower((string) $pedido->status_pedido) === 'enviado')
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
+                                                    <i class="fab fa-whatsapp"></i>
+                                                    Zap ainda não enviado
+                                                </span>
+                                            @endif
+                                        </div>
+                                    @endif
+                                @else
+                                    <span class="text-gray-800 font-medium">—</span>
+                                @endif
                             </div>
                             <div>
                                 <span class="text-gray-400 font-bold uppercase text-[10px] tracking-widest block mb-1">Envio</span>

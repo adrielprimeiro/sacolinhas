@@ -65,6 +65,8 @@ return [
         'reminder_template'         => env('META_WA_REMINDER_TEMPLATE', 'lembrete_resumo_live'),
         'bag_30d_reminders_enabled' => filter_var(env('META_WA_BAG_30D_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'bag_reminder_template'     => env('META_WA_BAG_REMINDER_TEMPLATE', 'aviso_sacolinha_prazo'),
+        'order_shipped_enabled'     => filter_var(env('META_WA_ORDER_SHIPPED_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'order_shipped_template'    => env('META_WA_ORDER_SHIPPED_TEMPLATE', 'pedido_enviado_rastreio'),
     ],
 	
 	'gemini' => [
