@@ -590,17 +590,23 @@ class InstagramReelCuratorService
 
             array_unshift($parts, ['text' => $prompt]);
 
-            $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={$apiKey}";
-            $resp = Http::timeout(25)->post($endpoint, [
-                'contents' => [['parts' => $parts]],
-                'generationConfig' => [
-                    'temperature'      => 0.3,
-                    'responseMimeType' => 'application/json',
-                ],
-            ]);
+            $resp = null;
+            foreach (['gemini-2.5-flash', 'gemini-2.0-flash'] as $modelName) {
+                $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent?key={$apiKey}";
+                $resp = Http::timeout(25)->post($endpoint, [
+                    'contents' => [['parts' => $parts]],
+                    'generationConfig' => [
+                        'temperature'      => 0.3,
+                        'responseMimeType' => 'application/json',
+                    ],
+                ]);
+                if ($resp->successful()) {
+                    break;
+                }
+                Log::info("InstagramReelCuratorService Gemini ({$modelName}) retornou HTTP " . $resp->status() . ', tentando fallback.');
+            }
 
-            if (!$resp->successful()) {
-                Log::info('InstagramReelCuratorService Gemini falhou (fallback para nota objetiva): HTTP ' . $resp->status());
+            if (!$resp || !$resp->successful()) {
                 return [];
             }
 
