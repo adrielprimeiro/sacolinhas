@@ -418,7 +418,7 @@ class InstagramReelCuratorService
 
         // Carrega thumbnails e URLs de vídeo em lote (sem N+1)
         $itemIds = $rows->pluck('item_id')->unique()->all();
-        $mediasByItem = DB::table('item_medias')
+        $mediasByItem = DB::table('item_media')
             ->whereIn('item_id', $itemIds)
             ->orderByDesc('is_cover')
             ->orderBy('position')
