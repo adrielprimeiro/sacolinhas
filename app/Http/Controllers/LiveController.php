@@ -106,6 +106,7 @@ class LiveController extends Controller
             Cache::forget('youtube_capture_stopped');
             Cache::put('insta_capture_active', true, 86400);
             Cache::put('tiktok_capture_active', true, 86400);
+            Cache::put('youtube_capture_active', true, 86400);
 
             // Tenta iniciar a captura automática nos serviços de background (Node)
             try {
@@ -404,8 +405,10 @@ class LiveController extends Controller
         Cache::put('live_capture_paused', true, 86400);
         Cache::put('instagram_capture_stopped', true, 86400);
         Cache::put('tiktok_capture_stopped', true, 86400);
+        Cache::put('youtube_capture_stopped', true, 86400);
         Cache::put('insta_capture_active', false);
         Cache::put('tiktok_capture_active', false);
+        Cache::put('youtube_capture_active', false);
 
         try {
             \Illuminate\Support\Facades\Http::timeout(2)->post('http://172.17.0.1:3002/disconnect');

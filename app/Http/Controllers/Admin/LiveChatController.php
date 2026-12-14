@@ -41,6 +41,15 @@ class LiveChatController extends Controller
                 ?? Live::orderBy('id', 'desc')->first();
         }
 
+        // Auto-inicia capturas (YouTube API, TikTok Node 3001, Instagram Node 3002) ao abrir uma live ativa
+        if ($activeLive && (int) $activeLive->ativo === 1 && is_null($activeLive->encerrada_em)) {
+            try {
+                app(\App\Services\Live\LiveChatOutboundService::class)->startCapturesForLive($activeLive, true);
+            } catch (\Throwable $e) {
+                Log::debug('LiveChatController::feed auto-start captures erro: ' . $e->getMessage());
+            }
+        }
+
         // Buscar os últimos 5 itens registrados na live ou no brechó para clonagem rápida
         $recentQuickItems = [];
         if ($activeLive && Schema::hasTable('live_items')) {
@@ -314,6 +323,15 @@ class LiveChatController extends Controller
                 ?? Live::orderBy('id', 'desc')->first();
         }
 
+        // Auto-inicia capturas (YouTube API, TikTok Node 3001, Instagram Node 3002) ao abrir uma live ativa
+        if ($activeLive && (int) $activeLive->ativo === 1 && is_null($activeLive->encerrada_em)) {
+            try {
+                app(\App\Services\Live\LiveChatOutboundService::class)->startCapturesForLive($activeLive, true);
+            } catch (\Throwable $e) {
+                Log::debug('LiveChatController::feed auto-start captures erro: ' . $e->getMessage());
+            }
+        }
+
         $linkedLiveItems = [];
         if ($activeLive && Schema::hasTable('live_items')) {
             $hasCodigoLiveCol = Schema::hasColumn('live_items', 'codigo_live');
@@ -530,8 +548,17 @@ class LiveChatController extends Controller
         }
 
         $sacolinhasItensCount = 0;
+        $initialTotalValue = 0.0;
         $initialTotalValueFormatted = 'R$ 0,00';
         $nextSeqCode = '101';
+        $initialBipadosCount = $linkedLiveItems->count();
+        $initialTaxaConversao = null;
+        $initialDuracaoFormatada = '0m';
+        $initialDuracaoMinutos = 0;
+        $initialPrecoHora = 0.0;
+        $initialPrecoHoraFormatted = 'R$ 0,00/h';
+        $liveStartedAtIso = null;
+        $liveEndedAtIso = null;
 
         if ($activeLive) {
             $sacolinhasTotals = Sacolinhas::withoutGlobalScopes()
@@ -544,16 +571,95 @@ class LiveChatController extends Controller
             $initialTotalValue = (float) ($sacolinhasTotals->total_valor ?? 0);
             $initialTotalValueFormatted = 'R$ ' . number_format($initialTotalValue, 2, ',', '.');
             $nextSeqCode = $this->getNextCodigoLive($activeLive->id);
+
+            if ($initialBipadosCount > 0) {
+                $initialTaxaConversao = round(($sacolinhasItensCount / $initialBipadosCount) * 100, 1);
+            }
+
+            $durationMetrics = $this->computeLiveDurationAndRate($activeLive, $initialTotalValue);
+            $initialDuracaoMinutos = $durationMetrics['duracao_minutos'];
+            $initialDuracaoFormatada = $durationMetrics['duracao_formatada'];
+            $initialPrecoHora = $durationMetrics['preco_hora'];
+            $initialPrecoHoraFormatted = 'R$ ' . number_format($initialPrecoHora, 2, ',', '.') . '/h';
+            $liveStartedAtIso = $durationMetrics['started_at_iso'];
+            $liveEndedAtIso = $durationMetrics['ended_at_iso'];
         }
 
         return view('admin.lives.chat_feed', compact(
-            'lives', 
-            'activeLive', 
+            'lives',
+            'activeLive',
             'linkedLiveItems',
             'sacolinhasItensCount',
+            'initialTotalValue',
             'initialTotalValueFormatted',
-            'nextSeqCode'
+            'nextSeqCode',
+            'initialBipadosCount',
+            'initialTaxaConversao',
+            'initialDuracaoMinutos',
+            'initialDuracaoFormatada',
+            'initialPrecoHora',
+            'initialPrecoHoraFormatted',
+            'liveStartedAtIso',
+            'liveEndedAtIso'
         ));
+    }
+
+    /**
+     * Calcula duração da live e preço por hora com a mesma regra do Dashboard das Lives.
+     */
+    protected function computeLiveDurationAndRate($live, float $totalValor): array
+    {
+        $duracaoMinutos = 0;
+        $duracaoFormatada = '0m';
+        $startedAtIso = null;
+        $endedAtIso = null;
+
+        if ($live && !empty($live->created_at)) {
+            $inicio = $live->created_at instanceof \Carbon\Carbon
+                ? $live->created_at->copy()
+                : \Carbon\Carbon::parse($live->created_at);
+            $startedAtIso = $inicio->toIso8601String();
+
+            $fim = !empty($live->encerrada_em)
+                ? ($live->encerrada_em instanceof \Carbon\Carbon ? $live->encerrada_em->copy() : \Carbon\Carbon::parse($live->encerrada_em))
+                : null;
+
+            if ($fim) {
+                $endedAtIso = $fim->toIso8601String();
+            } else {
+                if ((int) ($live->ativo ?? 0) === 1) {
+                    $fim = now();
+                } else {
+                    $upd = !empty($live->updated_at)
+                        ? ($live->updated_at instanceof \Carbon\Carbon ? $live->updated_at->copy() : \Carbon\Carbon::parse($live->updated_at))
+                        : $inicio->copy();
+                    $diffH = $inicio->diffInHours($upd);
+                    if ($diffH > 14) {
+                        $lastSac = DB::table('sacolinhas')->where('live_id', $live->id)->max('created_at');
+                        $fim = $lastSac ? \Carbon\Carbon::parse($lastSac) : $inicio->copy()->addHours(2);
+                    } else {
+                        $fim = $upd;
+                    }
+                    $endedAtIso = $fim->toIso8601String();
+                }
+            }
+
+            $duracaoMinutos = max(0, (int) round($inicio->diffInMinutes($fim)));
+            $horas = (int) floor($duracaoMinutos / 60);
+            $resto = $duracaoMinutos % 60;
+            $duracaoFormatada = $horas > 0 ? sprintf('%dh %02dm', $horas, $resto) : "{$duracaoMinutos}m";
+        }
+
+        $horasFrac = $duracaoMinutos > 0 ? ($duracaoMinutos / 60) : 0.0;
+        $precoHora = $horasFrac > 0 ? ($totalValor / $horasFrac) : 0.0;
+
+        return [
+            'duracao_minutos' => $duracaoMinutos,
+            'duracao_formatada' => $duracaoFormatada,
+            'preco_hora' => round($precoHora, 2),
+            'started_at_iso' => $startedAtIso,
+            'ended_at_iso' => $endedAtIso,
+        ];
     }
 
     /**
@@ -1395,6 +1501,37 @@ class LiveChatController extends Controller
             }
         }
 
+        // Aviso automático no chat da live quando cliente nova (sem telefone) é vinculada a uma peça (Exclusivo Matriz)
+        $outboundChatNotice = null;
+        if (empty($buyerPhone) && (int) $liveBrechoId === 1 && !empty($username)) {
+            try {
+                $buyerPlatform = null;
+                if ($messageId) {
+                    $buyerPlatform = DB::table('live_messages')->where('id', $messageId)->value('plataforma');
+                }
+                if (!$buyerPlatform) {
+                    $cleanLookup = mb_strtolower(trim(ltrim($username, '@')), 'UTF-8');
+                    $buyerPlatform = DB::table('live_messages')
+                        ->where('live_id', $liveId)
+                        ->whereIn('plataforma', ['youtube', 'instagram', 'tiktok'])
+                        ->whereRaw("LOWER(TRIM(LEADING '@' FROM username)) = ?", [$cleanLookup])
+                        ->orderByDesc('id')
+                        ->value('plataforma') ?: 'instagram';
+                }
+                if (in_array($buyerPlatform, ['youtube', 'instagram', 'tiktok'], true)) {
+                    $outboundChatNotice = app(\App\Services\Live\LiveChatOutboundService::class)
+                        ->notifyBuyerMissingPhone(
+                            (int) $liveId,
+                            $username,
+                            (string) $buyerPlatform,
+                            $targetLiveItem->codigo_live ?? null
+                        );
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Erro ao disparar aviso automático de cadastro no chat da live: ' . $e->getMessage());
+            }
+        }
+
         // Totais das sacolinhas da live
         $totals = DB::table('sacolinhas')
             ->where('live_id', $liveId)
@@ -1415,6 +1552,7 @@ class LiveChatController extends Controller
             'success' => true,
             'message' => $message,
             'severino_whatsapp' => $severinoWhatsappResult,
+            'outbound_chat_notice' => $outboundChatNotice,
             'data' => [
                 'item_id' => $itemId,
                 'live_id' => $liveId,
@@ -1996,8 +2134,14 @@ class LiveChatController extends Controller
             return response()->json(['success' => true, 'stopped' => true])
                 ->header('Access-Control-Allow-Origin', '*');
         }
+        if ($plat === 'youtube' && Cache::get('youtube_capture_stopped', false)) {
+            return response()->json(['success' => true, 'stopped' => true])
+                ->header('Access-Control-Allow-Origin', '*');
+        }
         if ($plat === 'instagram') {
             Cache::put('insta_capture_active', true, 86400);
+        } elseif ($plat === 'youtube') {
+            Cache::put('youtube_capture_active', true, 86400);
         }
 
         // Mapeamento nativo para payloads do Social Stream Ninja e extensões
@@ -2194,6 +2338,9 @@ class LiveChatController extends Controller
                     } elseif ($platform === 'tiktok') {
                         if (Cache::get('tiktok_capture_stopped', false)) continue;
                         Cache::put('tiktok_capture_active', true, 86400);
+                    } elseif ($platform === 'youtube') {
+                        if (Cache::get('youtube_capture_stopped', false)) continue;
+                        Cache::put('youtube_capture_active', true, 86400);
                     }
 
                     $rawAvatar = $item['avatar_url']
@@ -2308,6 +2455,14 @@ class LiveChatController extends Controller
         $liveObj = Live::find($liveId);
         $usersVer = (int) Cache::get('live_chat_users_ver', 1);
 
+        // Polling oficial do YouTube Live Chat (throttled a cada 8s, sem precisar de aba aberta no navegador)
+        if ($liveObj && (int) $liveObj->ativo === 1 && is_null($liveObj->encerrada_em)) {
+            try {
+                app(\App\Services\Live\LiveChatOutboundService::class)->pollYoutubeLiveChatIfDue($liveObj);
+            } catch (\Throwable $ignore) {
+            }
+        }
+
         // Totalizadores globais da live inteira + último horário por plataforma em UMA única query
         $platformCountsQuery = LiveMessage::where('live_id', $liveId);
         if ($liveObj && !empty($liveObj->encerrada_em)) {
@@ -2328,9 +2483,11 @@ class LiveChatController extends Controller
         $instaRow = $platformCounts->firstWhere('plataforma', 'instagram');
         $tiktokRow = $platformCounts->firstWhere('plataforma', 'tiktok');
         $youtubeRow = $platformCounts->firstWhere('plataforma', 'youtube');
+        $whatsappRow = $platformCounts->firstWhere('plataforma', 'whatsapp');
         $totalInsta = (int) ($instaRow->total ?? 0);
         $totalTiktok = (int) ($tiktokRow->total ?? 0);
         $totalYoutube = (int) ($youtubeRow->total ?? 0);
+        $totalWhatsapp = (int) ($whatsappRow->total ?? 0);
         $totalMarked = (int) $platformCounts->sum('marked');
         $maxMsgId = (int) ($platformCounts->max('max_id') ?? 0);
 
@@ -3024,12 +3181,17 @@ class LiveChatController extends Controller
 
         $instaStopped = Cache::get('instagram_capture_stopped', false);
         $tiktokStopped = Cache::get('tiktok_capture_stopped', false);
+        $youtubeStopped = Cache::get('youtube_capture_stopped', false);
         $isPaused = Cache::get('live_capture_paused', false);
         $isLiveActive = (bool)($liveObj && (int)$liveObj->ativo === 1 && is_null($liveObj->encerrada_em));
 
         $instaActive = $isLiveActive && !$isPaused && !$instaStopped && (Cache::get('insta_capture_active', true) || ($lastInstaAt && now()->diffInSeconds($lastInstaAt) < 300));
         $tiktokActive = $isLiveActive && !$isPaused && !$tiktokStopped && (Cache::get('tiktok_capture_active', true) || ($lastTiktokAt && now()->diffInSeconds($lastTiktokAt) < 300));
-        $youtubeActive = $isLiveActive && !$isPaused && ($lastYoutubeAt && now()->diffInSeconds($lastYoutubeAt) < 300);
+        $youtubeActive = $isLiveActive && !$isPaused && !$youtubeStopped && (Cache::get('youtube_capture_active', false) || ($lastYoutubeAt && now()->diffInSeconds($lastYoutubeAt) < 300));
+
+        $totalItensBipados = isset($liAgg) ? (int) ($liAgg->cnt ?? 0) : 0;
+        $taxaConversao = $totalItensBipados > 0 ? round(($totalSacolinhasItens / $totalItensBipados) * 100, 1) : null;
+        $durationMetrics = $this->computeLiveDurationAndRate($liveObj, $totalSacolinhasValor);
 
         $responsePayload = [
             'success' => true,
@@ -3046,6 +3208,7 @@ class LiveChatController extends Controller
             'insta_active' => $instaActive,
             'tiktok_active' => $tiktokActive,
             'youtube_active' => $youtubeActive,
+            'youtube_stopped' => (bool)$youtubeStopped,
             'last_insta_msg_at' => $lastInstaAt ? $lastInstaAt->format('H:i:s') : null,
             'last_tiktok_msg_at' => $lastTiktokAt ? $lastTiktokAt->format('H:i:s') : null,
             'last_youtube_msg_at' => $lastYoutubeAt ? $lastYoutubeAt->format('H:i:s') : null,
@@ -3057,7 +3220,9 @@ class LiveChatController extends Controller
                 'ativo' => (bool)$liveObj->ativo,
                 'tipo_live' => $liveObj->tipo_live,
                 'tipo_live_formatado' => $liveObj->tipo_live_formatado,
+                'created_at_iso' => $durationMetrics['started_at_iso'],
                 'encerrada_em' => $liveObj->encerrada_em ? $liveObj->encerrada_em->format('d/m/Y H:i') : null,
+                'encerrada_em_iso' => $durationMetrics['ended_at_iso'],
             ] : null,
             'messages' => $messages,
             'marked_messages' => $markedMessages,
@@ -3067,12 +3232,18 @@ class LiveChatController extends Controller
                 'total_instagram' => $totalInsta,
                 'total_tiktok' => $totalTiktok,
                 'total_youtube' => $totalYoutube,
+                'total_whatsapp' => $totalWhatsapp,
                 'total_marked' => $totalMarked,
                 'total_registered' => $totalRegisteredRecent,
                 'total_online' => $onlineUnchanged ? null : count($onlineUsers),
                 'total_registered_online' => $totalRegisteredOnline,
                 'sacolinhas_itens' => $totalSacolinhasItens,
                 'sacolinhas_valor' => $totalSacolinhasValor,
+                'itens_bipados' => $totalItensBipados,
+                'taxa_conversao' => $taxaConversao,
+                'duracao_minutos' => $durationMetrics['duracao_minutos'],
+                'duracao_formatada' => $durationMetrics['duracao_formatada'],
+                'preco_hora' => $durationMetrics['preco_hora'],
             ]
         ];
 
@@ -4181,6 +4352,125 @@ class LiveChatController extends Controller
             'success' => true,
             'tiktok_active' => Cache::get('tiktok_capture_active', false) && !Cache::get('tiktok_capture_stopped', false)
         ]);
+    }
+
+    public function toggleYoutube(Request $request)
+    {
+        $action = $request->input('action');
+
+        if ($action === 'stop') {
+            Cache::put('youtube_capture_stopped', true, 86400);
+            Cache::put('youtube_capture_active', false);
+        } else {
+            Cache::forget('youtube_capture_stopped');
+            Cache::put('youtube_capture_active', true, 86400);
+        }
+
+        return response()->json([
+            'success' => true,
+            'youtube_active' => !Cache::get('youtube_capture_stopped', false)
+        ]);
+    }
+
+    /**
+     * Envia mensagem manual ou pronta para os chats da live (YouTube via API oficial; Instagram/TikTok via fila da Extensão).
+     * Exclusivo Matriz (Minha Mania).
+     */
+    public function sendOutboundChatMessage(Request $request)
+    {
+        abort_if(auth()->check() && auth()->user()->isBrechoParceiro(), 403, 'Acesso exclusivo da Matriz.');
+
+        $validated = $request->validate([
+            'live_id'     => ['required', 'integer', 'exists:lives,id'],
+            'message'     => ['required', 'string', 'min:2', 'max:280'],
+            'platforms'   => ['required', 'array', 'min:1'],
+            'platforms.*' => ['in:youtube,instagram,tiktok'],
+            'reason'      => ['nullable', 'string', 'max:40'],
+        ]);
+
+        $res = app(\App\Services\Live\LiveChatOutboundService::class)->dispatchMessage(
+            (int) $validated['live_id'],
+            trim((string) $validated['message']),
+            $validated['platforms'],
+            $validated['reason'] ?? 'manual_broadcast'
+        );
+
+        return response()->json($res, !empty($res['success']) ? 200 : 422);
+    }
+
+    /**
+     * Endpoint CORS consultado pela Extensão do Chrome para buscar mensagens pendentes de envio no chat do Instagram/TikTok Live.
+     */
+    public function getOutboundQueue(Request $request)
+    {
+        if ($request->isMethod('OPTIONS')) {
+            return response()->json([], 200)
+                ->header('Access-Control-Allow-Origin', '*')
+                ->header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+                ->header('Access-Control-Allow-Headers', 'Content-Type, Accept');
+        }
+
+        if (!Schema::hasTable('live_chat_outbound_messages')) {
+            return response()->json(['success' => true, 'items' => []])
+                ->header('Access-Control-Allow-Origin', '*');
+        }
+
+        $platform = strtolower(trim((string) $request->query('platform', 'instagram')));
+        $liveId = (int) $request->query('live_id', 0);
+
+        $query = DB::table('live_chat_outbound_messages')
+            ->where('platform', $platform)
+            ->where('status', 'pending')
+            ->where('created_at', '>=', now()->subMinutes(10))
+            ->orderBy('id', 'asc')
+            ->limit(3);
+
+        if ($liveId > 0) {
+            $query->where('live_id', $liveId);
+        }
+
+        $items = $query->get(['id', 'live_id', 'platform', 'message', 'reason', 'created_at']);
+
+        return response()->json([
+            'success' => true,
+            'items'   => $items,
+        ])->header('Access-Control-Allow-Origin', '*');
+    }
+
+    /**
+     * Endpoint CORS chamado pela Extensão do Chrome após enviar (ou falhar) uma mensagem da fila de saída.
+     */
+    public function ackOutboundQueue(Request $request)
+    {
+        if ($request->isMethod('OPTIONS')) {
+            return response()->json([], 200)
+                ->header('Access-Control-Allow-Origin', '*')
+                ->header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+                ->header('Access-Control-Allow-Headers', 'Content-Type, Accept');
+        }
+
+        if (!Schema::hasTable('live_chat_outbound_messages')) {
+            return response()->json(['success' => false])
+                ->header('Access-Control-Allow-Origin', '*');
+        }
+
+        $id = (int) $request->input('id', 0);
+        $status = $request->input('status') === 'failed' ? 'failed' : 'sent';
+        $error = $request->input('error');
+
+        if ($id > 0) {
+            DB::table('live_chat_outbound_messages')
+                ->where('id', $id)
+                ->update([
+                    'status'        => $status,
+                    'sent_at'       => $status === 'sent' ? now() : null,
+                    'error_message' => $error ? mb_substr((string) $error, 0, 250) : null,
+                    'updated_at'    => now(),
+                ]);
+        }
+
+        return response()->json(['success' => true])
+            ->header('Access-Control-Allow-Origin', '*');
     }
 
     /**

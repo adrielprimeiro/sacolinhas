@@ -4,7 +4,10 @@
         return;
     }
 
-    const platform = window.location.hostname.includes("tiktok") ? "tiktok" : "instagram";
+    const currentHostLower = (window.location.hostname || "").toLowerCase();
+    const platform = currentHostLower.includes("youtube")
+        ? "youtube"
+        : (currentHostLower.includes("tiktok") ? "tiktok" : "instagram");
     let defaultServerUrl = "https://minhamania.net"; // Servidor de Produção Laravel
     
     // Tentar ler da URL caso o script tenha sido atualizado por um script externo
@@ -60,6 +63,12 @@
             message: '[role="log"] > *, div[class*="CommentRow"], div[class*="comment-row"], div[class*="LiveComment"]',
             username: 'span[class*="Username"], span[class*="username"], span[class*="Author"]',
             text: 'span[class*="CommentText"], span[class*="text"], span[dir="auto"]'
+        },
+        youtube: {
+            container: 'yt-live-chat-item-list-renderer #items, #items.yt-live-chat-item-list-renderer',
+            message: 'yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer',
+            username: '#author-name',
+            text: '#message'
         }
     }[platform];
 
@@ -79,6 +88,11 @@
             // Bloquear domínios auxiliares/corporativos que não são de live
             if (host.includes('developers.') || host.includes('business.') || host.includes('ads.') || host.includes('seller.') || host.includes('newsroom.')) {
                 return false;
+            }
+
+            // YouTube: iframes e pop-outs de live_chat (YouTube Studio, página da live e pop-out)
+            if (platform === 'youtube') {
+                return path.includes('/live_chat');
             }
 
             // TikTok: somente URLs de live
@@ -814,17 +828,21 @@
                 if (match) {
                     return match[1].replace(/^@/, '');
                 }
+            } else if (host.includes("youtube")) {
+                const params = new URLSearchParams(window.location.search || '');
+                const vId = params.get('v');
+                if (vId) return 'yt_' + vId;
             }
         } catch (e) {}
         return null;
     }
 
     // Enviar mensagem para o Laravel
-    async function sendChatMessage(username, message, avatarUrl) {
+    async function sendChatMessage(username, message, avatarUrl, uniqueMsgId = null) {
         if (!isLivePage()) return;
         if (isGarbageMessage(username, message)) return;
 
-        const msgKey = `${username}:${message}`;
+        const msgKey = uniqueMsgId ? `${platform}:id:${uniqueMsgId}` : `${username}:${message}`;
         if (sentMessages.has(msgKey)) return; // Evitar duplicatas
         sentMessages.add(msgKey);
 
@@ -852,6 +870,14 @@
             const data = await res.json();
             if (data.success) {
                 log(`Enviado (${hostAccount ? '@' + hostAccount : 'Direct'}): @${username} -> "${message}"`);
+                if (platform === 'youtube') {
+                    ytSentCount++;
+                    updateYouTubeStatusBadge('active', `● Minha Mania (${ytSentCount})`);
+                }
+            } else if (data.paused) {
+                if (platform === 'youtube') {
+                    updateYouTubeStatusBadge('paused', '● MM: Abra a Live');
+                }
             } else {
                 console.warn("Laravel rejeitou a mensagem:", data.error);
                 log(`Erro Laravel: ${data.error || 'Rejeitado'}`, true);
@@ -859,6 +885,9 @@
         } catch (e) {
             console.warn("Erro ao enviar mensagem para o Laravel:", e);
             log(`Erro de rede: ${e.message}`, true);
+            if (platform === 'youtube') {
+                updateYouTubeStatusBadge('error', '● MM: Sem conexão');
+            }
         }
     }
 
@@ -1066,6 +1095,206 @@
         return depth;
     }
 
+    // =========================================================================
+    // MOTOR NATIVO DE CAPTURA DO YOUTUBE LIVE CHAT (Studio, Watch e Pop-out)
+    // =========================================================================
+    let ytWatchdogInterval = null;
+    let ytObservedContainer = null;
+    let ytSentCount = 0;
+    const YT_SESSION_KEY = "mm_yt_captured_ids_v1";
+    const ytCapturedIds = new Set();
+
+    try {
+        const savedYtIds = sessionStorage.getItem(YT_SESSION_KEY);
+        if (savedYtIds) {
+            const parsedIds = JSON.parse(savedYtIds);
+            if (Array.isArray(parsedIds)) {
+                parsedIds.forEach(id => ytCapturedIds.add(id));
+            }
+        }
+    } catch (e) {}
+
+    function rememberYouTubeId(id) {
+        if (!id) return;
+        ytCapturedIds.add(id);
+        try {
+            const arr = Array.from(ytCapturedIds);
+            const trimmed = arr.length > 600 ? arr.slice(arr.length - 600) : arr;
+            sessionStorage.setItem(YT_SESSION_KEY, JSON.stringify(trimmed));
+        } catch (e) {}
+    }
+
+    function updateYouTubeStatusBadge(state, label) {
+        if (platform !== 'youtube') return;
+        try {
+            let badge = document.getElementById('mm-yt-capture-badge');
+            if (!badge && document.body) {
+                badge = document.createElement('div');
+                badge.id = 'mm-yt-capture-badge';
+                badge.style.cssText = 'position:fixed;top:9px;right:48px;z-index:99999;pointer-events:none;padding:3px 9px;border-radius:999px;font-family:system-ui,-apple-system,sans-serif;font-size:10.5px;font-weight:800;letter-spacing:0.2px;box-shadow:0 2px 6px rgba(0,0,0,0.35);line-height:1.2;transition:background-color 0.2s;';
+                document.body.appendChild(badge);
+            }
+            if (!badge) return;
+            if (state === 'paused') {
+                badge.style.backgroundColor = '#b45309';
+                badge.style.color = '#ffffff';
+            } else if (state === 'error') {
+                badge.style.backgroundColor = '#b91c1c';
+                badge.style.color = '#ffffff';
+            } else {
+                badge.style.backgroundColor = '#15803d';
+                badge.style.color = '#ffffff';
+            }
+            badge.textContent = label || '● Minha Mania';
+        } catch (e) {}
+    }
+
+    function extractYouTubeMessageText(msgEl) {
+        if (!msgEl) return "";
+        let out = "";
+        const walk = (node) => {
+            if (!node) return;
+            if (node.nodeType === Node.TEXT_NODE) {
+                out += node.textContent || "";
+                return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            const tag = node.tagName;
+            if (tag === "STYLE" || tag === "SCRIPT") return;
+            if (node.getAttribute("role") === "tooltip") return;
+            if (node.classList && node.classList.contains("bttv-tooltip")) return;
+            if (tag === "IMG") {
+                const alt = node.getAttribute("alt") || node.getAttribute("shared-tooltip-text") || "";
+                if (alt) out += alt;
+                return;
+            }
+            for (let i = 0; i < node.childNodes.length; i++) {
+                walk(node.childNodes[i]);
+            }
+        };
+        walk(msgEl);
+        return out.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+    }
+
+    function processYouTubeMessageNode(node) {
+        if (!node || node.nodeType !== Node.ELEMENT_NODE) return;
+
+        const tag = (node.tagName || "").toUpperCase();
+        const isChatMsgTag = (
+            tag === "YT-LIVE-CHAT-TEXT-MESSAGE-RENDERER" ||
+            tag === "YT-LIVE-CHAT-PAID-MESSAGE-RENDERER"
+        );
+
+        if (!isChatMsgTag) {
+            if (node.querySelectorAll) {
+                const nested = node.querySelectorAll("yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer");
+                nested.forEach(child => processYouTubeMessageNode(child));
+            }
+            return;
+        }
+
+        if (node.dataset.captured === "true") return;
+
+        const ytMsgId = (node.id || "").trim();
+        if (ytMsgId && ytCapturedIds.has(ytMsgId)) {
+            node.dataset.captured = "true";
+            return;
+        }
+
+        const authorEl = node.querySelector("#author-name");
+        const msgEl = node.querySelector("#message");
+
+        let author = authorEl ? (authorEl.innerText || authorEl.textContent || "").replace(/\s+/g, " ").trim() : "";
+        author = author.replace(/^@+/, "").trim();
+
+        let text = extractYouTubeMessageText(msgEl);
+
+        // SuperChat sem comentário escrito: captura o valor como texto
+        if (!text && tag === "YT-LIVE-CHAT-PAID-MESSAGE-RENDERER") {
+            const amountEl = node.querySelector("#purchase-amount, #purchase-amount-chip");
+            const amountText = amountEl ? (amountEl.innerText || amountEl.textContent || "").replace(/\s+/g, " ").trim() : "";
+            if (amountText) {
+                text = `[SuperChat ${amountText}]`;
+            }
+        }
+
+        // Web Components do YouTube podem hidratar #author-name/#message 1 frame após entrar no DOM
+        if (!author || !text) {
+            if (node.dataset.ytRetried !== "1") {
+                node.dataset.ytRetried = "1";
+                setTimeout(() => processYouTubeMessageNode(node), 300);
+            }
+            return;
+        }
+
+        const avatarEl = node.querySelector("#author-photo img#img, #author-photo img, yt-img-shadow img[src]");
+        let avatarUrl = avatarEl ? (avatarEl.getAttribute("src") || avatarEl.src || "") : "";
+        if (!avatarUrl || avatarUrl.startsWith("data:")) {
+            avatarUrl = null;
+        }
+
+        node.dataset.captured = "true";
+        if (ytMsgId) {
+            rememberYouTubeId(ytMsgId);
+        }
+
+        sendChatMessage(author, text, avatarUrl, ytMsgId || null);
+    }
+
+    function findYouTubeItemsContainer() {
+        return (
+            document.querySelector("yt-live-chat-item-list-renderer #items.yt-live-chat-item-list-renderer") ||
+            document.querySelector("yt-live-chat-item-list-renderer #items") ||
+            document.querySelector("#items.yt-live-chat-item-list-renderer")
+        );
+    }
+
+    function attachYouTubeObserver(container) {
+        if (!container) return;
+        if (observer) {
+            try { observer.disconnect(); } catch (e) {}
+            observer = null;
+        }
+        ytObservedContainer = container;
+
+        // Varre mensagens já visíveis no chat
+        const existing = container.querySelectorAll("yt-live-chat-text-message-renderer, yt-live-chat-paid-message-renderer");
+        existing.forEach(el => processYouTubeMessageNode(el));
+
+        observer = new MutationObserver((mutations) => {
+            for (let i = 0; i < mutations.length; i++) {
+                const added = mutations[i].addedNodes;
+                for (let j = 0; j < added.length; j++) {
+                    processYouTubeMessageNode(added[j]);
+                }
+            }
+        });
+        observer.observe(container, { childList: true, subtree: false });
+        log("YouTube Live Chat conectado e monitorando comentários!");
+        updateYouTubeStatusBadge('active', ytSentCount > 0 ? `● Minha Mania (${ytSentCount})` : '● Minha Mania');
+    }
+
+    function startYouTubeCapture() {
+        isCapturing = true;
+        updateYouTubeStatusBadge('active', '● Minha Mania');
+
+        const tryAttach = () => {
+            if (!isCapturing) return;
+            const current = findYouTubeItemsContainer();
+            if (current && current !== ytObservedContainer) {
+                attachYouTubeObserver(current);
+            } else if (current && current.isConnected) {
+                // Varredura leve de segurança nos últimos 8 nós (caso algum tenha hidratado tarde)
+                const nodes = current.querySelectorAll("yt-live-chat-text-message-renderer:not([data-captured='true']), yt-live-chat-paid-message-renderer:not([data-captured='true'])");
+                nodes.forEach(el => processYouTubeMessageNode(el));
+            }
+        };
+
+        tryAttach();
+        if (ytWatchdogInterval) clearInterval(ytWatchdogInterval);
+        ytWatchdogInterval = setInterval(tryAttach, 1500);
+    }
+
     // Iniciar monitoramento
     function startCapture() {
         if (!isLivePage()) {
@@ -1073,6 +1302,12 @@
             return;
         }
         console.log("[Capturador] Iniciando captura...");
+
+        if (platform === "youtube") {
+            console.log("[Capturador] Iniciando motor nativo YouTube Live Chat...");
+            startYouTubeCapture();
+            return;
+        }
         
         if (platform === "instagram") {
             console.log("[Capturador] Usando estratégia do Social Stream Ninja + Producer para Instagram (document.body)...");
@@ -1170,53 +1405,181 @@
     function stopCapture() {
         isCapturing = false;
         if (observer) { observer.disconnect(); observer = null; }
+        if (ytWatchdogInterval) { clearInterval(ytWatchdogInterval); ytWatchdogInterval = null; }
+        ytObservedContainer = null;
         if (typeof scanTimeout !== 'undefined') { clearTimeout(scanTimeout); }
     }
 
-    // Botão de Calibração de Emergência
-    const calibBtn = document.createElement("button");
-    calibBtn.innerText = "🎯 Calibrar Chat";
-    calibBtn.style.cssText = "position:fixed;bottom:20px;left:20px;z-index:999999;padding:10px 15px;background:#e91e63;color:white;border:none;border-radius:5px;font-weight:bold;cursor:pointer;box-shadow:0 4px 6px rgba(0,0,0,0.3);";
-    document.body.appendChild(calibBtn);
+    window.LiveChatCaptureInstance = { platform, startCapture, stopCapture };
 
-    calibBtn.addEventListener("click", () => {
-        alert("Modo de calibração ativado!\nClique em UM COMENTÁRIO DENTRO DO CHAT para a extensão aprender onde ele fica.");
-        const overlay = document.createElement("div");
-        overlay.style.cssText = "position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.2);z-index:9999999;cursor:crosshair;";
-        document.body.appendChild(overlay);
+    // Botão de Calibração de Emergência (não exibir dentro do iframe estreito do YouTube Chat)
+    if (platform !== "youtube") {
+        const calibBtn = document.createElement("button");
+        calibBtn.innerText = "🎯 Calibrar Chat";
+        calibBtn.style.cssText = "position:fixed;bottom:20px;left:20px;z-index:999999;padding:10px 15px;background:#e91e63;color:white;border:none;border-radius:5px;font-weight:bold;cursor:pointer;box-shadow:0 4px 6px rgba(0,0,0,0.3);";
+        document.body.appendChild(calibBtn);
 
-        overlay.addEventListener("click", (e) => {
-            e.stopPropagation(); e.preventDefault();
-            overlay.style.display = "none";
-            const clickedElement = document.elementFromPoint(e.clientX, e.clientY);
-            overlay.style.display = "block";
-            if (!clickedElement) return;
+        calibBtn.addEventListener("click", () => {
+            alert("Modo de calibração ativado!\nClique em UM COMENTÁRIO DENTRO DO CHAT para a extensão aprender onde ele fica.");
+            const overlay = document.createElement("div");
+            overlay.style.cssText = "position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.2);z-index:9999999;cursor:crosshair;";
+            document.body.appendChild(overlay);
 
-            let containerElement = clickedElement.parentElement;
-            while (containerElement && containerElement !== document.body) {
-                const style = window.getComputedStyle(containerElement);
-                if (style.overflowY === 'auto' || style.overflowY === 'scroll' || containerElement.scrollHeight > containerElement.clientHeight + 20) {
+            overlay.addEventListener("click", (e) => {
+                e.stopPropagation(); e.preventDefault();
+                overlay.style.display = "none";
+                const clickedElement = document.elementFromPoint(e.clientX, e.clientY);
+                overlay.style.display = "block";
+                if (!clickedElement) return;
+
+                let containerElement = clickedElement.parentElement;
+                while (containerElement && containerElement !== document.body) {
+                    const style = window.getComputedStyle(containerElement);
+                    if (style.overflowY === 'auto' || style.overflowY === 'scroll' || containerElement.scrollHeight > containerElement.clientHeight + 20) {
+                        break;
+                    }
+                    containerElement = containerElement.parentElement;
+                }
+                if (!containerElement || containerElement === document.body) containerElement = clickedElement.parentElement;
+
+                const containerSel = getContainerSelector(containerElement);
+                selectors.container = containerSel;
+                selectors.message = `${containerSel} > *`;
+                hasCalibrated = true;
+                // Assumindo que safeSetItem existe ou via localStorage
+                localStorage.setItem("live_capture_has_calibrated", "true");
+                localStorage.setItem("live_capture_container", containerSel);
+                
+                alert(`Calibração Concluída!\nA extensão vai reiniciar e capturar as mensagens dessa caixa.`);
+                document.body.removeChild(overlay);
+                
+                stopCapture();
+                setTimeout(startCapture, 1000);
+            }, { once: true });
+        });
+    }
+
+    // =========================================================================
+    // FILA DE SAÍDA AUTOMÁTICA PARA CHAT DO INSTAGRAM / TIKTOK LIVE
+    // (YouTube envia direto via API oficial no servidor)
+    // =========================================================================
+    let lastOutboundSentAt = 0;
+    let outboundBusy = false;
+    const processedOutboundIds = new Set();
+
+    function findLiveChatComposerInput() {
+        const selectorsList = [
+            'textarea[placeholder*="coment" i]',
+            'textarea[placeholder*="comment" i]',
+            'input[placeholder*="coment" i]',
+            'input[placeholder*="comment" i]',
+            'textarea[aria-label*="coment" i]',
+            'textarea[aria-label*="comment" i]',
+            'div[contenteditable="true"][role="textbox"]',
+            'div[contenteditable="true"][aria-label*="coment" i]',
+            'div[contenteditable="true"][aria-label*="comment" i]',
+            'form textarea'
+        ];
+        for (const sel of selectorsList) {
+            const el = document.querySelector(sel);
+            if (el && el.offsetParent !== null) {
+                return el;
+            }
+        }
+        return null;
+    }
+
+    function sendTextIntoLiveChatInput(text) {
+        const inputEl = findLiveChatComposerInput();
+        if (!inputEl) {
+            return { ok: false, error: 'Caixa de comentário da live não encontrada na aba.' };
+        }
+        try {
+            inputEl.focus();
+            if (inputEl.isContentEditable) {
+                inputEl.textContent = '';
+                document.execCommand('insertText', false, text);
+                inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+            } else {
+                const proto = inputEl.tagName === 'TEXTAREA'
+                    ? window.HTMLTextAreaElement.prototype
+                    : window.HTMLInputElement.prototype;
+                const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                if (nativeSetter) {
+                    nativeSetter.call(inputEl, text);
+                } else {
+                    inputEl.value = text;
+                }
+                inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+
+            // Tenta clicar no botão "Publicar" / "Post" / "Enviar" próximo ao campo, senão envia Enter
+            const form = inputEl.closest('form') || inputEl.parentElement?.parentElement || document;
+            let submitBtn = null;
+            const candidates = form.querySelectorAll('button, div[role="button"]');
+            for (const b of candidates) {
+                const label = ((b.innerText || b.getAttribute('aria-label') || '')).trim().toLowerCase();
+                if (['publicar', 'post', 'enviar', 'send'].includes(label) && !b.disabled) {
+                    submitBtn = b;
                     break;
                 }
-                containerElement = containerElement.parentElement;
             }
-            if (!containerElement || containerElement === document.body) containerElement = clickedElement.parentElement;
 
-            const containerSel = getContainerSelector(containerElement);
-            selectors.container = containerSel;
-            selectors.message = `${containerSel} > *`;
-            hasCalibrated = true;
-            // Assumindo que safeSetItem existe ou via localStorage
-            localStorage.setItem("live_capture_has_calibrated", "true");
-            localStorage.setItem("live_capture_container", containerSel);
-            
-            alert(`Calibração Concluída!\nA extensão vai reiniciar e capturar as mensagens dessa caixa.`);
-            document.body.removeChild(overlay);
-            
-            stopCapture();
-            setTimeout(startCapture, 1000);
-        }, { once: true });
-    });
+            if (submitBtn) {
+                setTimeout(() => submitBtn.click(), 120);
+            } else {
+                setTimeout(() => {
+                    inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                    inputEl.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                    inputEl.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                }, 120);
+            }
+            return { ok: true };
+        } catch (err) {
+            return { ok: false, error: err.message || 'Erro ao preencher caixa de chat.' };
+        }
+    }
+
+    async function pollOutboundChatQueue() {
+        if (platform === 'youtube') return; // YouTube usa API oficial no servidor
+        if (outboundBusy || !isLivePage()) return;
+        if (Date.now() - lastOutboundSentAt < 15000) return; // Trava anti-spam: mínimo 15s entre envios
+
+        outboundBusy = true;
+        try {
+            const liveParam = selectedLiveId ? `&live_id=${encodeURIComponent(selectedLiveId)}` : '';
+            const res = await fetch(`${serverUrl}/api/live-chat/outbound-queue?platform=${encodeURIComponent(platform)}${liveParam}`);
+            if (!res.ok) return;
+            const json = await res.json();
+            const items = (json && Array.isArray(json.items)) ? json.items : [];
+            const nextItem = items.find(it => it && it.id && !processedOutboundIds.has(it.id));
+            if (!nextItem) return;
+
+            processedOutboundIds.add(nextItem.id);
+            const sendResult = sendTextIntoLiveChatInput(nextItem.message);
+            lastOutboundSentAt = Date.now();
+
+            await fetch(`${serverUrl}/api/live-chat/outbound-ack`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: nextItem.id,
+                    status: sendResult.ok ? 'sent' : 'failed',
+                    error: sendResult.error || null
+                })
+            });
+            console.log(`[Capturador Outbound ${platform}] #${nextItem.id}:`, sendResult.ok ? 'Enviado!' : sendResult.error);
+        } catch (e) {
+            // Silencioso para não poluir console da live
+        } finally {
+            outboundBusy = false;
+        }
+    }
+
+    if (platform === 'instagram' || platform === 'tiktok') {
+        setInterval(pollOutboundChatQueue, 4500);
+    }
 
     // Inicialização direta silenciosa
     setTimeout(() => {

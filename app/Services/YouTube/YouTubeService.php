@@ -668,4 +668,198 @@ class YouTubeService
             return [];
         }
     }
+
+    /**
+     * Localiza a transmissão ao vivo (Live) ativa no canal conectado do YouTube e retorna seu liveChatId.
+     */
+    public function findActiveLiveBroadcast(bool $forceRefresh = false): ?array
+    {
+        $cacheKey = 'yt_active_broadcast_v1';
+        if ($forceRefresh) {
+            \Illuminate\Support\Facades\Cache::forget($cacheKey);
+        } elseif (\Illuminate\Support\Facades\Cache::has($cacheKey)) {
+            return \Illuminate\Support\Facades\Cache::get($cacheKey);
+        }
+
+        $account = SocialChannelAccount::getActiveAccount('youtube');
+        if (!$account) {
+            \Illuminate\Support\Facades\Cache::put($cacheKey, null, now()->addSeconds(60));
+            return null;
+        }
+
+        $accessToken = $this->getValidAccessToken($account);
+        if (!$accessToken) {
+            \Illuminate\Support\Facades\Cache::put($cacheKey, null, now()->addSeconds(60));
+            return null;
+        }
+
+        try {
+            $resp = Http::withToken($accessToken)
+                ->timeout(12)
+                ->get('https://www.googleapis.com/youtube/v3/liveBroadcasts', [
+                    'part'            => 'snippet,status',
+                    'broadcastStatus' => 'active',
+                    'mine'            => 'true',
+                ]);
+
+            $items = $resp->successful() ? ($resp->json('items') ?? []) : [];
+
+            // Fallback: se broadcastStatus=active vier vazio, busca lives recentes em status live/testing
+            if (empty($items)) {
+                $respAll = Http::withToken($accessToken)
+                    ->timeout(12)
+                    ->get('https://www.googleapis.com/youtube/v3/liveBroadcasts', [
+                        'part'          => 'snippet,status',
+                        'broadcastType' => 'all',
+                        'mine'          => 'true',
+                        'maxResults'    => 5,
+                    ]);
+                if ($respAll->successful()) {
+                    foreach (($respAll->json('items') ?? []) as $cand) {
+                        $life = strtolower((string) ($cand['status']['lifeCycleStatus'] ?? ''));
+                        if (in_array($life, ['live', 'liveStarting', 'testing', 'testStarting'], true) && !empty($cand['snippet']['liveChatId'])) {
+                            $items[] = $cand;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (!empty($items[0]['snippet']['liveChatId'])) {
+                $found = [
+                    'video_id'     => (string) ($items[0]['id'] ?? ''),
+                    'live_chat_id' => (string) $items[0]['snippet']['liveChatId'],
+                    'title'        => (string) ($items[0]['snippet']['title'] ?? ''),
+                    'status'       => (string) ($items[0]['status']['lifeCycleStatus'] ?? 'live'),
+                ];
+                \Illuminate\Support\Facades\Cache::put($cacheKey, $found, now()->addMinutes(8));
+                return $found;
+            }
+
+            \Illuminate\Support\Facades\Cache::put($cacheKey, null, now()->addSeconds(50));
+            return null;
+        } catch (\Throwable $e) {
+            Log::warning('[YouTubeService@findActiveLiveBroadcast] Erro: ' . $e->getMessage());
+            \Illuminate\Support\Facades\Cache::put($cacheKey, null, now()->addSeconds(45));
+            return null;
+        }
+    }
+
+    /**
+     * Lê novas mensagens do chat ao vivo do YouTube via API oficial (liveChatMessages.list).
+     */
+    public function fetchLiveChatMessages(string $liveChatId, ?string $pageToken = null): array
+    {
+        $account = SocialChannelAccount::getActiveAccount('youtube');
+        if (!$account) {
+            return ['success' => false, 'message' => 'Canal YouTube não conectado.'];
+        }
+
+        $accessToken = $this->getValidAccessToken($account);
+        if (!$accessToken) {
+            return ['success' => false, 'message' => 'Token YouTube inválido ou expirado.'];
+        }
+
+        try {
+            $params = [
+                'liveChatId' => $liveChatId,
+                'part'       => 'snippet,authorDetails',
+                'maxResults' => 200,
+            ];
+            if (!empty($pageToken)) {
+                $params['pageToken'] = $pageToken;
+            }
+
+            $resp = Http::withToken($accessToken)
+                ->timeout(12)
+                ->get('https://www.googleapis.com/youtube/v3/liveChat/messages', $params);
+
+            if (!$resp->successful()) {
+                $errReason = (string) ($resp->json('error.errors.0.reason') ?? '');
+                $chatEnded = in_array($errReason, ['liveChatEnded', 'liveChatNotFound', 'liveChatDisabled'], true) || $resp->status() === 404;
+                return [
+                    'success'    => false,
+                    'chat_ended' => $chatEnded,
+                    'message'    => (string) ($resp->json('error.message') ?? $resp->body()),
+                ];
+            }
+
+            $messages = [];
+            foreach (($resp->json('items') ?? []) as $item) {
+                $snippet = $item['snippet'] ?? [];
+                $author = $item['authorDetails'] ?? [];
+                $text = trim((string) ($snippet['displayMessage'] ?? ($snippet['textMessageDetails']['messageText'] ?? '')));
+                if ($text === '') {
+                    continue;
+                }
+                $messages[] = [
+                    'id'            => (string) ($item['id'] ?? ''),
+                    'author_name'   => (string) ($author['displayName'] ?? ''),
+                    'author_avatar' => $author['profileImageUrl'] ?? null,
+                    'is_owner'      => !empty($author['isChatOwner']),
+                    'message'       => $text,
+                    'published_at'  => $snippet['publishedAt'] ?? null,
+                ];
+            }
+
+            return [
+                'success'             => true,
+                'messages'            => $messages,
+                'next_page_token'     => $resp->json('nextPageToken'),
+                'polling_interval_ms' => (int) ($resp->json('pollingIntervalMillis') ?? 8000),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('[YouTubeService@fetchLiveChatMessages] Erro: ' . $e->getMessage());
+            return ['success' => false, 'message' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Envia uma mensagem diretamente no chat ao vivo do YouTube como o canal conectado (liveChatMessages.insert).
+     */
+    public function sendLiveChatMessage(string $liveChatId, string $messageText): array
+    {
+        $account = SocialChannelAccount::getActiveAccount('youtube');
+        if (!$account) {
+            return ['success' => false, 'message' => 'Canal YouTube não conectado.'];
+        }
+
+        $accessToken = $this->getValidAccessToken($account);
+        if (!$accessToken) {
+            return ['success' => false, 'message' => 'Token YouTube inválido ou expirado.'];
+        }
+
+        $cleanText = mb_substr(trim($messageText), 0, 200);
+        if ($cleanText === '') {
+            return ['success' => false, 'message' => 'Mensagem vazia.'];
+        }
+
+        try {
+            $resp = Http::withToken($accessToken)
+                ->timeout(12)
+                ->post('https://www.googleapis.com/youtube/v3/liveChat/messages?part=snippet', [
+                    'snippet' => [
+                        'liveChatId' => $liveChatId,
+                        'type'       => 'textMessageEvent',
+                        'textMessageDetails' => [
+                            'messageText' => $cleanText,
+                        ],
+                    ],
+                ]);
+
+            if (!$resp->successful()) {
+                $errMsg = (string) ($resp->json('error.message') ?? $resp->body());
+                Log::warning("[YouTubeService@sendLiveChatMessage] Falha: {$errMsg}");
+                return ['success' => false, 'message' => $errMsg];
+            }
+
+            return [
+                'success'    => true,
+                'message_id' => $resp->json('id'),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('[YouTubeService@sendLiveChatMessage] Exceção: ' . $e->getMessage());
+            return ['success' => false, 'message' => $e->getMessage()];
+        }
+    }
 }

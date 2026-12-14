@@ -59,6 +59,10 @@ Route::match(['POST', 'OPTIONS'], '/api/live-chat/message', [\App\Http\Controlle
 Route::get('/api/active-tiktok-lives', [\App\Http\Controllers\Admin\LiveChatController::class, 'getActiveTiktokLives']);
 Route::match(['POST', 'OPTIONS'], '/api/live-chat/message-batch', [\App\Http\Controllers\Admin\LiveChatController::class, 'receiveMessageBatch'])
     ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class]);
+Route::match(['GET', 'OPTIONS'], '/api/live-chat/outbound-queue', [\App\Http\Controllers\Admin\LiveChatController::class, 'getOutboundQueue'])
+    ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class]);
+Route::match(['POST', 'OPTIONS'], '/api/live-chat/outbound-ack', [\App\Http\Controllers\Admin\LiveChatController::class, 'ackOutboundQueue'])
+    ->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class]);
 
 
 
@@ -317,6 +321,7 @@ Route::middleware('auth')->group(function () {
         Route::post('live-chat/toggle-instagram', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleInstagram'])->name('admin.live-chat.toggle-instagram');
         Route::post('live-chat/toggle-tiktok', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleTiktok'])->name('admin.live-chat.toggle-tiktok');
         Route::post('live-chat/toggle-youtube', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleYoutube'])->name('admin.live-chat.toggle-youtube');
+        Route::post('live-chat/send-outbound', [\App\Http\Controllers\Admin\LiveChatController::class, 'sendOutboundChatMessage'])->name('admin.live-chat.send-outbound');
         Route::post('live-chat/message', [\App\Http\Controllers\Admin\LiveChatController::class, 'receiveMessage'])->name('admin.live-chat.message');
         Route::post('live-chat/toggle-mark-message', [\App\Http\Controllers\Admin\LiveChatController::class, 'toggleMarkMessage'])->name('admin.live-chat.toggle-mark');
         Route::post('live-chat/update-user-phone', [\App\Http\Controllers\Admin\LiveChatController::class, 'updateUserPhone'])->name('admin.live-chat.update-phone');

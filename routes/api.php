@@ -12,6 +12,8 @@ Route::post('/webhooks/whatsapp-cloud', [\App\Http\Controllers\Api\MetaWhatsappW
 
 Route::match(['POST', 'OPTIONS'], '/live-chat/message', [\App\Http\Controllers\Admin\LiveChatController::class, 'receiveMessage']);
 Route::match(['POST', 'OPTIONS'], '/live-chat/message-batch', [\App\Http\Controllers\Admin\LiveChatController::class, 'receiveMessageBatch']);
+Route::match(['GET', 'OPTIONS'], '/live-chat/outbound-queue', [\App\Http\Controllers\Admin\LiveChatController::class, 'getOutboundQueue']);
+Route::match(['POST', 'OPTIONS'], '/live-chat/outbound-ack', [\App\Http\Controllers\Admin\LiveChatController::class, 'ackOutboundQueue']);
 Route::match(['GET', 'OPTIONS'], '/active-tiktok-lives', [\App\Http\Controllers\Admin\LiveChatController::class, 'getActiveTiktokLives']);
 
 // OBS Relay para o agente local Node.js

@@ -18,6 +18,7 @@
         --text-user-insta: #c084fc;
         --text-user-tiktok: #f472b6;
         --text-user-youtube: #f87171;
+        --text-user-whatsapp: #34d399;
         --text-time: #94a3b8;
         --badge-client-bg: #064e3b;
         --badge-client-text: #a7f3d0;
@@ -37,6 +38,7 @@
         --text-user-insta: #7e22ce;
         --text-user-tiktok: #db2777;
         --text-user-youtube: #dc2626;
+        --text-user-whatsapp: #047857;
         --text-time: #64748b;
         --badge-client-bg: #d1fae5;
         --badge-client-text: #065f46;
@@ -45,12 +47,29 @@
         --topbar-border: #e2e8f0;
     }
 
+    /* Ocupar 100% da largura da tela no Chat da Transmissão (remove margens laterais do .container) */
+    body > nav > .container {
+        max-width: 100% !important;
+        width: 100% !important;
+        padding-left: 16px !important;
+        padding-right: 16px !important;
+        padding-top: 8px !important;
+        padding-bottom: 8px !important;
+    }
+
+    main.container {
+        max-width: 100% !important;
+        width: 100% !important;
+        margin-top: 0 !important;
+        padding: 4px 8px 6px 8px !important;
+    }
+
     .live-feed-page-wrapper {
         width: 100%;
         max-width: 100% !important;
         margin: 0;
-        padding: 0 8px;
-        height: calc(100vh - 78px);
+        padding: 0;
+        height: calc(100vh - 66px);
         display: flex;
         flex-direction: column;
         overflow: hidden;
@@ -96,7 +115,107 @@
 
     .scan-item {
         content-visibility: auto;
-        contain-intrinsic-size: auto 84px;
+        contain-intrinsic-size: auto 58px;
+    }
+
+    /* Destaque do primeiro card da lista de itens + fontes dobradas no lado esquerdo */
+    .scan-item.scan-item-featured {
+        content-visibility: visible !important;
+        background: linear-gradient(135deg, #eef2ff 0%, #ffffff 55%, #ecfdf5 100%) !important;
+        border: 3px solid #4f46e5 !important;
+        border-left: 8px solid #4f46e5 !important;
+        box-shadow: 0 8px 20px -5px rgba(79, 70, 229, 0.24), 0 3px 8px -2px rgba(79, 70, 229, 0.14) !important;
+        padding: 9px 14px !important;
+        position: relative;
+        z-index: 2;
+    }
+
+    .scan-item.scan-item-featured .scan-item-code-badge {
+        font-size: 16px !important;
+        line-height: 1.2 !important;
+        padding: 2px 6px !important;
+        border: none !important;
+        background-color: transparent !important;
+        color: #475569 !important;
+        font-weight: 700 !important;
+        box-shadow: none !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-live-code {
+        font-size: 22px !important;
+        line-height: 1.2 !important;
+        gap: 8px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-live-code-pill {
+        font-size: 30px !important;
+        line-height: 1.1 !important;
+        padding: 5px 14px !important;
+        border-radius: 12px !important;
+        border-width: 2px !important;
+        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35) !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-live-code-pill i.fa-tag {
+        font-size: 22px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-live-code i.fa-clock {
+        font-size: 18px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-live-code i.fa-pen,
+    .scan-item.scan-item-featured .scan-item-live-code i.fa-plus-circle {
+        font-size: 16px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-appearances-badge {
+        font-size: 18px !important;
+        padding: 4px 10px !important;
+        border-radius: 8px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-details {
+        margin-top: 4px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-details-top {
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-prod-name {
+        font-size: 33px !important;
+        line-height: 1.18 !important;
+        font-weight: 800 !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        color: #0f172a !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-price-btn {
+        font-size: 22px !important;
+        line-height: 1.15 !important;
+        padding: 5px 12px !important;
+        border-width: 2px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-price-btn i {
+        font-size: 16px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-precinho-badge {
+        font-size: 15px !important;
+        padding: 2px 7px !important;
+    }
+
+    .scan-item.scan-item-featured .scan-item-prod-meta {
+        font-size: 29px !important;
+        line-height: 1.2 !important;
+        margin-top: 2px !important;
+        color: #334155 !important;
+        font-weight: 700 !important;
     }
 
     .chat-card:hover {
@@ -143,6 +262,11 @@
 
     .chat-user-youtube {
         color: var(--text-user-youtube) !important;
+        font-weight: 800 !important;
+    }
+
+    .chat-user-whatsapp {
+        color: var(--text-user-whatsapp) !important;
         font-weight: 800 !important;
     }
 
@@ -247,7 +371,7 @@
     }
 </style>
 
-<div class="w-full max-w-full px-1 sm:px-2 py-1 live-feed-page-wrapper">
+<div class="w-full max-w-full px-0 py-0 live-feed-page-wrapper">
     <!-- Top Bar com Controles de Leitura e Filtros (Card 1) -->
     <div id="feed-top-header" class="mb-2 bg-gray-900 text-white p-2.5 sm:p-3 rounded-2xl shadow-lg border border-gray-800 flex flex-col gap-2.5 shrink-0">
         <!-- Linha 1: Título, Controle da Live (Abrir/Fechar), Pessoas Online & Ferramentas -->
@@ -288,12 +412,6 @@
                     <span>Pessoas Online (<span id="top-bar-online-count">0</span>)</span>
                 </button>
 
-                <!-- Botão Como Capturar (Ajuda / Guia) -->
-                <button type="button" onclick="openHelpCaptureModal()" class="bg-gray-800 hover:bg-gray-700 text-amber-300 hover:text-amber-200 p-2 px-2.5 rounded-xl border border-gray-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm" title="Instruções para captura automática de chats">
-                    <i class="fas fa-question-circle"></i>
-                    <span class="hidden sm:inline">Como Gravar</span>
-                </button>
-
                 <!-- Controle de Tamanho da Fonte (A- / Normal / A+ / A++) -->
                 <div class="flex items-center bg-gray-800 p-1 rounded-xl border border-gray-700 shadow-inner">
                     <span class="text-xs text-gray-400 font-bold px-2 hidden sm:inline"><i class="fas fa-font"></i></span>
@@ -321,12 +439,6 @@
                     <span id="history-mode-text" class="hidden sm:inline">200 Recentes</span>
                 </button>
 
-                <!-- Botão Alternador Painel de Bipagem (Expansão do Chat) -->
-                <button type="button" onclick="toggleScanPanel()" id="btn-toggle-scan-panel" class="bg-gray-800 hover:bg-gray-700 text-gray-200 hover:text-white p-2 px-3 rounded-xl border border-gray-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm" title="Ocultar ou mostrar o painel lateral de bipagem">
-                    <i class="fas fa-barcode text-emerald-400"></i>
-                    <span class="hidden sm:inline" id="scan-panel-btn-text">Ocultar Bipagem</span>
-                </button>
-
                 <!-- Botão Ocultar Primeiro Card (Topo) -->
                 <button type="button" onclick="toggleTopCards()" id="btn-toggle-top-cards" class="bg-gray-800 hover:bg-gray-700 text-gray-200 hover:text-white p-2 px-2.5 rounded-xl border border-gray-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm" title="Ocultar o primeiro card para expandir o chat">
                     <i class="fas fa-chevron-up text-indigo-400"></i>
@@ -337,20 +449,6 @@
                 <button type="button" onclick="toggleFullScreen()" title="Alternar Tela Cheia" class="bg-gray-800 hover:bg-gray-700 text-gray-200 p-2 px-2.5 rounded-xl border border-gray-700 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-sm">
                     <i class="fas fa-expand"></i>
                 </button>
-
-                <!-- Botão Contador (Telão) -->
-                <a href="{{ route('admin.live-chat.contador', ['live_id' => $activeLive ? $activeLive->id : '']) }}" target="_blank" class="bg-indigo-600 hover:bg-indigo-500 text-white p-2 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95" title="Abrir Contador de Itens Bipados (Telão)">
-                    <i class="fas fa-calculator text-xs text-indigo-200"></i>
-                    <span>Contador</span>
-                </a>
-
-                @if($activeLive)
-                    <!-- Central de Cortes da Live -->
-                    <a href="{{ route('admin.lives.cortes', ['liveId' => $activeLive->id]) }}" target="_blank" class="bg-indigo-700 hover:bg-indigo-600 text-white p-2 px-3 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer shadow-md active:scale-95" title="Abrir Fatiador de Vídeos e Cortes da Live">
-                        <i class="fas fa-film text-xs text-indigo-200"></i>
-                        <span>Cortes & Vídeos</span>
-                    </a>
-                @endif
 
                 <!-- Seletor de Live -->
                 <div class="flex items-center gap-2 bg-gray-800 p-1 px-2 rounded-xl border border-gray-700">
@@ -404,21 +502,25 @@
                     <span id="header-tiktok-time" class="text-[10px] text-gray-400 hidden xl:inline"></span>
                 </div>
 
-                <!-- Severino WhatsApp (Aviso de Peça ao Clicar na Cliente) -->
-                <div class="flex items-center bg-indigo-950/90 p-1 px-2.5 rounded-xl border border-indigo-500/60 gap-2 shadow-sm">
-                    <span class="flex items-center gap-1 font-extrabold text-xs text-indigo-200">
-                        <i class="fas fa-robot text-emerald-400 text-xs"></i>
-                        <span>Severino Zap:</span>
+                <!-- YouTube Capture Monitor -->
+                <div class="flex items-center bg-gray-800/90 p-1.5 px-2.5 rounded-xl border border-gray-700 gap-2 shadow-sm">
+                    <span id="header-youtube-badge" class="flex items-center gap-1.5 font-bold text-xs text-gray-300">
+                        <i class="fab fa-youtube text-red-500 text-sm"></i>
+                        <span id="header-youtube-text">YouTube: Carregando...</span>
                     </span>
-                    <select id="feed-severino-mode" onchange="saveFeedSeverinoConfig()" class="bg-gray-900 text-white text-[11px] font-bold rounded-lg px-2 py-0.5 border border-indigo-400/50 focus:outline-none cursor-pointer" title="Definir se o Severino envia mensagem no WhatsApp ao clicar na cliente na fila do código">
-                        <option value="test">🧪 Teste (Meu Zap)</option>
-                        <option value="live">🟢 Cliente Real</option>
-                        <option value="off">⚪ Desativado</option>
-                    </select>
-                    <a href="/admin/chat-evolution" target="_blank" class="text-[10px] font-black bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-0.5 rounded-lg transition" title="Abrir Chat Evolution & Supervisão do Severino">
-                        <i class="fab fa-whatsapp"></i> Chat
-                    </a>
+                    <button type="button" id="header-youtube-toggle-btn" data-active="false" onclick="toggleYouTubeCapture()" class="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-gray-700 text-gray-300 hover:bg-gray-600 shadow-sm" title="Ligar ou pausar a gravação do YouTube">
+                        Gravar
+                    </button>
+                    <span id="header-youtube-time" class="text-[10px] text-gray-400 hidden xl:inline"></span>
                 </div>
+
+                <!-- WhatsApp Ao Vivo Monitor (clique para filtrar só Zap) -->
+                <button type="button" id="filter-btn-whatsapp" onclick="setFeedFilter(currentFilter === 'whatsapp' ? 'all' : 'whatsapp')"
+                        class="flex items-center bg-emerald-950/90 hover:bg-emerald-900 p-1.5 px-2.5 rounded-xl border border-emerald-600/70 gap-1.5 shadow-sm cursor-pointer transition"
+                        title="Mensagens recebidas no WhatsApp (48) 98869-6081 durante a live — clique para filtrar">
+                    <i class="fab fa-whatsapp text-emerald-400 text-sm"></i>
+                    <span class="font-bold text-xs text-emerald-200">Zap: <strong id="count-filter-whatsapp">0</strong></span>
+                </button>
             </div>
         </div>
     </div>
@@ -451,21 +553,10 @@
         </div>
     </div>
 
-    <!-- Segundo Card: Próxima Peça + LEITOR DE CÓDIGO DE BARRAS + Totais da Live (Telão) -->
-    <div id="feed-filter-bar" class="mb-2 bg-white p-2 sm:p-2.5 px-3 rounded-2xl shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <!-- Esquerda: Próxima Peça -->
-        <div class="flex items-center gap-2 bg-indigo-50/90 border-2 border-indigo-200 px-3 py-1.5 rounded-xl shadow-xs shrink-0 select-none">
-            <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
-                <i class="fas fa-hashtag"></i>
-            </div>
-            <div class="flex flex-col leading-none">
-                <span class="text-[9px] font-black uppercase tracking-wider text-indigo-700">Próxima</span>
-                <span id="next-seq-val" class="text-xl sm:text-2xl font-black font-mono tracking-tight text-indigo-950">#{{ $nextSeqCode ?? '101' }}</span>
-            </div>
-        </div>
-
-        <!-- Centro: LEITOR DE CÓDIGO DE BARRAS + BOTÕES RÁPIDOS (+ Cliente e + Produto) -->
-        <div class="flex-1 min-w-[280px] max-w-3xl flex items-center gap-2">
+    <!-- Segundo Card: LEITOR DE CÓDIGO DE BARRAS + Totais e KPIs da Live (Telão) -->
+    <div id="feed-filter-bar" class="mb-2 bg-white p-2 sm:p-2.5 px-3 rounded-2xl shadow-sm border border-gray-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <!-- Esquerda/Centro: LEITOR DE CÓDIGO DE BARRAS + BOTÕES RÁPIDOS (+ Cliente e + Produto) -->
+        <div class="flex-1 min-w-[240px] flex items-center gap-2">
             <div class="relative flex-1 flex items-center">
                 <input type="text" id="scan-manual-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true"
                     placeholder="Aguardando bip do leitor ou digite o código..."
@@ -495,27 +586,57 @@
             </button>
         </div>
 
-        <!-- Direita: Totais Estilo Telão (Itens e Valor Total) + Alternar Topo -->
-        <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <!-- Direita: KPIs Estilo Telão (Itens, Total, Taxa Conversão, Duração & Preço/h) + Alternar Topo -->
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
             <!-- Itens Vendidos -->
-            <div class="flex items-center gap-2 bg-purple-50/90 border-2 border-purple-200 px-3 py-1.5 rounded-xl shadow-xs select-none">
+            <div class="flex items-center gap-2 bg-purple-50/90 border-2 border-purple-200 px-2.5 py-1.5 rounded-xl shadow-xs select-none">
                 <div class="w-8 h-8 rounded-lg bg-purple-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
                     <i class="fas fa-shopping-bag"></i>
                 </div>
                 <div class="flex flex-col leading-none">
                     <span class="text-[9px] font-black uppercase tracking-wider text-purple-700">Itens</span>
-                    <span id="sacolinhas-itens-badge" class="text-xl sm:text-2xl font-black font-mono tracking-tight text-purple-950">{{ $sacolinhasItensCount ?? 0 }} itens</span>
+                    <span id="sacolinhas-itens-badge" class="text-lg xl:text-xl font-black font-mono tracking-tight text-purple-950">{{ $sacolinhasItensCount ?? 0 }} itens</span>
                 </div>
             </div>
 
             <!-- Total Vendido -->
-            <div class="flex items-center gap-2 bg-emerald-50/90 border-2 border-emerald-200 px-3 py-1.5 rounded-xl shadow-xs select-none">
-                <div class="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-sm shadow-xs shrink-0">
+            <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl shadow-xs select-none" style="background-color: #ecfdf5; border: 2px solid #a7f3d0;">
+                <div class="w-8 h-8 rounded-lg flex items-center justify-center text-sm shadow-xs shrink-0" style="background-color: #059669; color: #ffffff;">
                     <i class="fas fa-coins"></i>
                 </div>
                 <div class="flex flex-col leading-none">
-                    <span class="text-[9px] font-black uppercase tracking-wider text-emerald-700">Total</span>
-                    <span id="sacolinhas-valor-badge" class="text-xl sm:text-2xl font-black font-mono tracking-tight text-emerald-800">{{ $initialTotalValueFormatted ?? 'R$ 0,00' }}</span>
+                    <span class="text-[9px] font-black uppercase tracking-wider" style="color: #047857;">Total</span>
+                    <span id="sacolinhas-valor-badge" class="text-lg xl:text-xl font-black font-mono tracking-tight" style="color: #065f46;">{{ $initialTotalValueFormatted ?? 'R$ 0,00' }}</span>
+                </div>
+            </div>
+
+            <!-- Taxa de Conversão (discreto) -->
+            <div id="live-conversao-card" class="flex items-center px-2.5 py-1 rounded-xl select-none" style="background-color: #f8fafc; border: 1px solid #e2e8f0;" title="Taxa de Conversão (peças vendidas / itens bipados na live)">
+                <div class="flex flex-col leading-tight">
+                    <span class="text-[9px] font-bold uppercase tracking-wider flex items-center gap-1" style="color: #64748b;">
+                        <i class="fas fa-percentage text-[8px]" style="color: #94a3b8;"></i> Conversão
+                    </span>
+                    <div class="flex items-baseline gap-1">
+                        <span id="live-conversao-badge" class="text-sm font-extrabold font-mono tracking-tight" style="color: #334155;">
+                            {{ isset($initialTaxaConversao) && $initialTaxaConversao !== null ? number_format($initialTaxaConversao, 1, ',', '.') . '%' : '—' }}
+                        </span>
+                        <span id="live-conversao-sub" class="text-[10px] font-semibold font-mono" style="color: #64748b;">
+                            {{ ($initialBipadosCount ?? 0) > 0 ? (($sacolinhasItensCount ?? 0) . '/' . ($initialBipadosCount ?? 0)) : '' }}
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Duração & Preço/h (discreto) -->
+            <div id="live-duracao-card" class="flex items-center px-2.5 py-1 rounded-xl select-none" style="background-color: #f8fafc; border: 1px solid #e2e8f0;" title="Tempo de transmissão e faturamento médio por hora">
+                <div class="flex flex-col leading-tight">
+                    <span class="text-[9px] font-bold uppercase tracking-wider flex items-center gap-1" style="color: #64748b;">
+                        <i class="far fa-clock text-[8px]" style="color: #94a3b8;"></i> Duração &amp; Preço/h
+                    </span>
+                    <div class="flex items-center gap-1.5">
+                        <span id="live-duracao-badge" class="text-sm font-extrabold font-mono tracking-tight" style="color: #334155;">{{ $initialDuracaoFormatada ?? '0m' }}</span>
+                        <span id="live-preco-hora-badge" class="px-1.5 py-0.5 rounded text-[10.5px] font-bold font-mono leading-none" style="background-color: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;">{{ $initialPrecoHoraFormatted ?? 'R$ 0,00/h' }}</span>
+                    </div>
                 </div>
             </div>
 
@@ -552,14 +673,6 @@
                 </button>
             </div>
 
-            <!-- Botão Flutuante para Reabrir Painel de Bipagem (quando oculto) -->
-            <div id="floating-show-scan-panel-btn" class="absolute top-12 right-52 z-40 hidden transition-all">
-                <button type="button" onclick="toggleScanPanel()" class="bg-emerald-600/95 hover:bg-emerald-500 text-white font-extrabold px-3.5 py-1.5 rounded-full text-xs shadow-2xl backdrop-blur-md flex items-center gap-1.5 border border-emerald-300 cursor-pointer active:scale-95 transition-all hover:scale-105">
-                    <i class="fas fa-barcode"></i>
-                    <span>Abrir Painel de Itens</span>
-                </button>
-            </div>
-
             <!-- Container com Scroll -->
             <div id="feed-messages-container" class="flex-1 p-3 sm:p-4 overflow-y-auto space-y-2.5 font-sans" onscroll="handleContainerScroll()">
                 @if(!$activeLive)
@@ -577,12 +690,49 @@
             </div>
 
             <!-- Botão Flutuante de Novas Mensagens / Ir para o Final -->
-            <div id="new-messages-floating-badge" class="absolute bottom-4 left-1/2 transform -translate-x-1/2 hidden z-30 transition-all">
+            <div id="new-messages-floating-badge" class="absolute bottom-24 left-1/2 transform -translate-x-1/2 hidden z-30 transition-all">
                 <button type="button" onclick="scrollToBottom(true)" class="bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold px-4 py-2 rounded-full text-xs shadow-2xl flex items-center gap-2 border border-indigo-400 active:scale-95 cursor-pointer animate-bounce">
                     <i class="fas fa-arrow-down"></i>
                     <span>Novas mensagens abaixo</span>
                 </button>
             </div>
+
+            <!-- Barra Rápida: Enviar Mensagem nos Chats da Live (YouTube API Oficial + Extensão Instagram) -->
+            @if($activeLive)
+            <div class="p-2 bg-gray-900 border-t border-gray-700 shrink-0 space-y-1.5">
+                <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                    <div class="flex items-center gap-2 text-[10px] font-bold text-gray-200">
+                        <span class="text-gray-400 uppercase tracking-wider">Enviar p/:</span>
+                        <label class="inline-flex items-center gap-1 cursor-pointer">
+                            <input type="checkbox" id="outbound-plat-youtube" checked class="rounded border-gray-500 text-red-600">
+                            <i class="fab fa-youtube text-red-400"></i> YT
+                        </label>
+                        <label class="inline-flex items-center gap-1 cursor-pointer">
+                            <input type="checkbox" id="outbound-plat-instagram" checked class="rounded border-gray-500 text-pink-500">
+                            <i class="fab fa-instagram text-pink-400"></i> IG
+                        </label>
+                    </div>
+                    <button type="button" onclick="sendWhatsappRegistrationBroadcast()"
+                            style="background-color:#15803d;color:#ffffff;"
+                            class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold shadow-xs hover:opacity-95 transition cursor-pointer inline-flex items-center gap-1"
+                            title="Envia agora no chat da live o número do WhatsApp (48) 98869-6081 para cadastro de novas clientes">
+                        <i class="fab fa-whatsapp"></i> Enviar Zap Cadastro
+                    </button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <input type="text" id="outbound-chat-input" maxlength="200" autocomplete="off"
+                           placeholder="Escrever mensagem no chat da live..."
+                           onkeydown="if(event.key==='Enter'){ event.preventDefault(); sendCustomLiveChatOutbound(); }"
+                           class="flex-1 py-1.5 px-2.5 rounded-lg border border-gray-700 bg-gray-800 text-xs font-semibold text-white placeholder-gray-400 focus:ring-2 focus:ring-indigo-500 focus:outline-none">
+                    <button type="button" id="outbound-chat-send-btn" onclick="sendCustomLiveChatOutbound()"
+                            style="background-color:#4f46e5;color:#ffffff;"
+                            class="px-3 py-1.5 rounded-lg text-xs font-extrabold hover:opacity-95 transition cursor-pointer shrink-0">
+                        <i class="fas fa-paper-plane"></i>
+                    </button>
+                </div>
+                <div id="outbound-chat-feedback" class="hidden text-[10px] font-bold px-2 py-1 rounded-md"></div>
+            </div>
+            @endif
         </div>
 
         <!-- RÉGUA MÓVEL / RESIZER ENTRE O CHAT E O PAINEL DE ITENS -->
@@ -624,7 +774,7 @@
                 </div>
 
                 <!-- Barra de Contador, Filtros Rápidos e Busca de Itens Bipados -->
-                <div class="px-3 py-2 bg-gray-50 border-b border-gray-100 shrink-0 flex items-center justify-between gap-2 flex-wrap min-h-[46px]">
+                <div class="px-2.5 py-1 bg-gray-50 border-b border-gray-100 shrink-0 flex items-center justify-between gap-2 flex-wrap min-h-[36px]">
                     <div class="flex items-center gap-2 flex-wrap">
                         <span class="text-xs text-gray-700 font-extrabold flex items-center gap-1.5 shrink-0">
                             <i class="fas fa-tags text-indigo-500 text-[11px]"></i>
@@ -724,7 +874,7 @@
                 </div>
 
                 <!-- Lista de itens bipados com Fila de Pedidos -->
-                <div id="scan-items-list" class="flex-1 overflow-y-auto p-2.5 space-y-2" style="min-height: 0;">
+                <div id="scan-items-list" class="flex-1 overflow-y-auto p-1.5 space-y-1" style="min-height: 0;">
                     <div id="scan-empty-state" class="flex flex-col items-center justify-center h-full py-12 text-gray-300">
                         <i class="fas fa-barcode text-4xl mb-2 text-gray-300"></i>
                         <p class="text-xs font-bold text-gray-400">Nenhum item bipado ainda nesta live</p>
@@ -1743,6 +1893,12 @@
     const liveId = "{{ $activeLive ? $activeLive->id : '' }}";
     const liveType = "{{ $activeLive ? $activeLive->tipo_live : '' }}";
     const isPrecinhoLive = liveType === 'precinho';
+    let liveStartedAtIso = "{{ $liveStartedAtIso ?? '' }}";
+    let liveEndedAtIso = "{{ $liveEndedAtIso ?? '' }}";
+    let liveIsActiveFlag = {{ ($activeLive && $activeLive->ativo && is_null($activeLive->encerrada_em)) ? 'true' : 'false' }};
+    let latestSacolinhasItens = {{ (int) ($sacolinhasItensCount ?? 0) }};
+    let latestSacolinhasValor = {{ (float) ($initialTotalValue ?? 0) }};
+    let latestItensBipados = {{ (int) ($initialBipadosCount ?? 0) }};
     let allLiveMessages = [];
     let rawOnlineUsers = [];
     let onlineUsersMap = {};
@@ -1854,7 +2010,8 @@
         updateTopCardsUI();
     }
 
-    let scanPanelHidden = localStorage.getItem('live_chat_scan_panel_hidden') === 'true';
+    let scanPanelHidden = false;
+    try { localStorage.removeItem('live_chat_scan_panel_hidden'); } catch (e) {}
 
     function updateScanPanelUI() {
         const scanPanel = document.getElementById('scan-panel');
@@ -2385,12 +2542,12 @@
         }
 
         const precinhoBadge = isPrecinho 
-            ? `<span class="bg-pink-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow-2xs ml-1" title="Live do Precinho (50% de Desconto)">50% OFF</span>` 
+            ? `<span class="scan-item-precinho-badge bg-pink-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow-2xs ml-1" title="Live do Precinho (50% de Desconto)">50% OFF</span>` 
             : '';
 
         const targetScanId = scanId || prod.scanId || prod.scan_id || prod.code || prod.codigo || prod.sku || (prod.id ? String(prod.id) : '') || '';
         const priceButtonHtml = `
-            <button type="button" onclick="event.stopPropagation(); openEditItemPriceModal('${escapeHtml(targetScanId)}', this)" title="Clique para editar o preço desta peça" class="inline-flex items-center gap-1 font-black text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300 text-[11px] transition shadow-2xs cursor-pointer ml-1 active:scale-95 shrink-0">
+            <button type="button" onclick="event.stopPropagation(); openEditItemPriceModal('${escapeHtml(targetScanId)}', this)" title="Clique para editar o preço desta peça" class="scan-item-price-btn inline-flex items-center gap-1 font-black text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-lg border border-emerald-300 text-[11px] transition shadow-2xs cursor-pointer ml-1 active:scale-95 shrink-0">
                 <i class="fas fa-tag text-[9px] text-emerald-600"></i>
                 <span>${escapeHtml(priceDisplay || 'Definir Preço')}</span>
                 ${precinhoBadge}
@@ -2399,11 +2556,11 @@
         `;
 
         return `
-            <div class="flex items-center justify-between gap-1">
-                <div class="font-bold text-gray-900 leading-tight text-[11px] truncate">${nameHtml}</div>
+            <div class="scan-item-details-top flex items-center justify-between gap-1">
+                <div class="scan-item-prod-name font-bold text-gray-900 leading-tight text-[11px] truncate">${nameHtml}</div>
                 ${priceButtonHtml}
             </div>
-            ${detailsText ? `<div class="text-[9.5px] text-gray-500 font-medium leading-tight mt-0.5">${detailsText}</div>` : ''}
+            ${detailsText ? `<div class="scan-item-prod-meta text-[9.5px] text-gray-500 font-medium leading-tight mt-0.5">${detailsText}</div>` : ''}
         `;
     }
 
@@ -2461,7 +2618,7 @@
             title = `${n}ª live em que esta peça aparece`;
         }
 
-        return `<span class="inline-flex items-center px-1.5 py-0.5 text-[9.5px] font-black rounded-md leading-none select-none" style="${style}" title="${title}">${n}ª live</span>`;
+        return `<span class="scan-item-appearances-badge inline-flex items-center px-1.5 py-0.5 text-[9.5px] font-black rounded-md leading-none select-none" style="${style}" title="${title}">${n}ª live</span>`;
     }
 
     function renderLiveCodeHtml(item, precomputedDup = undefined) {
@@ -2476,9 +2633,12 @@
                    </span>`
                 : '';
 
-            return `<p class="text-[11px] text-indigo-600 font-extrabold scan-item-live-code flex items-center flex-wrap gap-1">
-                <i class="fas fa-tag text-[9px]"></i> <span>${escapeHtml(item.liveCode)}</span>
-                <button type="button" onclick="editItemLiveCode('${item.id}')" title="Alterar código da live" class="text-gray-400 hover:text-indigo-600 ml-0.5 p-0.5 cursor-pointer"><i class="fas fa-pen text-[8px]"></i></button>
+            return `<p class="text-[11px] font-extrabold scan-item-live-code flex items-center flex-wrap gap-1.5">
+                <span class="scan-item-live-code-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg font-mono font-black text-xs tracking-wider shadow-2xs select-none" style="background-color: #4f46e5; color: #ffffff; border: 1.5px solid #3730a3;" title="Código da Live (o número que a cliente comenta no chat)">
+                    <i class="fas fa-tag text-[10px]" style="color: #c7d2fe;"></i>
+                    <span>${escapeHtml(item.liveCode)}</span>
+                </span>
+                <button type="button" onclick="editItemLiveCode('${item.id}')" title="Alterar código da live" class="text-gray-500 hover:text-indigo-700 p-0.5 cursor-pointer"><i class="fas fa-pen text-[9px]"></i></button>
                 ${appearancesBadge}
                 ${dupBadge}
             </p>`;
@@ -4479,6 +4639,24 @@
         applyScanItemsFilter();
     }
 
+    function updateFeaturedScanItem() {
+        const list = document.getElementById('scan-items-list');
+        if (!list) return;
+        const items = list.querySelectorAll('.scan-item');
+        let featuredAssigned = false;
+        for (let i = 0; i < items.length; i++) {
+            const el = items[i];
+            if (!featuredAssigned && !el.classList.contains('hidden')) {
+                if (!el.classList.contains('scan-item-featured')) {
+                    el.classList.add('scan-item-featured');
+                }
+                featuredAssigned = true;
+            } else if (el.classList.contains('scan-item-featured')) {
+                el.classList.remove('scan-item-featured');
+            }
+        }
+    }
+
     function applyScanItemsFilter() {
         const isFiltered = (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '');
         let visibleCount = 0;
@@ -4503,6 +4681,7 @@
                 badge.classList.add('hidden');
             }
         }
+        updateFeaturedScanItem();
     }
 
     function updateScanItemBuyerUI(scanId, force = false) {
@@ -4579,6 +4758,75 @@
         }
     }
 
+    function updateLiveMetricsUI(stats) {
+        if (stats) {
+            if (stats.sacolinhas_itens !== undefined && stats.sacolinhas_itens !== null) {
+                latestSacolinhasItens = parseInt(stats.sacolinhas_itens, 10) || 0;
+            }
+            if (stats.sacolinhas_valor !== undefined && stats.sacolinhas_valor !== null) {
+                latestSacolinhasValor = parseFloat(stats.sacolinhas_valor) || 0;
+            }
+            if (stats.itens_bipados !== undefined && stats.itens_bipados !== null) {
+                latestItensBipados = parseInt(stats.itens_bipados, 10) || 0;
+            }
+        }
+
+        const effectiveBipados = (window._initialLiveItemsLoaded && Array.isArray(bgScanItems))
+            ? bgScanItems.length
+            : Math.max(latestItensBipados, Array.isArray(bgScanItems) ? bgScanItems.length : 0);
+
+        // 1. Taxa de Conversão
+        const convEl = document.getElementById('live-conversao-badge');
+        const convSubEl = document.getElementById('live-conversao-sub');
+        if (convEl) {
+            if (effectiveBipados > 0) {
+                const pct = Math.round((latestSacolinhasItens / effectiveBipados) * 1000) / 10;
+                convEl.textContent = pct.toFixed(1).replace('.', ',') + '%';
+                if (convSubEl) convSubEl.textContent = `${latestSacolinhasItens}/${effectiveBipados}`;
+            } else {
+                convEl.textContent = '—';
+                if (convSubEl) convSubEl.textContent = '';
+            }
+        }
+
+        // 2. Duração & Preço/h
+        const durEl = document.getElementById('live-duracao-badge');
+        const rateEl = document.getElementById('live-preco-hora-badge');
+        let durMin = (stats && stats.duracao_minutos !== undefined && stats.duracao_minutos !== null)
+            ? Number(stats.duracao_minutos)
+            : null;
+        let durFmt = (stats && stats.duracao_formatada) ? stats.duracao_formatada : null;
+        let precoHora = (stats && stats.preco_hora !== undefined && stats.preco_hora !== null)
+            ? Number(stats.preco_hora)
+            : null;
+
+        if (liveStartedAtIso) {
+            const startMs = Date.parse(liveStartedAtIso);
+            const endMs = (!liveIsActiveFlag && liveEndedAtIso) ? Date.parse(liveEndedAtIso) : Date.now();
+            if (!isNaN(startMs) && !isNaN(endMs) && endMs >= startMs) {
+                durMin = Math.max(0, Math.round((endMs - startMs) / 60000));
+                const h = Math.floor(durMin / 60);
+                const m = durMin % 60;
+                durFmt = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${durMin}m`;
+                const horasFrac = durMin > 0 ? (durMin / 60) : 0;
+                precoHora = horasFrac > 0 ? (latestSacolinhasValor / horasFrac) : 0;
+            }
+        }
+
+        if (durEl && durFmt !== null) {
+            durEl.textContent = durFmt;
+        }
+        if (rateEl && precoHora !== null && !isNaN(precoHora)) {
+            rateEl.textContent = precoHora.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) + '/h';
+        }
+    }
+
+    setInterval(() => {
+        if (liveIsActiveFlag && liveStartedAtIso) {
+            updateLiveMetricsUI();
+        }
+    }, 30000);
+
     function updateSacolinhasStatsUI(stats) {
         if (!stats) return;
         const itensEl = document.getElementById("sacolinhas-itens-badge");
@@ -4591,6 +4839,7 @@
             const valor = parseFloat(stats.sacolinhas_valor);
             valorEl.textContent = valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         }
+        updateLiveMetricsUI(stats);
     }
 
     async function linkItemToBuyer(scanId, username, displayName, userId, msgId, phone, mode = 'add', transferFrom = null) {
@@ -4776,7 +5025,7 @@
             }
         } catch (e) {}
     }
-    document.addEventListener('DOMContentLoaded', loadFeedSeverinoConfig);
+    // Severino Zap removido da barra do Chat da Transmissão
 
     async function unlinkSpecificBuyerAction(scanId, username, userId, sacolinhaId) {
         const item = bgScanItems.find(x => x.id === scanId);
@@ -4965,11 +5214,11 @@
         const isDuplicate = item.liveCode && checkLiveCodeDuplicate(item.liveCode, item.id, item.code, item.itemId);
         el.className = isNew
             ? (isDuplicate
-                ? 'p-3 bg-amber-50 border-2 border-amber-400 ring-2 ring-amber-300 rounded-2xl group transition-all duration-500 scan-item shadow-sm'
-                : 'p-3 bg-emerald-50 border-2 border-emerald-400 ring-2 ring-emerald-300 rounded-2xl group transition-all duration-500 scan-item shadow-sm')
+                ? 'px-2.5 py-1.5 bg-amber-50 border-2 border-amber-400 ring-2 ring-amber-300 rounded-xl group transition-all duration-500 scan-item shadow-sm'
+                : 'px-2.5 py-1.5 bg-emerald-50 border-2 border-emerald-400 ring-2 ring-emerald-300 rounded-xl group transition-all duration-500 scan-item shadow-sm')
             : (isDuplicate
-                ? 'p-3 bg-red-50/40 border border-red-200 rounded-2xl group hover:border-red-400 hover:bg-red-50/60 transition scan-item shadow-xs'
-                : 'p-3 bg-white border border-gray-200 rounded-2xl group hover:border-indigo-300 hover:shadow-md transition scan-item shadow-xs');
+                ? 'px-2.5 py-1.5 bg-red-50/40 border border-red-200 rounded-xl group hover:border-red-400 hover:bg-red-50/60 transition scan-item shadow-xs'
+                : 'px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl group hover:border-indigo-300 hover:shadow-md transition scan-item shadow-xs');
         el.dataset.code = item.code;
         el.dataset.scanId = item.id;
         if (item.itemId) el.dataset.itemId = item.itemId;
@@ -4995,12 +5244,12 @@
             '<div class="flex items-center justify-between gap-3">' +
                 '<div class="flex-1 min-w-0 scan-item-info cursor-pointer" ondblclick="event.stopPropagation(); openEditBasicItemModal(\'' + escapeHtml(item.id) + '\')">' +
                     '<div class="flex items-center gap-2 flex-wrap">' +
-                        '<span class="scan-item-code-badge text-xs font-black text-gray-900 font-mono tracking-wider bg-gray-100 hover:bg-indigo-100 hover:text-indigo-800 hover:border-indigo-300 px-2.5 py-0.5 rounded-lg border border-gray-200 shadow-2xs select-none cursor-pointer transition active:scale-95" title="Dois cliques para editar informações da peça" ondblclick="event.stopPropagation(); openEditBasicItemModal(\'' + escapeHtml(item.id) + '\')">#' + escapeHtml(item.code) + '</span>' +
                         '<div class="scan-item-live-wrapper inline-block">' +
                             renderLiveCodeHtml(item) +
                         '</div>' +
+                        '<span class="scan-item-code-badge text-[11px] font-semibold text-gray-500 hover:text-indigo-700 hover:underline font-mono tracking-normal px-1 py-0.5 select-none cursor-pointer transition" title="Código do item (dois cliques para editar informações da peça)" ondblclick="event.stopPropagation(); openEditBasicItemModal(\'' + escapeHtml(item.id) + '\')">#' + escapeHtml(item.code) + '</span>' +
                     '</div>' +
-                    '<div class="scan-item-details text-[11px] text-gray-600 leading-snug mt-1">' +
+                    '<div class="scan-item-details text-[11px] text-gray-600 leading-tight mt-0.5">' +
                         detailsInitial +
                     '</div>' +
                 '</div>' +
@@ -5016,9 +5265,12 @@
         if (isNew) {
             setTimeout(function() {
                 const stillDup = item.liveCode && checkLiveCodeDuplicate(item.liveCode, item.id, item.code, item.itemId);
-                el.className = stillDup
-                    ? 'p-3 bg-red-50/40 border border-red-200 rounded-2xl group hover:border-red-400 hover:bg-red-50/60 transition scan-item shadow-xs'
-                    : 'p-3 bg-white border border-gray-200 rounded-2xl group hover:border-indigo-300 hover:shadow-md transition scan-item shadow-xs';
+                const wasFeatured = el.classList.contains('scan-item-featured');
+                el.className = (stillDup
+                    ? 'px-2.5 py-1.5 bg-red-50/40 border border-red-200 rounded-xl group hover:border-red-400 hover:bg-red-50/60 transition scan-item shadow-xs'
+                    : 'px-2.5 py-1.5 bg-white border border-gray-200 rounded-xl group hover:border-indigo-300 hover:shadow-md transition scan-item shadow-xs')
+                    + (wasFeatured ? ' scan-item-featured' : '');
+                updateFeaturedScanItem();
             }, 2500);
         }
 
@@ -5065,12 +5317,8 @@
 
     function updateNextSeqBadge() {
         const badgeVal = document.getElementById('next-seq-val') || document.getElementById('next-seq-badge');
-        const input = document.getElementById('scan-manual-input');
         const nextSeq = getNextSequentialLiveCode();
         if (badgeVal) badgeVal.textContent = '#' + nextSeq;
-        if (input) {
-            input.placeholder = `Aguardando bip do leitor... (Próxima peça: #${nextSeq})`;
-        }
     }
 
     let lastProcessedScanCode = null;
@@ -5166,6 +5414,7 @@
         if (list) {
             list.prepend(el);
             list.scrollTop = 0; // Rola a lista automaticamente para o topo
+            updateFeaturedScanItem();
         }
 
         if (currentScanItemsFilter !== 'all' || currentScanItemsSearch !== '') {
@@ -5224,6 +5473,7 @@
         }
         if (el) el.remove();
         updateScanCount();
+        updateFeaturedScanItem();
         if (bgScanItems.length === 0) showScanEmptyState();
 
         if (itemObj) {
@@ -5314,8 +5564,12 @@
     function updateScanCount() {
         const el = document.getElementById('scan-count');
         if (el) el.textContent = bgScanItems.length;
+        latestItensBipados = bgScanItems.length;
         if (typeof updateNextSeqBadge === 'function') {
             updateNextSeqBadge();
+        }
+        if (typeof updateLiveMetricsUI === 'function') {
+            updateLiveMetricsUI();
         }
     }
 
@@ -5943,7 +6197,14 @@
                         if (hasNewItems || anyLiveCodeChanged) {
                             refreshAllScanItemsLiveCodeUI();
                             updateScanCount();
+                            updateFeaturedScanItem();
                         }
+                    }
+
+                    if (data.live) {
+                        if (data.live.created_at_iso) liveStartedAtIso = data.live.created_at_iso;
+                        if (data.live.encerrada_em_iso !== undefined) liveEndedAtIso = data.live.encerrada_em_iso || '';
+                        liveIsActiveFlag = Boolean(data.is_live_active);
                     }
 
                     updateFilterCounts(data.stats);
@@ -5993,6 +6254,7 @@
         const insta = stats ? stats.total_instagram : allLiveMessages.filter(m => m.plataforma === 'instagram').length;
         const tiktok = stats ? stats.total_tiktok : allLiveMessages.filter(m => m.plataforma === 'tiktok').length;
         const youtube = stats ? (stats.total_youtube ?? 0) : allLiveMessages.filter(m => m.plataforma === 'youtube').length;
+        const whatsapp = stats ? (stats.total_whatsapp ?? 0) : allLiveMessages.filter(m => m.plataforma === 'whatsapp').length;
         const marked = stats ? stats.total_marked : allLiveMessages.filter(m => !!m.is_marked).length;
         const reg = (stats && stats.total_registered !== null && stats.total_registered !== undefined)
             ? stats.total_registered
@@ -6012,6 +6274,9 @@
 
         const countYoutube = document.getElementById("count-filter-youtube");
         if (countYoutube) countYoutube.textContent = youtube;
+
+        const countWhatsapp = document.getElementById("count-filter-whatsapp");
+        if (countWhatsapp) countWhatsapp.textContent = whatsapp;
         
         const countMarked = document.getElementById("count-filter-marked");
         if (countMarked) countMarked.textContent = marked;
@@ -6025,7 +6290,7 @@
             statusEl.innerHTML = `<i class="fas fa-check-circle text-xs"></i> Ao Vivo (${total})`;
         }
 
-        // Atualizar totais das sacolinhas
+        // Atualizar totais das sacolinhas e KPIs (Conversão, Duração & Preço/h)
         if (stats) {
             const itensEl = document.getElementById("sacolinhas-itens-badge");
             const valorEl = document.getElementById("sacolinhas-valor-badge");
@@ -6037,6 +6302,7 @@
                 const valor = parseFloat(stats.sacolinhas_valor ?? 0);
                 valorEl.textContent = valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
             }
+            updateLiveMetricsUI(stats);
         }
     }
 
@@ -6109,6 +6375,7 @@
     function buildChatMessageCardHtml(msg, fontSizes) {
         const isTikTok = msg.plataforma === 'tiktok';
         const isYouTube = msg.plataforma === 'youtube';
+        const isWhatsApp = msg.plataforma === 'whatsapp';
         let platformIcon = '<i class="fab fa-instagram" style="color: #ffffff;"></i>';
         let platformBadgeBg = 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)';
         if (isTikTok) {
@@ -6117,6 +6384,9 @@
         } else if (isYouTube) {
             platformIcon = '<i class="fab fa-youtube" style="color: #ffffff;"></i>';
             platformBadgeBg = '#ef4444';
+        } else if (isWhatsApp) {
+            platformIcon = '<i class="fab fa-whatsapp" style="color: #ffffff;"></i>';
+            platformBadgeBg = '#16a34a';
         }
 
         const cleanUser = msg.username || 'usuario';
@@ -6188,12 +6458,15 @@
             `;
         }
 
-        const userClass = isYouTube ? 'chat-user-youtube' : (isTikTok ? 'chat-user-tiktok' : 'chat-user-insta');
+        const userClass = isWhatsApp ? 'chat-user-whatsapp' : (isYouTube ? 'chat-user-youtube' : (isTikTok ? 'chat-user-tiktok' : 'chat-user-insta'));
         const starClass = isMarked ? 'fas fa-star text-amber-400 text-lg' : 'far fa-star text-gray-500 hover:text-amber-400 text-lg';
         const rawClientName = msg.user_name || msg.user_apelido || '';
+        const waPhoneBadge = (isWhatsApp && msg.host_account)
+            ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold" style="background-color:#dcfce7;color:#14532d;border:1px solid #86efac;"><i class="fab fa-whatsapp mr-0.5"></i>${escapeHtml(msg.host_account)}</span>`
+            : '';
 
         return `
-            <div id="chat-msg-${msg.id}" data-msg-id="${msg.id}" class="chat-card ${isMarked ? 'marked' : ''} ${cardSelectionClass} rounded-2xl flex items-start gap-3 sm:gap-4 relative group transition-all duration-100 hover:shadow-lg" style="padding: ${fontSizes.padding};" title="${isLinkedMsg ? 'Produto: ' + escapeHtml(msg.linked_product_name || 'Peça vinculada') : ''}">
+            <div id="chat-msg-${msg.id}" data-msg-id="${msg.id}" class="chat-card ${isMarked ? 'marked' : ''} ${cardSelectionClass} rounded-2xl flex items-start gap-3 sm:gap-4 relative group transition-all duration-100 hover:shadow-lg" style="padding: ${fontSizes.padding};${isWhatsApp ? ' border-left: 4px solid #16a34a !important;' : ''}" title="${isLinkedMsg ? 'Produto: ' + escapeHtml(msg.linked_product_name || 'Peça vinculada') : ''}">
                 <!-- Avatar com Badge de Plataforma -->
                 <div class="relative flex-shrink-0">
                     ${avatarHtml}
@@ -6208,12 +6481,13 @@
                         <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                             <button type="button" 
                                     onclick="event.stopPropagation(); startPreRegIg('${escapeHtml(cleanUser)}', '${msg.plataforma || 'instagram'}')" 
-                                    title="${rawClientName ? 'Cliente cadastrada: ' + escapeHtml(rawClientName) : 'Clique para cadastro prévio de @' + escapeHtml(cleanUser) + ' e aguardar telefone'}" 
+                                    title="${rawClientName ? 'Cliente cadastrada: ' + escapeHtml(rawClientName) : 'Clique para cadastro prévio de ' + escapeHtml(cleanUser)}" 
                                     class="${userClass} hover:opacity-80 underline-offset-2 transition cursor-pointer inline-flex items-center gap-1 group text-left border-0 bg-transparent p-0" 
                                     style="font-size: ${fontSizes.username}; font-weight: 800;">
-                                <span>@${escapeHtml(cleanUser)}</span>
-                                <i class="fas fa-user-plus text-[10px] opacity-0 group-hover:opacity-100 text-indigo-400 transition ml-0.5" title="Cadastro prévio do IG"></i>
+                                <span>${isWhatsApp ? escapeHtml(cleanUser) : '@' + escapeHtml(cleanUser)}</span>
+                                <i class="fas fa-user-plus text-[10px] opacity-0 group-hover:opacity-100 text-indigo-400 transition ml-0.5" title="Cadastro prévio"></i>
                             </button>
+                            ${waPhoneBadge}
                             ${msg.user_id ? (
                                 rawClientName && rawClientName.replace(/^@/, '').toLowerCase() !== cleanUser.replace(/^@/, '').toLowerCase()
                                     ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold truncate max-w-[160px]" style="background-color: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;" title="Cliente vinculada: ${escapeHtml(rawClientName)}"><i class="fas fa-check-circle text-[9px] mr-0.5"></i>${escapeHtml(formatCompactName(rawClientName))}</span>`
@@ -6269,6 +6543,8 @@
             list = list.filter(m => m.plataforma === 'tiktok');
         } else if (currentFilter === 'youtube') {
             list = list.filter(m => m.plataforma === 'youtube');
+        } else if (currentFilter === 'whatsapp') {
+            list = list.filter(m => m.plataforma === 'whatsapp');
         } else if (currentFilter === 'marked') {
             list = list.filter(m => !!m.is_marked);
         } else if (currentFilter === 'registered') {
@@ -7903,6 +8179,54 @@
             }
         }
 
+        // Monitor YouTube
+        const ytBadge = document.getElementById("header-youtube-badge");
+        const ytText = document.getElementById("header-youtube-text");
+        const ytBtn = document.getElementById("header-youtube-toggle-btn");
+        const ytTime = document.getElementById("header-youtube-time");
+
+        if (ytBadge && ytText && ytBtn) {
+            if (!isLive) {
+                ytBadge.className = "flex items-center gap-1.5 font-bold text-xs text-gray-400";
+                ytText.innerHTML = '<span class="w-2 h-2 rounded-full bg-gray-500"></span> YouTube: Desconectado';
+                ytBtn.className = "px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-gray-700 text-gray-400 opacity-60";
+                ytBtn.textContent = "Inativo";
+                ytBtn.setAttribute('data-active', 'false');
+            } else if (data.youtube_stopped) {
+                ytBadge.className = "flex items-center gap-1.5 font-bold text-xs text-red-400";
+                ytText.innerHTML = '<span class="w-2 h-2 rounded-full bg-red-500"></span> YouTube: Parado';
+                ytBtn.className = "px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white shadow";
+                ytBtn.textContent = "Gravar";
+                ytBtn.setAttribute('data-active', 'false');
+            } else if (data.last_youtube_msg_at) {
+                const hasDelay = data.last_youtube_msg_sec_ago !== null && data.last_youtube_msg_sec_ago > 180;
+                if (hasDelay) {
+                    ytBadge.className = "flex items-center gap-1.5 font-bold text-xs text-amber-300";
+                    ytText.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> YouTube: Sem msgs (${Math.floor(data.last_youtube_msg_sec_ago / 60)}m)`;
+                } else {
+                    ytBadge.className = "flex items-center gap-1.5 font-bold text-xs text-emerald-400";
+                    ytText.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> YouTube: Gravando';
+                }
+                ytBtn.className = "px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-red-600 hover:bg-red-500 text-white shadow";
+                ytBtn.textContent = "Parar";
+                ytBtn.setAttribute('data-active', 'true');
+            } else {
+                ytBadge.className = "flex items-center gap-1.5 font-bold text-xs text-amber-300";
+                ytText.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> YouTube: Aguardando';
+                ytBtn.className = "px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-red-600 hover:bg-red-500 text-white shadow";
+                ytBtn.textContent = "Parar";
+                ytBtn.setAttribute('data-active', 'true');
+            }
+
+            if (ytTime) {
+                if (data.last_youtube_msg_at) {
+                    ytTime.textContent = `(última: ${data.last_youtube_msg_at})`;
+                } else {
+                    ytTime.textContent = '';
+                }
+            }
+        }
+
         // Mecanismo de Alerta Automático de Gravação
         const banner = document.getElementById("recording-alert-banner");
         const bannerMsg = document.getElementById("recording-alert-message");
@@ -8008,11 +8332,46 @@
         }
     }
 
+    async function toggleYouTubeCapture(forceAction) {
+        const btn = document.getElementById("header-youtube-toggle-btn");
+        const isCurrentlyActive = btn && btn.getAttribute('data-active') === 'true';
+        const action = forceAction || (isCurrentlyActive ? "stop" : "start");
+
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin text-[10px]"></i>';
+        }
+
+        try {
+            const res = await fetch("/admin/live-chat/toggle-youtube", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]') ? document.querySelector('meta[name="csrf-token"]').getAttribute('content') : ''
+                },
+                body: JSON.stringify({ action: action })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showToast(data.youtube_active ? "Captura do YouTube Ativada!" : "Captura do YouTube Pausada!", data.youtube_active ? "success" : "info");
+                fetchChatFeed(true);
+            } else {
+                showToast(data.message || "Erro ao alternar captura do YouTube", "error");
+            }
+        } catch (e) {
+            console.error("Erro toggle YouTube:", e);
+            showToast("Erro ao comunicar com o servidor para o YouTube", "error");
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
     async function startAllCaptures() {
         showToast("Iniciando gravações de todas as redes...", "info");
         await Promise.all([
             toggleInstagramCapture('start'),
-            toggleTikTokCapture('start')
+            toggleTikTokCapture('start'),
+            toggleYouTubeCapture('start')
         ]);
         const banner = document.getElementById("recording-alert-banner");
         if (banner) banner.classList.add("hidden");
@@ -8260,6 +8619,84 @@
     function closeHelpCaptureModal() {
         const modal = document.getElementById('modal-help-capture');
         if (modal) modal.classList.add('hidden');
+    }
+
+    // =========================================================================
+    // ENVIO DE MENSAGENS NOS CHATS DA LIVE (YouTube API + Fila Extensão IG)
+    // =========================================================================
+    function getSelectedOutboundPlatforms() {
+        const plats = [];
+        const yt = document.getElementById('outbound-plat-youtube');
+        const ig = document.getElementById('outbound-plat-instagram');
+        if (yt && yt.checked) plats.push('youtube');
+        if (ig && ig.checked) plats.push('instagram');
+        return plats;
+    }
+
+    function showOutboundFeedback(text, ok) {
+        const fb = document.getElementById('outbound-chat-feedback');
+        if (!fb) return;
+        fb.textContent = text;
+        fb.classList.remove('hidden');
+        fb.style.backgroundColor = ok ? '#064e3b' : '#7f1d1d';
+        fb.style.color = '#ffffff';
+        clearTimeout(window.__outboundFbTimer);
+        window.__outboundFbTimer = setTimeout(() => fb.classList.add('hidden'), 6000);
+    }
+
+    async function dispatchLiveChatOutbound(message, reason) {
+        const liveId = typeof ACTIVE_LIVE_ID !== 'undefined' ? ACTIVE_LIVE_ID : {{ $activeLive->id ?? 'null' }};
+        const platforms = getSelectedOutboundPlatforms();
+        if (!liveId) {
+            showOutboundFeedback('Selecione uma live ativa primeiro.', false);
+            return false;
+        }
+        if (!platforms.length) {
+            showOutboundFeedback('Marque YouTube e/ou Instagram para enviar.', false);
+            return false;
+        }
+        const btn = document.getElementById('outbound-chat-send-btn');
+        if (btn) btn.disabled = true;
+
+        try {
+            const res = await fetch('{{ route("admin.live-chat.send-outbound") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({ live_id: liveId, message, platforms, reason })
+            });
+            const json = await res.json();
+            const parts = [];
+            if (json.results) {
+                Object.keys(json.results).forEach(k => {
+                    const r = json.results[k];
+                    parts.push((r.success ? '✓ ' : '✗ ') + k.toUpperCase() + ': ' + (r.message || ''));
+                });
+            }
+            showOutboundFeedback(parts.join(' • ') || (json.message || 'Processado'), !!json.success);
+            return !!json.success;
+        } catch (e) {
+            showOutboundFeedback('Erro ao enviar: ' + e.message, false);
+            return false;
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async function sendCustomLiveChatOutbound() {
+        const inp = document.getElementById('outbound-chat-input');
+        const txt = inp ? inp.value.trim() : '';
+        if (!txt) return;
+        const ok = await dispatchLiveChatOutbound(txt, 'manual_broadcast');
+        if (ok && inp) inp.value = '';
+    }
+
+    async function sendWhatsappRegistrationBroadcast() {
+        const msg = '📲 Primeira compra na Minha Mania? Mande um oi no WhatsApp (48) 98869-6081 com seu @ para cadastrarmos sua sacolinha! 💖';
+        await dispatchLiveChatOutbound(msg, 'welcome_whatsapp');
     }
 
     // =========================================================================

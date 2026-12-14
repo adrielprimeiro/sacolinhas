@@ -195,6 +195,16 @@ class MetaWhatsappWebhookController extends Controller
             $cloud->markAsRead($wamid);
         }
 
+        // Espelha mensagens reais recebidas no WhatsApp ao vivo no Chat da Transmissão (quando há live ativa da Matriz)
+        // e vincula automaticamente caso a cliente nova informe seu @ (ex: "sou @fulana")!
+        app(\App\Services\Live\LiveChatOutboundService::class)->mirrorInboundWhatsappToActiveLive(
+            $fromWaId,
+            $body,
+            $user,
+            $profileName,
+            $type
+        );
+
         if (!$user) {
             return;
         }
