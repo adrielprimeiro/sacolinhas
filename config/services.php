@@ -67,6 +67,7 @@ return [
         'bag_reminder_template'     => env('META_WA_BAG_REMINDER_TEMPLATE', 'aviso_sacolinha_prazo'),
         'order_shipped_enabled'     => filter_var(env('META_WA_ORDER_SHIPPED_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
         'order_shipped_template'    => env('META_WA_ORDER_SHIPPED_TEMPLATE', 'pedido_enviado_rastreio'),
+        'sacolinha_size_upsell_enabled' => filter_var(env('META_WA_SACOLINHA_UPSELL_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
     ],
 	
 	'gemini' => [

@@ -116,6 +116,8 @@ class LojaController extends Controller
             return redirect()->route('dashboard');
         }
 
+        app(\App\Services\Marketing\TrafficAttributionService::class)->captureVisit($request);
+
         $query = $this->baseAvailableQuery();
 
         // Busca geral
@@ -444,6 +446,8 @@ class LojaController extends Controller
             abort(404);
         }
 
+        app(\App\Services\Marketing\TrafficAttributionService::class)->captureVisit(request());
+
         $isAvailable = in_array($item->status, ['loja', 'estoque', 'disponivel'], true)
             && ((float) ($item->preco ?? 0) > 0)
             && (
@@ -636,6 +640,17 @@ class LojaController extends Controller
                     'success' => false,
                     'message' => $result['message'],
                 ], $result['code']);
+            }
+
+            if (!empty($result['sacolinha'])) {
+                $sac = $result['sacolinha'];
+                app(\App\Services\Marketing\TrafficAttributionService::class)->recordAddToBag(
+                    $request,
+                    (int) $sac->user_id,
+                    (int) $sac->item_id,
+                    (int) $sac->id,
+                    (float) ($sac->price ?? 0)
+                );
             }
 
             return response()->json([

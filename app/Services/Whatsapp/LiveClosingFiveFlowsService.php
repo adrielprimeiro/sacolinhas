@@ -3,8 +3,10 @@
 namespace App\Services\Whatsapp;
 
 use App\Http\Controllers\LiveController;
+use App\Http\Controllers\LojaController;
 use App\Http\Controllers\PortalClienteController;
 use App\Jobs\AlertAdminTeamSupportJob;
+use App\Models\Item;
 use App\Models\User;
 use App\Services\MelhorEnvioService;
 use App\Services\ShippingCalculatorService;
@@ -485,7 +487,277 @@ class LiveClosingFiveFlowsService
             );
         }
 
-        return $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, $action);
+        $res = $this->dispatchReplySpec($userId, $liveId, $toPhone, $replySpec, $portalLink, $action);
+
+        // Frente 1 (Custo R$ 0 na janela de 24h): convite pré-PIX (Perfis 1-3) ou pós-confirmação (Clube)
+        // com link autologin sem senha filtrado no tamanho mais comprado da cliente.
+        if (!empty($res['success']) && in_array($action, ['guardar_sacolinha', 'confirmar_clube'], true)) {
+            $this->maybeSendPrePixSizeUpsell($userId, $liveId, $toPhone, $action);
+        }
+
+        return $res;
+    }
+
+    /**
+     * Dispara (no máximo 1x por live/24h) o 2º balão gratuito na janela de 24h com link autologin
+     * direto para a loja filtrada no tamanho mais comprado da cliente (ou sobras em vídeo).
+     */
+    protected function maybeSendPrePixSizeUpsell(int $userId, ?int $liveId, string $toPhone, string $triggerAction): void
+    {
+        try {
+            if (!config('services.whatsapp_cloud.sacolinha_size_upsell_enabled', true)) {
+                return;
+            }
+
+            // Dedup: no máximo 1 convite por cliente na mesma live ou dentro de 24h
+            $alreadySent = DB::table('whatsapp_messages')
+                ->where('user_id', $userId)
+                ->where('account_sid', 'meta_cloud')
+                ->where('message_type', 'upsell_size')
+                ->where('status', '!=', 'failed')
+                ->where(function ($q) use ($liveId) {
+                    $q->where('created_at', '>=', now()->subHours(24));
+                    if ($liveId) {
+                        $q->orWhere('live_id', $liveId);
+                    }
+                })
+                ->exists();
+
+            if ($alreadySent) {
+                return;
+            }
+
+            $this->sendPrePixSizeUpsell($userId, $liveId, $toPhone, $triggerAction, false);
+        } catch (\Throwable $e) {
+            Log::warning('LiveClosingFiveFlowsService::maybeSendPrePixSizeUpsell erro: ' . $e->getMessage(), [
+                'user_id' => $userId,
+                'live_id' => $liveId,
+            ]);
+        }
+    }
+
+    /**
+     * Monta e envia o balão gratuito (janela 24h) levando a cliente logada direto para a loja
+     * no tamanho mais comprado dela (ou sobras em vídeo da última live).
+     */
+    public function sendPrePixSizeUpsell(
+        int $userId,
+        ?int $liveId,
+        string $toPhone,
+        string $triggerAction = 'guardar_sacolinha',
+        bool $isTest = false,
+        ?int $logUserId = null
+    ): array {
+        $sizeInfo = $this->resolveCustomerFavoriteSize($userId, $liveId);
+        $utmMedium = $triggerAction === 'confirmar_clube' ? 'clube_sacolinha' : 'pre_pix';
+
+        if ($sizeInfo !== null) {
+            $size = $sizeInfo['size'];
+            $count = $sizeInfo['count'];
+            $comVideo = !empty($sizeInfo['com_video']);
+
+            $params = [
+                'tamanho'       => $size,
+                'tamanho_exato' => 1,
+            ];
+            if ($comVideo) {
+                $params['com_video'] = 1;
+            }
+            $params['utm_source'] = 'wa_sacolinha';
+            $params['utm_medium'] = $utmMedium;
+            $params['utm_campaign'] = 'live_' . ($liveId ?: 0) . '_tam_' . strtolower(preg_replace('/[^a-zA-Z0-9]+/', '_', $size));
+
+            $targetPath = '/?' . http_build_query($params);
+            $emVideoTxt = $comVideo ? ' em vídeo' : '';
+
+            $body = $triggerAction === 'confirmar_clube'
+                ? "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
+                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora na loja (já entra logada sem senha):"
+                : "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
+                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora se quiser incluir mais alguma coisa e pagar tudo junto:";
+
+            $btnTitle = mb_substr("Ver peças Tam {$size}", 0, 20);
+        } else {
+            $liveVideoCount = 0;
+            if ($liveId) {
+                $leftoverIds = DB::table('live_items')
+                    ->where('live_id', $liveId)
+                    ->whereNull('user_id')
+                    ->where(function ($sub) {
+                        $sub->whereNull('buyer_name')
+                            ->orWhere('buyer_name', '')
+                            ->orWhere('buyer_name', '0');
+                    })
+                    ->pluck('item_id')
+                    ->unique()
+                    ->all();
+
+                if (!empty($leftoverIds)) {
+                    $liveVideoCount = LojaController::applyEligibleScope(Item::query())
+                        ->whereIn('items.id', $leftoverIds)
+                        ->whereHas('medias', fn($q) => $q->where('media_type', 'video'))
+                        ->count();
+                }
+            }
+
+            if ($liveId && $liveVideoCount >= 3) {
+                $targetPath = '/?' . http_build_query([
+                    'live_id'      => $liveId,
+                    'com_video'    => 1,
+                    'utm_source'   => 'wa_sacolinha',
+                    'utm_medium'   => $utmMedium,
+                    'utm_campaign' => 'sobras_live_' . $liveId,
+                ]);
+                $body = $triggerAction === 'confirmar_clube'
+                    ? "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
+                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} (já entra logada sem senha):"
+                    : "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
+                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} se quiser incluir algo antes de pagar tudo junto:";
+                $btnTitle = 'Ver sobras da live';
+            } else {
+                $targetPath = '/?' . http_build_query([
+                    'com_video'    => 1,
+                    'utm_source'   => 'wa_sacolinha',
+                    'utm_medium'   => $utmMedium,
+                    'utm_campaign' => 'vitrine_videos',
+                ]);
+                $body = $triggerAction === 'confirmar_clube'
+                    ? "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
+                        . "Dá uma olhadinha nas novidades em vídeo da loja — já entra logada sem senha e vai na mesma caixinha:"
+                    : "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
+                        . "Quer dar uma olhadinha rápida nas peças em vídeo disponíveis para incluir antes de pagar tudo junto?";
+                $btnTitle = 'Ver peças em vídeo';
+            }
+        }
+
+        $shortUrl = $this->makeShortPortalLink($userId, $targetPath);
+        $footer = 'Entra sem senha • Mesmo frete 💖';
+
+        $res = $this->cloud->sendCtaUrlButton(
+            $toPhone,
+            $body,
+            $btnTitle,
+            $shortUrl,
+            null,
+            $footer
+        );
+
+        $waUi = [
+            'kind'       => 'cta_url',
+            'is_test'    => $isTest,
+            'test_label' => $isTest ? 'TESTE CONVITE PRÉ-PIX' : null,
+            'header'     => null,
+            'footer'     => $footer,
+            'buttons'    => [
+                ['type' => 'url', 'title' => $btnTitle, 'url' => $shortUrl],
+            ],
+        ];
+
+        $this->logOutboundMessage(
+            $logUserId ?? $userId,
+            $liveId,
+            $toPhone,
+            $body,
+            $isTest ? 'test' : 'upsell_size',
+            $res,
+            null,
+            null,
+            $waUi
+        );
+
+        return array_merge($res, [
+            'size_info'   => $sizeInfo,
+            'target_path' => $targetPath,
+            'short_url'   => $shortUrl,
+            'button'      => $btnTitle,
+        ]);
+    }
+
+    /**
+     * Descobre o tamanho mais comprado/reservado da cliente (dando peso maior à live atual)
+     * e só retorna se houver pelo menos 3 peças elegíveis disponíveis na loja nesse tamanho.
+     */
+    public function resolveCustomerFavoriteSize(int $userId, ?int $liveId = null): ?array
+    {
+        $ignored = ['U', 'UNICO', 'ÚNICO', 'TAMANHO UNICO', 'TAMANHO ÚNICO', 'N/A', 'NA', '-', '0', 'VARIOS', 'VÁRIOS', 'TU'];
+        $scores = [];
+
+        // 1) Itens na sacolinha (live atual tem peso 3; outras sacolinhas abertas peso 2)
+        $bagSizes = DB::table('sacolinhas as s')
+            ->join('items as i', 'i.id', '=', 's.item_id')
+            ->where('s.user_id', $userId)
+            ->whereNotNull('i.tamanho')
+            ->where('i.tamanho', '!=', '')
+            ->select(['i.tamanho', 's.live_id', 's.status'])
+            ->get();
+
+        foreach ($bagSizes as $row) {
+            $tam = strtoupper(trim((string) $row->tamanho));
+            if ($tam === '' || in_array($tam, $ignored, true) || mb_strlen($tam) > 10) {
+                continue;
+            }
+            $weight = ($liveId && (int) $row->live_id === $liveId) ? 3 : 2;
+            $scores[$tam] = ($scores[$tam] ?? 0) + $weight;
+        }
+
+        // 2) Histórico de pedidos da Matriz (peso 1 por peça comprada)
+        $histSizes = DB::table('items_pedido as ip')
+            ->join('pedidos as p', 'p.id', '=', 'ip.pedido_id')
+            ->join('items as i', 'i.id', '=', 'ip.item_id')
+            ->where('p.user_id', $userId)
+            ->where(function ($q) {
+                $q->whereNull('p.brecho_id')->orWhere('p.brecho_id', 1);
+            })
+            ->where('p.status_pedido', '!=', 'cancelado')
+            ->whereNotNull('i.tamanho')
+            ->where('i.tamanho', '!=', '')
+            ->selectRaw('UPPER(TRIM(i.tamanho)) as tam, COUNT(*) as total')
+            ->groupBy('tam')
+            ->orderByDesc('total')
+            ->limit(8)
+            ->get();
+
+        foreach ($histSizes as $row) {
+            $tam = strtoupper(trim((string) $row->tam));
+            if ($tam === '' || in_array($tam, $ignored, true) || mb_strlen($tam) > 10) {
+                continue;
+            }
+            $scores[$tam] = ($scores[$tam] ?? 0) + (int) $row->total;
+        }
+
+        if (empty($scores)) {
+            return null;
+        }
+
+        arsort($scores);
+
+        foreach (array_slice(array_keys($scores), 0, 3) as $candidateSize) {
+            $baseSizeQuery = LojaController::applyEligibleScope(Item::query())
+                ->whereRaw('UPPER(TRIM(tamanho)) = ?', [$candidateSize]);
+
+            $videoCount = (clone $baseSizeQuery)
+                ->whereHas('medias', fn($q) => $q->where('media_type', 'video'))
+                ->count();
+
+            if ($videoCount >= 3) {
+                return [
+                    'size'      => $candidateSize,
+                    'count'     => $videoCount,
+                    'com_video' => true,
+                ];
+            }
+
+            $totalCount = (clone $baseSizeQuery)->count();
+            if ($totalCount >= 3) {
+                return [
+                    'size'      => $candidateSize,
+                    'count'     => $totalCount,
+                    'com_video' => false,
+                ];
+            }
+        }
+
+        return null;
     }
 
     /**

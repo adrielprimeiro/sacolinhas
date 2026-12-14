@@ -270,9 +270,9 @@
 
                 {{-- 5. Clientes & Atendimento --}}
                 @if($canClientes || $canAtend)
-                <div x-data="{ open: {{ request()->routeIs('clientes.*', 'admin.clientes.*', 'admin.chat.*', 'admin.whatsapp.dashboard', 'admin.conta_corrente.*') ? 'true' : 'false' }} }">
+                <div x-data="{ open: {{ request()->routeIs('clientes.*', 'admin.clientes.*', 'admin.chat.*', 'admin.whatsapp.dashboard', 'admin.divulgacao.*', 'admin.conta_corrente.*') ? 'true' : 'false' }} }">
                     <button type="button" @click="open = !open"
-                            class="w-full flex items-center justify-between px-3 py-2 rounded-lg transition duration-150 hover:bg-gray-100 {{ request()->routeIs('clientes.*', 'admin.clientes.*', 'admin.chat.*', 'admin.whatsapp.dashboard', 'admin.conta_corrente.*') ? 'bg-gray-100 font-bold text-gray-900' : 'text-gray-700' }}">
+                            class="w-full flex items-center justify-between px-3 py-2 rounded-lg transition duration-150 hover:bg-gray-100 {{ request()->routeIs('clientes.*', 'admin.clientes.*', 'admin.chat.*', 'admin.whatsapp.dashboard', 'admin.divulgacao.*', 'admin.conta_corrente.*') ? 'bg-gray-100 font-bold text-gray-900' : 'text-gray-700' }}">
                         <div class="flex items-center gap-3">
                             <i class="fas fa-users w-5 text-center text-indigo-500"></i>
                             <span>Clientes & Atendimento</span>
@@ -296,6 +296,9 @@
                         </a>
                         <a href="{{ route('admin.whatsapp.dashboard') }}" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-indigo-600 hover:bg-white {{ request()->routeIs('admin.whatsapp.dashboard') ? 'font-bold text-indigo-600 bg-white shadow-xs' : '' }}">
                             <i class="fab fa-whatsapp mr-1.5 text-emerald-500"></i> WhatsApp Dashboard
+                        </a>
+                        <a href="{{ route('admin.divulgacao.index') }}" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-indigo-600 hover:bg-white {{ request()->routeIs('admin.divulgacao.*') ? 'font-bold text-indigo-600 bg-white shadow-xs' : '' }}">
+                            <i class="fas fa-bullhorn mr-1.5 text-pink-600"></i> Divulgação &amp; Grupos
                         </a>
 						@endif
 						@if(!$isBrecho && ($canClientes || $canFinanceiro))
