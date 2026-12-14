@@ -78,12 +78,18 @@ class CheckInstagramReelsCommentsCommand extends Command
             return Command::SUCCESS;
         }
 
-        $intentPattern = '/\b(quero|eu\s+quero|quero\s+essa|quero\s+esse|reserva|reservar|tenho\s+interesse|comprar|ainda\s+tem|ta\s+disponivel|tá\s+disponivel|disponivel|disponível|qual\s+o\s+valor|valor|pre[cç]o|quanto|tens|vc\s+tem|voc[eê]\s+tem|compro|fica\s+comigo|minha|meu)\b/iu';
+        // Palavras-chave reais de intenção (removidos "meu"/"minha" soltos que causavam falsos positivos em "Meu Deus")
+        $intentPattern = '/\b(quero|eu\s+quero|quero\s+essa|quero\s+esse|link|manda\s+o?\s*link|me\s+manda|manda\s+no\s+direct|direct|reserva|reservar|tenho\s+interesse|comprar|ainda\s+tem|t[aá]\s+dispon[ií]vel|dispon[ií]vel|qual\s+o\s+valor|valor|pre[cç]o|quanto\s+custa|quanto\s+[eé]|quanto|tens|vc\s+tem|voc[eê]\s+tem|compro|fica\s+comigo|[eé]\s+minha|[eé]\s+meu|site)\b/iu';
+
+        $account = $instagramService->getActiveAccount();
+        $ownUsername = strtolower(ltrim((string) ($account->channel_name ?? 'de_minha_mania'), '@'));
+        $canSendDm = $autoReply ? $instagramService->hasMessagingPermission() : false;
 
         $newCount = 0;
         $updatedCount = 0;
         $intentCount = 0;
         $repliedCount = 0;
+        $dmSentCount = 0;
 
         foreach ($commentsList as $c) {
             $commentId = (string) ($c['id'] ?? '');
@@ -92,6 +98,12 @@ class CheckInstagramReelsCommentsCommand extends Command
             $mediaId = (string) ($c['media_id'] ?? 'unknown');
             $text = trim((string) ($c['text'] ?? ''));
             $authorUsername = trim((string) ($c['username'] ?? ($c['from']['username'] ?? '')));
+
+            // Nunca processar/responder comentários da própria conta da loja
+            if ($authorUsername !== '' && strtolower(ltrim($authorUsername, '@')) === $ownUsername) {
+                continue;
+            }
+
             $authorName = $authorUsername !== '' ? '@' . ltrim($authorUsername, '@') : 'Cliente Instagram';
             $authorId = $c['from']['id'] ?? null;
             $publishedAt = !empty($c['timestamp']) ? Carbon::parse($c['timestamp']) : now();
@@ -103,6 +115,13 @@ class CheckInstagramReelsCommentsCommand extends Command
 
             $isPurchaseIntent = (bool) preg_match($intentPattern, $text, $matches);
             $detectedKeyword = $matches[0] ?? null;
+
+            // Detecta se a seguidora comentou um tamanho (ex: "M", "Tam G", "Quero GG", "38")
+            $detectedSize = $this->extractRequestedSize($text);
+            if ($detectedSize !== null && !$isPurchaseIntent) {
+                $isPurchaseIntent = true;
+                $detectedKeyword = "Tam {$detectedSize}";
+            }
 
             // 1. Localizar a peça correspondente (pelo instagram_media_id, pelo permalink ou pelo #código na legenda do Reel)
             $liveItem = null;
@@ -143,17 +162,21 @@ class CheckInstagramReelsCommentsCommand extends Command
             }
 
             // 3. Se o comentário cita um código numérico de peça (ex: "Tens esse 86", "98 vc tem", "Quero 105"), vincula à peça da Live!
-            if (!$liveItem && preg_match('/\b(\d{2,3})\b/', $text, $codeMatch)) {
+            // Ignora números típicos de calçado/numeração (33..46) quando acompanhados de "tam/tamanho/numero" para não confundir com código da live.
+            $explicitSizeWord = (bool) preg_match('/\b(tam|tamanho|num|n[uú]mero|cal[cç]o|visto)\b/iu', $text);
+            if (!$liveItem && !$explicitSizeWord && preg_match('/\b(\d{2,3})\b/', $text, $codeMatch)) {
                 $spokenCode = $codeMatch[1];
+                $numVal = (int) $spokenCode;
+                // Se o comentário for apenas um número de tamanho (33..46) e NÃO houver live recente associada, trata como tamanho
                 $itemQuery = LiveItem::with(['item', 'live'])->where('codigo_live', $spokenCode);
                 if ($matchedLiveId) {
                     $liveItem = (clone $itemQuery)->where('live_id', $matchedLiveId)->first();
-                }
-                if (!$liveItem) {
+                } elseif ($numVal < 33 || $numVal > 46) {
                     $liveItem = $itemQuery->orderByDesc('id')->first();
                 }
                 if ($liveItem) {
                     $matchedLiveId = $liveItem->live_id;
+                    $detectedSize = null; // Prioriza a peça exata da live
                     if (!$isPurchaseIntent) {
                         $isPurchaseIntent = true;
                         $detectedKeyword = "#{$spokenCode}";
@@ -245,22 +268,34 @@ class CheckInstagramReelsCommentsCommand extends Command
                 }
 
                 if ($autoReply) {
-                    $codigo = $liveItem ? ($liveItem->codigo_live ?: ($liveItem->item ? $liveItem->item->codigo : $liveItem->item_id)) : '';
-                    $isSold = $liveItem && (!empty($liveItem->buyer_username) || !empty($liveItem->user_id));
-                    $productName = $liveItem && $liveItem->item ? $liveItem->item->nome_do_produto : 'esta peça';
+                    [$dmText, $publicAfterDm, $publicFallback] = $this->buildSmartReplyMessages(
+                        $authorName,
+                        $liveItem,
+                        $detectedSize
+                    );
 
-                    if ($isSold) {
-                        $replyText = "Olá {$authorName}! 🔴 A peça #{$codigo} ({$productName}) já foi arrematada. Mas temos novidades parecidas todos os dias em https://minhamania.net ✨";
-                    } else {
-                        $codeLabel = $codigo ? "a peça #{$codigo} ({$productName})" : "essa peça";
-                        $replyText = "Olá {$authorName}! ✨ Para garantir {$codeLabel} na sua sacolinha, chame agora no nosso WhatsApp oficial (48) 98481-3589 ou clique no link da bio! 🛍️";
+                    $dmDelivered = false;
+                    if ($canSendDm) {
+                        $dmRes = $instagramService->sendPrivateReplyToComment($commentId, $dmText);
+                        if (!empty($dmRes['success'])) {
+                            $dmDelivered = true;
+                            $dmSentCount++;
+                        } elseif (!empty($dmRes['needs_reconnect'])) {
+                            $canSendDm = false; // Evita repetir erro de permissão no mesmo lote
+                        }
                     }
 
+                    $replyText = $dmDelivered ? $publicAfterDm : $publicFallback;
                     $replyRes = $instagramService->replyToComment($commentId, $replyText);
-                    if (!empty($replyRes['success'])) {
+
+                    if ($dmDelivered || !empty($replyRes['success'])) {
+                        $savedReply = $dmDelivered
+                            ? "[Direct enviado] {$dmText}\n---\n[Comentário] {$replyText}"
+                            : $replyText;
+
                         $igComment->update([
-                            'reply_sent' => true,
-                            'reply_text' => $replyText,
+                            'reply_sent'    => true,
+                            'reply_text'    => mb_substr($savedReply, 0, 1900),
                             'reply_sent_at' => now(),
                         ]);
                         $repliedCount++;
@@ -269,7 +304,136 @@ class CheckInstagramReelsCommentsCommand extends Command
             }
         }
 
-        $this->info("✅ Instagram Reels sincronizado: {$newCount} novos, {$updatedCount} enriquecidos ({$intentCount} intenções QUERO, {$repliedCount} respostas enviadas).");
+        $this->info("✅ Instagram Reels sincronizado: {$newCount} novos, {$updatedCount} enriquecidos ({$intentCount} intenções, {$repliedCount} respostas, {$dmSentCount} Directs enviados).");
         return Command::SUCCESS;
+    }
+
+    /**
+     * Detecta se a seguidora comentou um tamanho de roupa ou calçado (ex: "M", "Tam G", "Quero 38", "GG").
+     */
+    protected function extractRequestedSize(string $text): ?string
+    {
+        $clean = trim($text);
+        if ($clean === '') {
+            return null;
+        }
+
+        // 1) Formato explícito com palavra tamanho/tam/numero/calço/visto
+        if (preg_match('/\b(?:tam(?:anho)?\.?|n[uú]m(?:ero)?\.?|cal[cç]o|visto)\s*[:\-]?\s*(PP|P|M|G|GG|XG|G1|G2|3[3-9]|4[0-6])\b/iu', $clean, $m)) {
+            return strtoupper($m[1]);
+        }
+
+        // 2) Comentário curto típico de CTA de Reels ("M", "G!", "Quero M", "Link GG", "38", "M por favor")
+        $noEmoji = trim(preg_replace('/[^\p{L}\p{N}\s]/u', ' ', $clean) ?? '');
+        $noEmoji = preg_replace('/\s+/', ' ', $noEmoji) ?? '';
+        if (mb_strlen($noEmoji) <= 26 && preg_match('/^(?:(?:eu\s+)?quero|link|manda(?:\s+o\s+link)?|tam(?:anho)?|meu)?\s*(PP|P|M|G|GG|XG|G1|G2|3[3-9]|4[0-6])(?:\s+(?:pfv|por\s+favor|pls))?$/iu', $noEmoji, $m)) {
+            return strtoupper($m[1]);
+        }
+
+        return null;
+    }
+
+    /**
+     * Monta [dmText, publicReplyAfterDm, publicReplyFallback] sempre apontando para minhamania.net com UTM.
+     */
+    protected function buildSmartReplyMessages(string $authorName, ?LiveItem $liveItem, ?string $detectedSize): array
+    {
+        $baseUrl = rtrim((string) config('app.url', 'https://minhamania.net'), '/');
+        if (!str_starts_with($baseUrl, 'http')) {
+            $baseUrl = 'https://minhamania.net';
+        }
+
+        $item = $liveItem?->item;
+        $codigo = $liveItem ? ($liveItem->codigo_live ?: ($item ? $item->codigo : $liveItem->item_id)) : '';
+        $isSold = false;
+        if ($liveItem) {
+            $isSold = !empty($liveItem->buyer_name)
+                || !empty($liveItem->user_id)
+                || ($item && !in_array(strtolower((string) $item->status), ['disponivel', 'loja', 'estoque'], true));
+        }
+
+        // Caso 1: Peça específica do Reel AINDA DISPONÍVEL
+        if ($liveItem && $item && !$isSold) {
+            $itemName = trim((string) ($item->nome_do_produto ?: 'essa peça'));
+            $itemSize = strtoupper(trim((string) ($item->tamanho ?? '')));
+            $precoFmt = number_format((float) ($item->preco ?? 0), 2, ',', '.');
+            $url = "{$baseUrl}/loja/produtos/{$item->id}?" . http_build_query([
+                'utm_source'   => 'ig_reels_dm',
+                'utm_medium'   => 'comment_dm',
+                'utm_campaign' => 'peca_' . $item->id,
+            ]);
+
+            $sizeTxt = $itemSize !== '' ? " (Tam {$itemSize})" : '';
+            $priceTxt = ((float) ($item->preco ?? 0) > 0) ? " — R$ {$precoFmt}" : '';
+
+            $dmText = "Oi {$authorName}! 💖 Aqui está o link direto da peça *{$itemName}*{$sizeTxt}{$priceTxt} para você ver o vídeo completo e garantir na sua sacolinha:\n\n{$url}\n\nPeça única — quem já tem sacolinha aberta aproveita o mesmo frete! 🛍️✨";
+            $publicAfterDm = "Oi {$authorName}! 💌 Te mandei o link direto dessa peça no seu Direct! Confere lá ✨🛍️";
+            $publicFallback = "Oi {$authorName}! ✨ Essa peça ({$itemName}{$sizeTxt}) está disponível em minhamania.net — acesse pelo link da bio" . ($codigo ? " e busque por #{$codigo}" : '') . " para garantir na sua sacolinha! 🛍️";
+
+            return [$dmText, $publicAfterDm, $publicFallback];
+        }
+
+        // Caso 2: Peça específica do Reel JÁ VENDIDA -> redireciona para peças disponíveis no mesmo tamanho!
+        if ($liveItem && $isSold) {
+            $fallbackSize = $detectedSize ?: strtoupper(trim((string) ($item->tamanho ?? '')));
+            $ignoredSizes = ['', 'U', 'UNICO', 'ÚNICO', 'N/A', '-'];
+            $hasSize = !in_array($fallbackSize, $ignoredSizes, true) && mb_strlen($fallbackSize) <= 6;
+
+            if ($hasSize) {
+                $url = "{$baseUrl}/?" . http_build_query([
+                    'tamanho'       => $fallbackSize,
+                    'tamanho_exato' => 1,
+                    'com_video'     => 1,
+                    'utm_source'    => 'ig_reels_dm',
+                    'utm_medium'    => 'sold_fallback',
+                    'utm_campaign'  => 'tam_' . strtolower($fallbackSize),
+                ]);
+                $dmText = "Oi {$authorName}! Essa peça acabou de ser arrematada 💛 Mas separei outras opções lindas *Tam {$fallbackSize}* disponíveis em vídeo agora no site:\n\n{$url}\n\nQuem sabe seu achado está lá! ✨🛍️";
+                $publicAfterDm = "Oi {$authorName}! Essa já foi arrematada 💛 Mas te mandei no Direct outras peças *Tam {$fallbackSize}* disponíveis em vídeo! 💌✨";
+                $publicFallback = "Oi {$authorName}! Essa já foi arrematada 💛 Mas temos várias opções *Tam {$fallbackSize}* em vídeo em minhamania.net (link na bio)! ✨";
+            } else {
+                $url = "{$baseUrl}/?" . http_build_query([
+                    'com_video'    => 1,
+                    'utm_source'   => 'ig_reels_dm',
+                    'utm_medium'   => 'sold_fallback',
+                    'utm_campaign' => 'vitrine_videos',
+                ]);
+                $dmText = "Oi {$authorName}! Essa peça acabou de ser arrematada 💛 Mas separei todas as novidades em vídeo disponíveis agora no site:\n\n{$url}\n\nVocê pode filtrar pelo seu tamanho lá! ✨🛍️";
+                $publicAfterDm = "Oi {$authorName}! Essa já foi arrematada 💛 Mas te mandei no Direct o link das novidades disponíveis em vídeo! 💌✨";
+                $publicFallback = "Oi {$authorName}! Essa já foi arrematada 💛 Mas temos novidades em vídeo todos os dias em minhamania.net (link na bio)! ✨";
+            }
+
+            return [$dmText, $publicAfterDm, $publicFallback];
+        }
+
+        // Caso 3: Comentou um TAMANHO específico (ex: "M", "Tam G", "38") -> link filtrado no tamanho dela!
+        if ($detectedSize !== null) {
+            $url = "{$baseUrl}/?" . http_build_query([
+                'tamanho'       => $detectedSize,
+                'tamanho_exato' => 1,
+                'com_video'     => 1,
+                'utm_source'    => 'ig_reels_dm',
+                'utm_medium'    => 'size_dm',
+                'utm_campaign'  => 'tam_' . strtolower($detectedSize),
+            ]);
+            $dmText = "Oi {$authorName}! 💖 Separei as peças *Tam {$detectedSize}* disponíveis em vídeo agora na Minha Mania para você garimpar:\n\n{$url}\n\nPeças únicas — quem já tem sacolinha aberta coloca no mesmo frete! 🛍️✨";
+            $publicAfterDm = "Oi {$authorName}! 💌 Te mandei no Direct o link já filtrado no *Tam {$detectedSize}*! Confere lá ✨🛍️";
+            $publicFallback = "Oi {$authorName}! ✨ Todas as peças *Tam {$detectedSize}* em vídeo estão em minhamania.net — acesse pelo link da bio e toque no filtro *{$detectedSize}*! 🛍️";
+
+            return [$dmText, $publicAfterDm, $publicFallback];
+        }
+
+        // Caso 4: Intenção genérica ("QUERO", "LINK", "QUAL O VALOR") num Reel geral/compilado
+        $url = "{$baseUrl}/?" . http_build_query([
+            'com_video'    => 1,
+            'utm_source'   => 'ig_reels_dm',
+            'utm_medium'   => 'general_dm',
+            'utm_campaign' => 'vitrine_videos',
+        ]);
+        $dmText = "Oi {$authorName}! 💖 Aqui está o link da nossa vitrine em vídeo (você pode filtrar pelo seu tamanho e reservar direto na sacolinha!):\n\n{$url}\n\nSe quiser, me responde aqui seu tamanho que já te mando filtrado! ✨🛍️";
+        $publicAfterDm = "Oi {$authorName}! 💌 Te mandei o link da nossa vitrine no seu Direct! Confere lá ✨🛍️";
+        $publicFallback = "Oi {$authorName}! ✨ Todas as peças disponíveis em vídeo (com preço e tamanho) estão em minhamania.net — acesse pelo link da bio para reservar na sacolinha! 🛍️";
+
+        return [$dmText, $publicAfterDm, $publicFallback];
     }
 }

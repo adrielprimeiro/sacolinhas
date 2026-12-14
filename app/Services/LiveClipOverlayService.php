@@ -155,8 +155,9 @@ class LiveClipOverlayService
     {
         $dir = storage_path('app/temp/masks');
         if (!file_exists($dir)) {
-            @mkdir($dir, 0755, true);
+            @mkdir($dir, 0777, true);
         }
+        @chmod($dir, 0777);
 
         $maskFile = $dir . "/mask_{$width}_{$height}_{$radius}.png";
         if (file_exists($maskFile) && filesize($maskFile) > 100) {
@@ -256,9 +257,15 @@ class LiveClipOverlayService
         }
 
         $dir = dirname($outputPath);
-        if (!file_exists($dir)) @mkdir($dir, 0755, true);
+        if (!file_exists($dir)) {
+            @mkdir($dir, 0777, true);
+        }
+        @chmod($dir, 0777);
 
         $res = imagepng($img, $outputPath);
+        if ($res) {
+            @chmod($outputPath, 0666);
+        }
         imagedestroy($img);
         return $res;
     }
@@ -408,9 +415,15 @@ class LiveClipOverlayService
         }
 
         $dir = dirname($outputPath);
-        if (!file_exists($dir)) @mkdir($dir, 0755, true);
+        if (!file_exists($dir)) {
+            @mkdir($dir, 0777, true);
+        }
+        @chmod($dir, 0777);
 
         $res = imagepng($img, $outputPath);
+        if ($res) {
+            @chmod($outputPath, 0666);
+        }
         imagedestroy($img);
         return $res;
     }
@@ -440,8 +453,9 @@ class LiveClipOverlayService
 
         $outputDir = dirname($outputPath);
         if (!file_exists($outputDir)) {
-            @mkdir($outputDir, 0775, true);
+            @mkdir($outputDir, 0777, true);
         }
+        @chmod($outputDir, 0777);
 
         $tempFiles = [];
 

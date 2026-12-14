@@ -845,10 +845,13 @@ Route::prefix('admin/whatsapp-dashboard')->middleware(['auth', 'check.admin'])->
     Route::get('/api/stats', [\App\Http\Controllers\Admin\ChatController::class, 'getDashboardStats']);
 });
 
-// Divulgação & Grupos (Exclusivo Matriz — Gerador Clube/Geral/Instagram + Painel de Conversão por Canal)
+// Divulgação & Grupos (Exclusivo Matriz — Gerador Clube/Geral/Instagram + Avaliador Top 3 + Painel por Canal)
 Route::prefix('admin/divulgacao-grupos')->middleware(['auth', 'check.admin'])->group(function () {
     Route::get('/', [\App\Http\Controllers\Admin\GroupBroadcastGeneratorController::class, 'index'])->name('admin.divulgacao.index');
     Route::post('/test-upsell', [\App\Http\Controllers\Admin\GroupBroadcastGeneratorController::class, 'sendTestUpsell'])->name('admin.divulgacao.test_upsell');
+    Route::post('/ig/evaluate-top-cuts', [\App\Http\Controllers\Admin\GroupBroadcastGeneratorController::class, 'evaluateInstagramTopCuts'])->name('admin.divulgacao.ig_evaluate');
+    Route::post('/ig/schedule-curated', [\App\Http\Controllers\Admin\GroupBroadcastGeneratorController::class, 'scheduleInstagramCurated'])->name('admin.divulgacao.ig_schedule');
+    Route::post('/ig/run-comments-bot', [\App\Http\Controllers\Admin\GroupBroadcastGeneratorController::class, 'runInstagramCommentsBot'])->name('admin.divulgacao.ig_run_comments');
 });
 
 Route::post('/admin/whatsapp-dashboard/api/conflicts/{id}/send-msg2', [ChatController::class, 'sendMsg2FromConflict'])

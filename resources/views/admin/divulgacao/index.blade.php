@@ -246,6 +246,224 @@
         </div>
     </div>
 
+    {{-- SEÇÃO 1.5: INSTAGRAM AUTOMÁTICO — DIRECT NOS COMENTÁRIOS + AVALIADOR TOP 3 DE CORTES --}}
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 sm:p-6 mb-8"
+         x-data="instagramCurator({
+             evaluateUrl: '{{ route('admin.divulgacao.ig_evaluate') }}',
+             scheduleUrl: '{{ route('admin.divulgacao.ig_schedule') }}',
+             csrf: '{{ csrf_token() }}',
+             defaultLiveId: '{{ $curatorLives[0]['id'] ?? '' }}'
+         })">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-gray-200">
+            <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="text-lg font-bold text-gray-900 flex items-center gap-2">
+                        <i class="fab fa-instagram text-pink-600 text-xl"></i>
+                        Instagram Automático • Avaliador Top 3 &amp; Robô de Direct
+                    </h2>
+                    @if($igAccount)
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                            {{ $igAccount->channel_name }} conectado
+                        </span>
+                    @else
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-900 border border-red-300">
+                            Instagram desconectado
+                        </span>
+                    @endif
+
+                    @if($igHasDmPermission)
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-900 border border-indigo-300">
+                            <i class="fas fa-paper-plane mr-1"></i> Direct Automático ATIVO
+                        </span>
+                    @else
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300">
+                            <i class="fas fa-exclamation-circle mr-1"></i> Direct precisa reconectar
+                        </span>
+                    @endif
+                </div>
+                <p class="text-xs text-gray-600 mt-1">
+                    Robô de comentários roda a cada 10 min (detecta <strong>QUERO</strong>, <strong>LINK</strong> e <strong>tamanhos P/M/G/GG/36–44</strong> — últimos 7d: {{ $igComments7d['total'] }} lidos, {{ $igComments7d['replied'] }} respondidos).
+                    Fila Severino Cliper agora: <strong>{{ $cliperQueue['reels_queued'] }} Reels</strong> e <strong>{{ $cliperQueue['stories_queued'] }} Stories</strong>.
+                </p>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <form action="{{ route('admin.divulgacao.ig_run_comments') }}" method="POST" class="inline">
+                    @csrf
+                    <button type="submit"
+                            class="px-3 py-2 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 text-gray-900 border border-gray-300 transition cursor-pointer">
+                        <i class="fas fa-comments mr-1 text-pink-600"></i> Rodar Robô de Comentários
+                    </button>
+                </form>
+                <a href="{{ route('admin.severino.cliper') }}"
+                   class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 transition">
+                    <i class="fas fa-robot mr-1"></i> Ver Fila do Cliper
+                </a>
+            </div>
+        </div>
+
+        {{-- Aviso para reconectar Instagram e liberar permissão de Direct (DM) --}}
+        @if(!$igHasDmPermission)
+            <div class="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div class="text-xs sm:text-sm text-amber-950">
+                    <strong class="block font-bold"><i class="fas fa-lock-open mr-1"></i> Falta 1 clique para o robô mandar o link clicável no Direct (DM):</strong>
+                    O token atual do <strong>{{ $igAccount->channel_name ?? 'Instagram' }}</strong> ainda não tem a permissão <code>instagram_manage_messages</code>. Enquanto você não reconecta, o robô responde publicamente nos comentários apontando para <strong>minhamania.net</strong> (já sem falsos positivos e sem o telefone antigo).
+                </div>
+                <a href="{{ route('admin.instagram.connect') }}"
+                   style="background-color:#be185d;color:#ffffff;"
+                   class="shrink-0 px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm hover:opacity-95 transition inline-flex items-center gap-1.5">
+                    <i class="fab fa-instagram"></i> Reconectar e Liberar Direct
+                </a>
+            </div>
+        @endif
+
+        {{-- Barra do Avaliador Top 3 --}}
+        <div class="mt-5 flex flex-col sm:flex-row sm:items-end gap-3 bg-gray-50 border border-gray-200 rounded-xl p-4">
+            <div class="flex-1 min-w-[200px]">
+                <label class="block text-[11px] font-bold uppercase text-gray-600 mb-1">Live para avaliar sobras em vídeo:</label>
+                <select x-model="selectedLiveId"
+                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-gray-900">
+                    <option value="">Automático (últimas lives com sobras)</option>
+                    @foreach($curatorLives as $cl)
+                        <option value="{{ $cl['id'] }}">
+                            Live #{{ $cl['id'] }} ({{ $cl['date_fmt'] ?: 'Recente' }}) — {{ $cl['eligible_cuts'] }} cortes elegíveis
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            <label class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white border border-gray-300 cursor-pointer select-none">
+                <input type="checkbox" x-model="useAi" class="rounded border-gray-400 text-pink-600">
+                <span class="text-xs font-bold text-gray-800">Análise Visual Gemini (IA)</span>
+            </label>
+
+            <button type="button" @click="evaluate()" :disabled="loadingEval"
+                    style="background-color:#db2777;color:#ffffff;"
+                    class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-sm hover:opacity-95 transition inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50">
+                <i class="fas" :class="loadingEval ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"></i>
+                <span x-text="loadingEval ? 'Avaliando cortes...' : 'Avaliar Top 3 Cortes'"></span>
+            </button>
+        </div>
+
+        {{-- Feedback de erro/sucesso do Avaliador / Agendamento --}}
+        <div x-show="feedbackMsg" x-cloak class="mt-4 p-3.5 rounded-xl text-xs sm:text-sm font-semibold border"
+             :class="feedbackType === 'ok' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-red-50 border-red-300 text-red-900'">
+            <span x-text="feedbackMsg"></span>
+        </div>
+
+        {{-- Resultados do Avaliador Top 3 --}}
+        <div x-show="evaluated" x-cloak class="mt-5">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+                <div class="text-xs sm:text-sm font-bold text-gray-800">
+                    <span x-text="'Analisados: ' + totalAnalyzed + ' cortes disponíveis'"></span>
+                    <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-bold"
+                          :class="usedAi ? 'bg-purple-100 text-purple-900' : 'bg-gray-200 text-gray-800'"
+                          x-text="usedAi ? '✨ Curadoria Negócio + IA Visual Gemini' : '📊 Curadoria Objetiva de Negócio'"></span>
+                </div>
+                <button type="button" @click="scheduleSelected()" :disabled="loadingSchedule || (selectedReelIds.length === 0 && selectedStoryIds.length === 0)"
+                        style="background-color:#15803d;color:#ffffff;"
+                        class="px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm hover:opacity-95 transition inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
+                    <i class="fas" :class="loadingSchedule ? 'fa-spinner fa-spin' : 'fa-calendar-check'"></i>
+                    <span x-text="loadingSchedule ? 'Agendando...' : ('Agendar ' + selectedReelIds.length + ' Reels + ' + selectedStoryIds.length + ' Stories no Cliper')"></span>
+                </button>
+            </div>
+
+            {{-- Cards do Top 3 Campeão --}}
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4" x-show="winners.length > 0">
+                <template x-for="(item, idx) in winners" :key="item.live_item_id">
+                    <div class="rounded-2xl border-2 border-pink-200 bg-pink-50/30 p-3.5 flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-center justify-between gap-2 mb-2">
+                                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-pink-600 text-white" style="background-color:#db2777;color:#ffffff;"
+                                      x-text="'#' + (idx + 1) + ' CAMPEÃO'"></span>
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300"
+                                      x-text="'Nota ' + item.total_score + '/100'"></span>
+                            </div>
+
+                            <div class="flex gap-3 items-start">
+                                <a :href="item.video_url" target="_blank" rel="noopener noreferrer"
+                                   class="relative w-20 h-28 rounded-xl overflow-hidden bg-gray-900 shrink-0 border border-gray-300 block group"
+                                   title="Assistir corte de vídeo">
+                                    <img x-show="item.thumb_url" :src="item.thumb_url" alt="Miniatura" class="w-full h-full object-cover">
+                                    <span class="absolute inset-0 bg-black/30 flex items-center justify-center text-white text-lg group-hover:bg-black/45 transition">
+                                        <i class="fas fa-play-circle"></i>
+                                    </span>
+                                    <span x-show="item.duration > 0"
+                                          class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold"
+                                          x-text="item.duration + 's'"></span>
+                                </a>
+                                <div class="min-w-0 flex-1">
+                                    <p class="text-xs font-extrabold text-gray-900 leading-snug" x-text="item.nome"></p>
+                                    <p class="text-[11px] text-gray-700 mt-0.5 font-semibold">
+                                        <span x-text="item.marca || 'Curadoria Mania'"></span>
+                                        <span x-show="item.tamanho" x-text="' • Tam ' + item.tamanho"></span>
+                                    </p>
+                                    <p class="text-sm font-extrabold text-emerald-800 mt-1" x-text="'R$ ' + item.preco_fmt"></p>
+                                    <div class="flex flex-wrap gap-1 mt-1.5">
+                                        <template x-for="r in item.reasons.slice(0, 3)" :key="r">
+                                            <span class="px-1.5 py-0.5 rounded bg-white border border-gray-200 text-[10px] font-semibold text-gray-700" x-text="r"></span>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="mt-3">
+                                <label class="text-[10px] font-bold uppercase text-gray-500 block mb-1">Legenda pronta do Reels (editável):</label>
+                                <textarea x-model="item.reels_caption" rows="4"
+                                          class="w-full rounded-lg border border-gray-300 bg-white p-2 text-[11px] text-gray-900 leading-snug"></textarea>
+                            </div>
+                        </div>
+
+                        <div class="mt-3 pt-2.5 border-t border-pink-200 flex items-center justify-between gap-2 text-xs font-bold text-gray-800">
+                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input type="checkbox" :value="item.live_item_id" x-model.number="selectedReelIds" class="rounded border-gray-400 text-pink-600">
+                                <span>Agendar Reel</span>
+                            </label>
+                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                <input type="checkbox" :value="item.live_item_id" x-model.number="selectedStoryIds" class="rounded border-gray-400 text-indigo-600">
+                                <span>+ Story</span>
+                            </label>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            {{-- Finalistas #4 a #8 (ótimos para completar os 3 Stories do dia!) --}}
+            <div x-show="runnersUp.length > 0" class="mt-4 pt-4 border-t border-gray-200">
+                <span class="text-[11px] font-bold uppercase text-gray-500 block mb-2">
+                    Outros finalistas fortes (já pré-marcados para os 3 Stories complementares do dia):
+                </span>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    <template x-for="ru in runnersUp" :key="ru.live_item_id">
+                        <div class="rounded-xl border border-gray-200 bg-gray-50 p-2.5 flex flex-col justify-between text-xs">
+                            <div class="flex items-start gap-2">
+                                <a :href="ru.video_url" target="_blank" rel="noopener noreferrer"
+                                   class="w-12 h-16 rounded-lg overflow-hidden bg-gray-900 shrink-0 block relative">
+                                    <img x-show="ru.thumb_url" :src="ru.thumb_url" alt="" class="w-full h-full object-cover">
+                                </a>
+                                <div class="min-w-0">
+                                    <span class="text-[10px] font-extrabold text-emerald-800" x-text="'Nota ' + ru.total_score"></span>
+                                    <p class="font-bold text-gray-900 truncate" x-text="ru.nome"></p>
+                                    <p class="text-[11px] text-gray-600" x-text="(ru.tamanho ? 'Tam ' + ru.tamanho + ' • ' : '') + 'R$ ' + ru.preco_fmt"></p>
+                                </div>
+                            </div>
+                            <div class="mt-2 pt-1.5 border-t border-gray-200 flex items-center justify-between text-[11px] font-bold text-gray-800">
+                                <label class="inline-flex items-center gap-1 cursor-pointer">
+                                    <input type="checkbox" :value="ru.live_item_id" x-model.number="selectedReelIds" class="rounded border-gray-400 text-pink-600">
+                                    <span>Reel</span>
+                                </label>
+                                <label class="inline-flex items-center gap-1 cursor-pointer">
+                                    <input type="checkbox" :value="ru.live_item_id" x-model.number="selectedStoryIds" class="rounded border-gray-400 text-indigo-600">
+                                    <span>Story</span>
+                                </label>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </div>
+    </div>
+
     {{-- SEÇÃO 2: RESULTADOS POR CANAL --}}
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <div class="bg-white rounded-xl border border-gray-200 p-4 shadow-xs">
@@ -563,6 +781,106 @@ Peça única — quem tá com sacolinha aberta aproveita o mesmo frete!
                 document.body.removeChild(ta);
                 this.copiedKey = key;
                 setTimeout(() => { if (this.copiedKey === key) this.copiedKey = ''; }, 2500);
+            }
+        }
+    };
+}
+
+function instagramCurator(opts) {
+    return {
+        selectedLiveId: opts.defaultLiveId || '',
+        useAi: true,
+        loadingEval: false,
+        loadingSchedule: false,
+        evaluated: false,
+        usedAi: false,
+        totalAnalyzed: 0,
+        winners: [],
+        runnersUp: [],
+        selectedReelIds: [],
+        selectedStoryIds: [],
+        feedbackMsg: '',
+        feedbackType: 'ok',
+
+        async evaluate() {
+            this.loadingEval = true;
+            this.feedbackMsg = '';
+            try {
+                const res = await fetch(opts.evaluateUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': opts.csrf,
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        live_id: this.selectedLiveId ? Number(this.selectedLiveId) : null,
+                        top_limit: 3,
+                        use_ai: this.useAi
+                    })
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) {
+                    throw new Error(json.message || 'Não foi possível avaliar os cortes.');
+                }
+                const d = json.data || {};
+                this.winners = d.winners || [];
+                this.runnersUp = d.runners_up || [];
+                this.totalAnalyzed = d.total_analyzed || 0;
+                this.usedAi = !!d.used_ai;
+                this.evaluated = true;
+
+                // Pré-seleciona Top 3 para Reels + próximos 3 finalistas para Stories complementares
+                this.selectedReelIds = this.winners.map(w => Number(w.live_item_id));
+                this.selectedStoryIds = this.runnersUp.length >= 3
+                    ? this.runnersUp.slice(0, 3).map(r => Number(r.live_item_id))
+                    : this.winners.slice(0, 3).map(w => Number(w.live_item_id));
+
+                if (this.winners.length === 0) {
+                    this.feedbackType = 'err';
+                    this.feedbackMsg = 'Nenhum corte elegível novo (disponível e ainda não postado em Reels) encontrado para esta live.';
+                }
+            } catch (e) {
+                this.feedbackType = 'err';
+                this.feedbackMsg = e.message || 'Erro ao avaliar cortes.';
+            } finally {
+                this.loadingEval = false;
+            }
+        },
+
+        async scheduleSelected() {
+            this.loadingSchedule = true;
+            this.feedbackMsg = '';
+            try {
+                const captions = {};
+                this.winners.forEach(w => { captions[w.live_item_id] = w.reels_caption; });
+                this.runnersUp.forEach(r => { if (r.reels_caption) captions[r.live_item_id] = r.reels_caption; });
+
+                const res = await fetch(opts.scheduleUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': opts.csrf,
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        live_id: this.selectedLiveId ? Number(this.selectedLiveId) : null,
+                        reel_ids: this.selectedReelIds,
+                        story_ids: this.selectedStoryIds,
+                        captions
+                    })
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) {
+                    throw new Error(json.message || 'Falha ao agendar os cortes.');
+                }
+                this.feedbackType = 'ok';
+                this.feedbackMsg = json.message + (json.first_reel_at ? ` (1º horário de pico: ${json.first_reel_at})` : '');
+            } catch (e) {
+                this.feedbackType = 'err';
+                this.feedbackMsg = e.message || 'Erro ao agendar no Severino Cliper.';
+            } finally {
+                this.loadingSchedule = false;
             }
         }
     };

@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\LojaController;
 use App\Models\Item;
+use App\Services\Ai\InstagramReelCuratorService;
+use App\Services\Instagram\InstagramService;
 use App\Services\Marketing\TrafficAttributionService;
 use App\Services\Whatsapp\LiveClosingFiveFlowsService;
 use App\Services\Whatsapp\MetaWhatsappCloudService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -114,14 +117,107 @@ class GroupBroadcastGeneratorController extends Controller
             'brands'      => $brandCounts,
         ];
 
+        // Status do Instagram (Direct DM, Robô de Comentários e Fila do Severino Cliper)
+        $igService = app(InstagramService::class);
+        $igAccount = $igService->getActiveAccount();
+        $igHasDmPermission = $igAccount ? $igService->hasMessagingPermission() : false;
+
+        $igComments7d = Schema::hasTable('social_cut_comments')
+            ? [
+                'total'   => (int) DB::table('social_cut_comments')->where('platform', 'instagram')->where('created_at', '>=', now()->subDays(7))->count(),
+                'replied' => (int) DB::table('social_cut_comments')->where('platform', 'instagram')->where('reply_sent', 1)->where('created_at', '>=', now()->subDays(7))->count(),
+            ]
+            : ['total' => 0, 'replied' => 0];
+
+        $cliperQueue = Schema::hasTable('severino_cliper_posts')
+            ? [
+                'reels_queued'   => (int) DB::table('severino_cliper_posts')->where('channel', 'instagram_reels')->where('status', 'queued')->count(),
+                'stories_queued' => (int) DB::table('severino_cliper_posts')->where('channel', 'instagram_stories')->where('status', 'queued')->count(),
+            ]
+            : ['reels_queued' => 0, 'stories_queued' => 0];
+
+        $curatorLives = app(InstagramReelCuratorService::class)->getRecentLivesWithCuts(12);
+
         return view('admin.divulgacao.index', compact(
             'days',
             'stats',
             'latestLive',
             'openBagsCount',
             'upsellEnabled',
-            'generatorConfig'
+            'generatorConfig',
+            'igAccount',
+            'igHasDmPermission',
+            'igComments7d',
+            'cliperQueue',
+            'curatorLives'
         ));
+    }
+
+    /**
+     * Avalia os melhores cortes (Top 3) de uma live para Reels e Stories do Instagram.
+     */
+    public function evaluateInstagramTopCuts(Request $request, InstagramReelCuratorService $curator)
+    {
+        $this->ensureMatrizOnly();
+
+        $validated = $request->validate([
+            'live_id'   => ['nullable', 'integer'],
+            'top_limit' => ['nullable', 'integer', 'min:1', 'max:6'],
+            'use_ai'    => ['nullable', 'boolean'],
+        ]);
+
+        $result = $curator->evaluateTopCuts(
+            !empty($validated['live_id']) ? (int) $validated['live_id'] : null,
+            (int) ($validated['top_limit'] ?? 3),
+            array_key_exists('use_ai', $validated) ? (bool) $validated['use_ai'] : true
+        );
+
+        return response()->json([
+            'success' => true,
+            'data'    => $result,
+        ]);
+    }
+
+    /**
+     * Agenda os cortes escolhidos (Reels e Stories) na fila do Severino Cliper em horários de pico.
+     */
+    public function scheduleInstagramCurated(Request $request, InstagramReelCuratorService $curator)
+    {
+        $this->ensureMatrizOnly();
+
+        $validated = $request->validate([
+            'live_id'     => ['nullable', 'integer'],
+            'reel_ids'    => ['nullable', 'array'],
+            'reel_ids.*'  => ['integer'],
+            'story_ids'   => ['nullable', 'array'],
+            'story_ids.*' => ['integer'],
+            'captions'    => ['nullable', 'array'],
+        ]);
+
+        $res = $curator->scheduleCuratedInstagram(
+            $validated['reel_ids'] ?? [],
+            $validated['story_ids'] ?? [],
+            !empty($validated['live_id']) ? (int) $validated['live_id'] : null,
+            $validated['captions'] ?? []
+        );
+
+        return response()->json($res, !empty($res['success']) ? 200 : 422);
+    }
+
+    /**
+     * Executa o robô de comentários do Instagram sob demanda.
+     */
+    public function runInstagramCommentsBot(Request $request)
+    {
+        $this->ensureMatrizOnly();
+
+        try {
+            Artisan::call('app:check-instagram-reels-comments');
+            $output = trim(Artisan::output());
+            return back()->with('success', $output !== '' ? $output : 'Verificação de comentários do Instagram concluída!');
+        } catch (\Throwable $e) {
+            return back()->with('error', 'Erro ao verificar comentários do Instagram: ' . $e->getMessage());
+        }
     }
 
     /**

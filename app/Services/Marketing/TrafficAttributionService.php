@@ -22,6 +22,7 @@ class TrafficAttributionService
         'wa_sacolinha'   => 'Sacolinha 1-a-1 (Pré-PIX)',
         'wa_grupo_clube' => 'Grupo Clube Mania',
         'wa_grupo_geral' => 'Grupo Geral WhatsApp',
+        'ig_reels_dm'    => 'Instagram Reels → Direct (DM)',
         'ig_stories'     => 'Instagram Stories',
         'ig_bio'         => 'Instagram Bio',
         'ig_reels'       => 'Instagram Reels',
@@ -159,7 +160,7 @@ class TrafficAttributionService
         $since = now()->subDays($days);
         $channels = [];
 
-        foreach (['wa_sacolinha', 'wa_grupo_clube', 'wa_grupo_geral', 'ig_stories', 'ig_bio'] as $key) {
+        foreach (['wa_sacolinha', 'wa_grupo_clube', 'wa_grupo_geral', 'ig_reels_dm', 'ig_stories', 'ig_bio'] as $key) {
             $channels[$key] = [
                 'source'        => $key,
                 'label'         => self::channelLabel($key),

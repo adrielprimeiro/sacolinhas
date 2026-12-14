@@ -39,9 +39,11 @@ class InstagramService
             'instagram_basic',
             'instagram_content_publish',
             'instagram_manage_comments',
+            'instagram_manage_messages',
             'instagram_manage_insights',
             'pages_show_list',
             'pages_read_engagement',
+            'pages_messaging',
             'business_management',
         ];
 
@@ -50,6 +52,7 @@ class InstagramService
             'redirect_uri' => $this->redirectUri,
             'scope' => implode(',', $scopes),
             'response_type' => 'code',
+            'auth_type' => 'rerequest',
             'state' => $state ?: csrf_token(),
         ];
 
@@ -152,6 +155,7 @@ class InstagramService
                 'connected_at' => now()->toIso8601String(),
             ];
             $account->save();
+            \Illuminate\Support\Facades\Cache::forget('ig_messaging_permission_v1');
 
             Log::info("[InstagramService] Conta @{$igUsername} (ID: {$igId}) conectada com sucesso!");
 
@@ -520,6 +524,99 @@ class InstagramService
         } catch (\Throwable $e) {
             Log::error('[InstagramService@fetchRecentAccountMediaWithComments] Erro: ' . $e->getMessage());
             return ['success' => false, 'message' => $e->getMessage(), 'items' => []];
+        }
+    }
+
+    /**
+     * Verifica (com cache de 10 min) se o token atual do Instagram possui permissão para enviar Direct (Private Reply).
+     */
+    public function hasMessagingPermission(bool $fresh = false): bool
+    {
+        if ($fresh) {
+            \Illuminate\Support\Facades\Cache::forget('ig_messaging_permission_v1');
+        }
+
+        return (bool) \Illuminate\Support\Facades\Cache::remember('ig_messaging_permission_v1', now()->addMinutes(10), function () {
+            $account = $this->getActiveAccount();
+            if (!$account || empty($account->access_token)) {
+                return false;
+            }
+            $settings = is_array($account->settings) ? $account->settings : (json_decode((string) $account->settings, true) ?: []);
+            $tokenToCheck = $settings['user_token'] ?? $account->access_token;
+
+            try {
+                $res = Http::timeout(10)->get("https://graph.facebook.com/{$this->graphVersion}/me/permissions", [
+                    'access_token' => $tokenToCheck,
+                ]);
+                if (!$res->successful()) {
+                    return false;
+                }
+                $granted = collect($res->json('data') ?? [])
+                    ->filter(fn($p) => ($p['status'] ?? '') === 'granted')
+                    ->pluck('permission')
+                    ->all();
+
+                return in_array('instagram_manage_messages', $granted, true);
+            } catch (\Throwable $e) {
+                return false;
+            }
+        });
+    }
+
+    /**
+     * Envia uma mensagem privada no Direct (Instagram Private Reply) respondendo a um comentário de Reel/Post.
+     * Requer permissões `instagram_manage_messages` e `pages_messaging` no token conectado.
+     */
+    public function sendPrivateReplyToComment(string $commentId, string $messageText): array
+    {
+        $account = $this->getActiveAccount();
+        if (!$account || empty($account->access_token)) {
+            return ['success' => false, 'needs_reconnect' => true, 'message' => 'Conta do Instagram não conectada.'];
+        }
+
+        $settings = is_array($account->settings) ? $account->settings : (json_decode((string) $account->settings, true) ?: []);
+        $pageId = trim((string) ($settings['page_id'] ?? ''));
+        $endpointOwner = $pageId !== '' ? $pageId : (string) $account->channel_id;
+
+        if ($endpointOwner === '') {
+            return ['success' => false, 'needs_reconnect' => true, 'message' => 'Page ID / IG ID ausente na conta conectada.'];
+        }
+
+        try {
+            $res = Http::timeout(15)->post("https://graph.facebook.com/{$this->graphVersion}/{$endpointOwner}/messages", [
+                'recipient'    => ['comment_id' => $commentId],
+                'message'      => ['text' => $messageText],
+                'access_token' => $account->access_token,
+            ]);
+
+            if ($res->successful()) {
+                return [
+                    'success'      => true,
+                    'message_id'   => $res->json('message_id'),
+                    'recipient_id' => $res->json('recipient_id'),
+                ];
+            }
+
+            $errCode = (int) ($res->json('error.code') ?? 0);
+            $errMsg = (string) ($res->json('error.message') ?? $res->body());
+            $needsReconnect = in_array($errCode, [10, 190, 200], true)
+                || str_contains(strtolower($errMsg), 'permission')
+                || str_contains(strtolower($errMsg), 'instagram_manage_messages');
+
+            Log::warning("[InstagramService@sendPrivateReplyToComment] Falha no DM para comentário {$commentId} (code={$errCode}): {$errMsg}");
+
+            return [
+                'success'         => false,
+                'needs_reconnect' => $needsReconnect,
+                'error_code'      => $errCode,
+                'message'         => $errMsg,
+            ];
+        } catch (\Throwable $e) {
+            Log::error("[InstagramService@sendPrivateReplyToComment] Exceção: " . $e->getMessage());
+            return [
+                'success' => false,
+                'message' => $e->getMessage(),
+            ];
         }
     }
 
