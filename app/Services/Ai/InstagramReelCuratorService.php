@@ -299,7 +299,7 @@ class InstagramReelCuratorService
             })
             ->orderByDesc('id')
             ->limit(25)
-            ->get(['id', 'titulo', 'data', 'created_at']);
+            ->get(['id', 'data', 'created_at']);
 
         $result = [];
         foreach ($lives as $lv) {
@@ -307,7 +307,7 @@ class InstagramReelCuratorService
             if ($cnt > 0) {
                 $result[] = [
                     'id'       => (int) $lv->id,
-                    'titulo'   => (string) ($lv->titulo ?: "Live #{$lv->id}"),
+                    'titulo'   => "Live #{$lv->id}",
                     'date_fmt' => !empty($lv->data)
                         ? Carbon::parse($lv->data)->format('d/m')
                         : (!empty($lv->created_at) ? Carbon::parse($lv->created_at)->format('d/m') : ''),
