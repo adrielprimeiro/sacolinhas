@@ -157,7 +157,7 @@ class LiveChatOutboundService
                 $avatar = $m['author_avatar'] ?? null;
                 $isOwner = !empty($m['is_owner']);
 
-                if ($username === '' || $text === '' || $isOwner) {
+                if ($username === '' || $text === '') {
                     continue;
                 }
 
@@ -205,7 +205,7 @@ class LiveChatOutboundService
                 }
 
                 // Se a cliente digitou um telefone no chat do YouTube, cadastra e vincula automaticamente!
-                $phoneFound = $this->extractBrazilianPhone($text);
+                $phoneFound = !$isOwner ? $this->extractBrazilianPhone($text) : null;
                 if ($phoneFound !== null) {
                     try {
                         $chatController->autoRegisterClientFromLive($cleanUser, $phoneFound, 'youtube', $live->id);

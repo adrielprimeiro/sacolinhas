@@ -694,33 +694,21 @@ class YouTubeService
         }
 
         try {
-            $resp = Http::withToken($accessToken)
+            $items = [];
+            $respAll = Http::withToken($accessToken)
                 ->timeout(12)
                 ->get('https://www.googleapis.com/youtube/v3/liveBroadcasts', [
-                    'part'            => 'snippet,status',
-                    'broadcastStatus' => 'active',
-                    'mine'            => 'true',
+                    'part'          => 'snippet,status',
+                    'broadcastType' => 'all',
+                    'mine'          => 'true',
+                    'maxResults'    => 5,
                 ]);
-
-            $items = $resp->successful() ? ($resp->json('items') ?? []) : [];
-
-            // Fallback: se broadcastStatus=active vier vazio, busca lives recentes em status live/testing
-            if (empty($items)) {
-                $respAll = Http::withToken($accessToken)
-                    ->timeout(12)
-                    ->get('https://www.googleapis.com/youtube/v3/liveBroadcasts', [
-                        'part'          => 'snippet,status',
-                        'broadcastType' => 'all',
-                        'mine'          => 'true',
-                        'maxResults'    => 5,
-                    ]);
-                if ($respAll->successful()) {
-                    foreach (($respAll->json('items') ?? []) as $cand) {
-                        $life = strtolower((string) ($cand['status']['lifeCycleStatus'] ?? ''));
-                        if (in_array($life, ['live', 'liveStarting', 'testing', 'testStarting'], true) && !empty($cand['snippet']['liveChatId'])) {
-                            $items[] = $cand;
-                            break;
-                        }
+            if ($respAll->successful()) {
+                foreach (($respAll->json('items') ?? []) as $cand) {
+                    $life = strtolower((string) ($cand['status']['lifeCycleStatus'] ?? ''));
+                    if (in_array($life, ['live', 'livestarting', 'testing', 'teststarting'], true) && !empty($cand['snippet']['liveChatId'])) {
+                        $items[] = $cand;
+                        break;
                     }
                 }
             }
