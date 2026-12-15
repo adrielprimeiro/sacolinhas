@@ -8,7 +8,7 @@
 
 @include('admin.financeiro._subnav')
 
-<div x-data="{ ...conciliacaoApp({{ $extratoComSugestoes->map(fn($item) => ['id' => $item['transacao']->id, 'tipo' => $item['transacao']->tipo, 'descricao' => $item['transacao']->descricao, 'valor' => $item['transacao']->valor_bruto ?? $item['transacao']->valor, 'origem' => $item['transacao']->origem, 'data' => $item['transacao']->data->format('d/m/Y')])->toJson() }}), onlyComprovantes: false }">
+<div x-data="conciliacaoApp({{ $extratoComSugestoes->map(fn($item) => ['id' => $item['transacao']->id, 'tipo' => $item['transacao']->tipo, 'descricao' => $item['transacao']->descricao, 'valor' => $item['transacao']->valor_bruto ?? $item['transacao']->valor, 'origem' => $item['transacao']->origem, 'data' => $item['transacao']->data->format('d/m/Y')])->toJson() }})">
     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div>
             <h2 class="text-2xl font-black text-gray-800">Conciliação Financeira</h2>
@@ -1221,6 +1221,7 @@
     function conciliacaoApp(pendentes = []) {
         return {
             pendentes: pendentes,
+            onlyComprovantes: false,
             quickData: { id: '', descricao: '', valor: '', tipo: '', conta_id: 1 },
             transferMode: 'existente',
             transferData: { id_origem: '', tipo_origem: '', descricao_origem: '', valor: 0, id_destino: '', conta_contrapartida_id: '', origem_origem: '' },
