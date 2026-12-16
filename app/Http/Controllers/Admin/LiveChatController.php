@@ -2455,10 +2455,12 @@ class LiveChatController extends Controller
         $liveObj = Live::find($liveId);
         $usersVer = (int) Cache::get('live_chat_users_ver', 1);
 
-        // Polling oficial do YouTube Live Chat (throttled a cada 8s, sem precisar de aba aberta no navegador)
+        // Polling oficial do YouTube Live Chat (8s) e Instagram Direct (12s) sem precisar de aba aberta no navegador
         if ($liveObj && (int) $liveObj->ativo === 1 && is_null($liveObj->encerrada_em)) {
             try {
-                app(\App\Services\Live\LiveChatOutboundService::class)->pollYoutubeLiveChatIfDue($liveObj);
+                $outboundSvc = app(\App\Services\Live\LiveChatOutboundService::class);
+                $outboundSvc->pollYoutubeLiveChatIfDue($liveObj);
+                $outboundSvc->pollInstagramDirectIfDue($liveObj);
             } catch (\Throwable $ignore) {
             }
         }
@@ -2484,10 +2486,12 @@ class LiveChatController extends Controller
         $tiktokRow = $platformCounts->firstWhere('plataforma', 'tiktok');
         $youtubeRow = $platformCounts->firstWhere('plataforma', 'youtube');
         $whatsappRow = $platformCounts->firstWhere('plataforma', 'whatsapp');
+        $instaDmRow = $platformCounts->firstWhere('plataforma', 'instagram_dm');
         $totalInsta = (int) ($instaRow->total ?? 0);
         $totalTiktok = (int) ($tiktokRow->total ?? 0);
         $totalYoutube = (int) ($youtubeRow->total ?? 0);
         $totalWhatsapp = (int) ($whatsappRow->total ?? 0);
+        $totalInstaDm = (int) ($instaDmRow->total ?? 0);
         $totalMarked = (int) $platformCounts->sum('marked');
         $maxMsgId = (int) ($platformCounts->max('max_id') ?? 0);
 
@@ -3233,6 +3237,7 @@ class LiveChatController extends Controller
                 'total_tiktok' => $totalTiktok,
                 'total_youtube' => $totalYoutube,
                 'total_whatsapp' => $totalWhatsapp,
+                'total_instagram_dm' => $totalInstaDm,
                 'total_marked' => $totalMarked,
                 'total_registered' => $totalRegisteredRecent,
                 'total_online' => $onlineUnchanged ? null : count($onlineUsers),
@@ -4416,17 +4421,28 @@ class LiveChatController extends Controller
         }
 
         $platform = strtolower(trim((string) $request->query('platform', 'instagram')));
-        $liveId = (int) $request->query('live_id', 0);
+        $requestedLiveId = (int) $request->query('live_id', 0);
+
+        // Sempre prioriza a live ativa atual da Matriz (evita que um live_id antigo preso no localStorage do Chrome bloqueie a fila!)
+        $activeLiveId = (int) (Live::where('ativo', 1)
+            ->whereNull('encerrada_em')
+            ->where(function ($q) {
+                $q->whereNull('brecho_id')->orWhere('brecho_id', 1);
+            })
+            ->orderByDesc('id')
+            ->value('id') ?? 0);
+
+        $targetLiveId = $activeLiveId > 0 ? $activeLiveId : $requestedLiveId;
 
         $query = DB::table('live_chat_outbound_messages')
             ->where('platform', $platform)
             ->where('status', 'pending')
-            ->where('created_at', '>=', now()->subMinutes(10))
+            ->where('created_at', '>=', now()->subMinutes(15))
             ->orderBy('id', 'asc')
             ->limit(3);
 
-        if ($liveId > 0) {
-            $query->where('live_id', $liveId);
+        if ($targetLiveId > 0) {
+            $query->where('live_id', $targetLiveId);
         }
 
         $items = $query->get(['id', 'live_id', 'platform', 'message', 'reason', 'created_at']);

@@ -1548,8 +1548,8 @@
 
         outboundBusy = true;
         try {
-            const liveParam = selectedLiveId ? `&live_id=${encodeURIComponent(selectedLiveId)}` : '';
-            const res = await fetch(`${serverUrl}/api/live-chat/outbound-queue?platform=${encodeURIComponent(platform)}${liveParam}`);
+            // O servidor sempre resolve automaticamente a live ativa atual (evita live_id antigo preso no localStorage)
+            const res = await fetch(`${serverUrl}/api/live-chat/outbound-queue?platform=${encodeURIComponent(platform)}`);
             if (!res.ok) return;
             const json = await res.json();
             const items = (json && Array.isArray(json.items)) ? json.items : [];

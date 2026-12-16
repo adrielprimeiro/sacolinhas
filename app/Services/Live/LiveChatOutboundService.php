@@ -270,8 +270,13 @@ class LiveChatOutboundService
         }
 
         $pecaTxt = $codigoLive ? "peça #{$codigoLive}" : 'sua peça';
-        $msg = "🎉 @{$cleanUser}, {$pecaTxt} reservada! Mande um oi no WhatsApp " . self::WHATSAPP_DISPLAY
-            . " com seu @ (ou digite seu número c/ DDD aqui) p/ cadastrar sua sacolinha 💖";
+        if ($plat === 'instagram') {
+            $msg = "🎉 @{$cleanUser}, {$pecaTxt} reservada! Mande seu WhatsApp c/ DDD no nosso Direct, no Zap " . self::WHATSAPP_DISPLAY
+                . " ou aqui no chat p/ cadastrar sua sacolinha 💖";
+        } else {
+            $msg = "🎉 @{$cleanUser}, {$pecaTxt} reservada! Mande um oi no WhatsApp " . self::WHATSAPP_DISPLAY
+                . " com seu @ (ou digite seu número c/ DDD aqui) p/ cadastrar sua sacolinha 💖";
+        }
 
         return $this->dispatchMessage($liveId, $msg, [$plat], 'missing_phone', $normTarget);
     }
@@ -492,6 +497,131 @@ class LiveChatOutboundService
         } catch (\Throwable $e) {
             Log::warning('LiveChatOutboundService::mirrorInboundWhatsappToActiveLive erro: ' . $e->getMessage());
             return null;
+        }
+    }
+
+    /**
+     * Faz polling oficial do Direct do Instagram (@de_minha_mania) durante live ativa da Matriz (throttle 12s):
+     * - Espelha mensagens novas do Direct direto no feed da live (`plataforma = 'instagram_dm'`);
+     * - Se a cliente mandou o número de WhatsApp pelo Direct, já cadastra e vincula automaticamente ao @ dela
+     *   (sem ela precisar digitar o @!) e confirma no Direct!
+     */
+    public function pollInstagramDirectIfDue(Live $live): array
+    {
+        if (!empty($live->brecho_id) && (int) $live->brecho_id > 1) {
+            return ['polled' => false, 'reason' => 'partner'];
+        }
+
+        if ((int) $live->ativo !== 1 || !is_null($live->encerrada_em)) {
+            return ['polled' => false, 'reason' => 'inactive'];
+        }
+
+        if (Cache::get('live_capture_paused', false) || Cache::get('ig_dm_auth_backoff_v1', false)) {
+            return ['polled' => false, 'reason' => 'paused_or_needs_reconnect'];
+        }
+
+        $throttleKey = "ig_dm_poll_throttle:{$live->id}";
+        if (!Cache::add($throttleKey, 1, now()->addSeconds(12))) {
+            return ['polled' => false, 'reason' => 'throttled'];
+        }
+
+        try {
+            $igService = app(\App\Services\Instagram\InstagramService::class);
+            $res = $igService->fetchRecentDirectMessages(10);
+
+            if (empty($res['success'])) {
+                if (!empty($res['needs_reconnect'])) {
+                    // Evita bater na API da Meta com token expirado/sem permissão por 5 min (limpo automaticamente ao reconectar)
+                    Cache::put('ig_dm_auth_backoff_v1', true, now()->addMinutes(5));
+                }
+                return ['polled' => false, 'reason' => 'api_error', 'needs_reconnect' => !empty($res['needs_reconnect'])];
+            }
+
+            $cutoff = $live->created_at
+                ? \Carbon\Carbon::parse($live->created_at)->subMinutes(10)
+                : now()->subHours(2);
+
+            $inserted = 0;
+            $autoRegistered = 0;
+            $chatController = app(LiveChatController::class);
+
+            // Processa da mais antiga para a mais nova
+            $msgs = array_reverse($res['messages'] ?? []);
+
+            foreach ($msgs as $m) {
+                $msgId = (string) ($m['id'] ?? '');
+                $username = trim(ltrim((string) ($m['username'] ?? ''), '@'));
+                $text = trim((string) ($m['message'] ?? ''));
+                $fromId = (string) ($m['from_id'] ?? '');
+                if ($msgId === '' || $username === '' || $text === '') {
+                    continue;
+                }
+
+                $createdAt = !empty($m['created_time'])
+                    ? \Carbon\Carbon::parse($m['created_time'])->tz('America/Sao_Paulo')
+                    : now();
+
+                if ($createdAt->lt($cutoff)) {
+                    continue;
+                }
+
+                if (!Cache::add("ig_dm_seen:{$msgId}", 1, now()->addHours(12))) {
+                    continue;
+                }
+
+                $dupExists = DB::table('live_messages')
+                    ->where('live_id', $live->id)
+                    ->where('plataforma', 'instagram_dm')
+                    ->where('username', $username)
+                    ->where('message', $text)
+                    ->where('created_at', '>=', now()->subMinutes(2))
+                    ->exists();
+
+                if ($dupExists) {
+                    continue;
+                }
+
+                LiveMessage::create([
+                    'live_id'      => $live->id,
+                    'plataforma'   => 'instagram_dm',
+                    'host_account' => 'ig_direct',
+                    'username'     => $username,
+                    'message'      => $text,
+                    'avatar_url'   => null,
+                    'is_marked'    => false,
+                    'captured_at'  => $createdAt,
+                ]);
+                $inserted++;
+
+                // Se mandou o WhatsApp pelo Direct, cadastra e vincula automaticamente ao @username exato da API!
+                $phoneFound = $this->extractBrazilianPhone($text);
+                if ($phoneFound !== null) {
+                    try {
+                        $chatController->autoRegisterClientFromLive($username, $phoneFound, 'instagram', $live->id);
+                        $autoRegistered++;
+
+                        // Confirmação automática no Direct (máx 1x por pessoa/live)
+                        if ($fromId !== '' && Cache::add("ig_dm_phone_ack:{$live->id}:{$fromId}", 1, now()->addHours(6))) {
+                            $fmtPhone = $this->formatBrazilPhoneDisplay($phoneFound);
+                            $igService->sendDirectMessageToUser(
+                                $fromId,
+                                "✅ Oi @{$username}! Recebemos seu WhatsApp ({$fmtPhone}) e já vinculamos ao seu cadastro da live para garantir sua sacolinha! 💖🛍️"
+                            );
+                        }
+                    } catch (\Throwable $e) {
+                        Log::warning("LiveChatOutboundService autoRegister IG Direct @{$username} erro: " . $e->getMessage());
+                    }
+                }
+            }
+
+            return [
+                'polled'          => true,
+                'inserted'        => $inserted,
+                'auto_registered' => $autoRegistered,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('LiveChatOutboundService::pollInstagramDirectIfDue erro: ' . $e->getMessage());
+            return ['polled' => false, 'reason' => 'exception'];
         }
     }
 

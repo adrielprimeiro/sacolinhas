@@ -521,6 +521,14 @@
                     <i class="fab fa-whatsapp text-emerald-400 text-sm"></i>
                     <span class="font-bold text-xs text-emerald-200">Zap: <strong id="count-filter-whatsapp">0</strong></span>
                 </button>
+
+                <!-- Instagram Direct Ao Vivo Monitor (clique para filtrar só DM) -->
+                <button type="button" id="filter-btn-instagram_dm" onclick="setFeedFilter(currentFilter === 'instagram_dm' ? 'all' : 'instagram_dm')"
+                        class="flex items-center bg-fuchsia-950/90 hover:bg-fuchsia-900 p-1.5 px-2.5 rounded-xl border border-fuchsia-600/70 gap-1.5 shadow-sm cursor-pointer transition"
+                        title="Mensagens recebidas no Direct do Instagram durante a live — clique para filtrar">
+                    <i class="fas fa-paper-plane text-fuchsia-400 text-xs"></i>
+                    <span class="font-bold text-xs text-fuchsia-200">DM: <strong id="count-filter-instagram_dm">0</strong></span>
+                </button>
             </div>
         </div>
     </div>
@@ -6255,6 +6263,7 @@
         const tiktok = stats ? stats.total_tiktok : allLiveMessages.filter(m => m.plataforma === 'tiktok').length;
         const youtube = stats ? (stats.total_youtube ?? 0) : allLiveMessages.filter(m => m.plataforma === 'youtube').length;
         const whatsapp = stats ? (stats.total_whatsapp ?? 0) : allLiveMessages.filter(m => m.plataforma === 'whatsapp').length;
+        const instaDm = stats ? (stats.total_instagram_dm ?? 0) : allLiveMessages.filter(m => m.plataforma === 'instagram_dm').length;
         const marked = stats ? stats.total_marked : allLiveMessages.filter(m => !!m.is_marked).length;
         const reg = (stats && stats.total_registered !== null && stats.total_registered !== undefined)
             ? stats.total_registered
@@ -6277,6 +6286,9 @@
 
         const countWhatsapp = document.getElementById("count-filter-whatsapp");
         if (countWhatsapp) countWhatsapp.textContent = whatsapp;
+
+        const countInstaDm = document.getElementById("count-filter-instagram_dm");
+        if (countInstaDm) countInstaDm.textContent = instaDm;
         
         const countMarked = document.getElementById("count-filter-marked");
         if (countMarked) countMarked.textContent = marked;
@@ -6376,6 +6388,7 @@
         const isTikTok = msg.plataforma === 'tiktok';
         const isYouTube = msg.plataforma === 'youtube';
         const isWhatsApp = msg.plataforma === 'whatsapp';
+        const isInstaDm = msg.plataforma === 'instagram_dm';
         let platformIcon = '<i class="fab fa-instagram" style="color: #ffffff;"></i>';
         let platformBadgeBg = 'linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%)';
         if (isTikTok) {
@@ -6387,6 +6400,9 @@
         } else if (isWhatsApp) {
             platformIcon = '<i class="fab fa-whatsapp" style="color: #ffffff;"></i>';
             platformBadgeBg = '#16a34a';
+        } else if (isInstaDm) {
+            platformIcon = '<i class="fas fa-paper-plane" style="color: #ffffff;"></i>';
+            platformBadgeBg = 'linear-gradient(135deg, #a21caf 0%, #db2777 100%)';
         }
 
         const cleanUser = msg.username || 'usuario';
@@ -6463,10 +6479,12 @@
         const rawClientName = msg.user_name || msg.user_apelido || '';
         const waPhoneBadge = (isWhatsApp && msg.host_account)
             ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold" style="background-color:#dcfce7;color:#14532d;border:1px solid #86efac;"><i class="fab fa-whatsapp mr-0.5"></i>${escapeHtml(msg.host_account)}</span>`
-            : '';
+            : (isInstaDm
+                ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold" style="background-color:#fae8ff;color:#701a75;border:1px solid #e879f9;"><i class="fas fa-paper-plane mr-0.5"></i>IG Direct</span>`
+                : '');
 
         return `
-            <div id="chat-msg-${msg.id}" data-msg-id="${msg.id}" class="chat-card ${isMarked ? 'marked' : ''} ${cardSelectionClass} rounded-2xl flex items-start gap-3 sm:gap-4 relative group transition-all duration-100 hover:shadow-lg" style="padding: ${fontSizes.padding};${isWhatsApp ? ' border-left: 4px solid #16a34a !important;' : ''}" title="${isLinkedMsg ? 'Produto: ' + escapeHtml(msg.linked_product_name || 'Peça vinculada') : ''}">
+            <div id="chat-msg-${msg.id}" data-msg-id="${msg.id}" class="chat-card ${isMarked ? 'marked' : ''} ${cardSelectionClass} rounded-2xl flex items-start gap-3 sm:gap-4 relative group transition-all duration-100 hover:shadow-lg" style="padding: ${fontSizes.padding};${isWhatsApp ? ' border-left: 4px solid #16a34a !important;' : (isInstaDm ? ' border-left: 4px solid #c026d3 !important;' : '')}" title="${isLinkedMsg ? 'Produto: ' + escapeHtml(msg.linked_product_name || 'Peça vinculada') : ''}">
                 <!-- Avatar com Badge de Plataforma -->
                 <div class="relative flex-shrink-0">
                     ${avatarHtml}
@@ -6545,6 +6563,8 @@
             list = list.filter(m => m.plataforma === 'youtube');
         } else if (currentFilter === 'whatsapp') {
             list = list.filter(m => m.plataforma === 'whatsapp');
+        } else if (currentFilter === 'instagram_dm') {
+            list = list.filter(m => m.plataforma === 'instagram_dm');
         } else if (currentFilter === 'marked') {
             list = list.filter(m => !!m.is_marked);
         } else if (currentFilter === 'registered') {

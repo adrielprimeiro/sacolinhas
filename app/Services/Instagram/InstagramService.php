@@ -156,6 +156,7 @@ class InstagramService
             ];
             $account->save();
             \Illuminate\Support\Facades\Cache::forget('ig_messaging_permission_v1');
+            \Illuminate\Support\Facades\Cache::forget('ig_dm_auth_backoff_v1');
 
             Log::info("[InstagramService] Conta @{$igUsername} (ID: {$igId}) conectada com sucesso!");
 
@@ -617,6 +618,136 @@ class InstagramService
                 'success' => false,
                 'message' => $e->getMessage(),
             ];
+        }
+    }
+
+    /**
+     * Lista mensagens recentes recebidas no Direct do Instagram (via Meta Conversations API).
+     * Requer permissões `instagram_manage_messages` e `pages_messaging` no token conectado.
+     */
+    public function fetchRecentDirectMessages(int $limitConversations = 10): array
+    {
+        $account = $this->getActiveAccount();
+        if (!$account || empty($account->access_token)) {
+            return ['success' => false, 'needs_reconnect' => true, 'messages' => [], 'message' => 'Instagram desconectado.'];
+        }
+
+        $settings = is_array($account->settings) ? $account->settings : (json_decode((string) $account->settings, true) ?: []);
+        $pageId = trim((string) ($settings['page_id'] ?? ''));
+        $ownIgId = (string) ($account->channel_id ?? '');
+        $ownUsername = strtolower(ltrim((string) ($settings['username'] ?? ($account->channel_name ?? 'de_minha_mania')), '@'));
+
+        if ($pageId === '') {
+            return ['success' => false, 'needs_reconnect' => true, 'messages' => [], 'message' => 'Page ID ausente.'];
+        }
+
+        try {
+            $res = Http::timeout(12)->get("https://graph.facebook.com/{$this->graphVersion}/{$pageId}/conversations", [
+                'platform'     => 'instagram',
+                'fields'       => 'id,updated_time,participants,messages.limit(5){id,message,from,created_time}',
+                'limit'        => $limitConversations,
+                'access_token' => $account->access_token,
+            ]);
+
+            if (!$res->successful()) {
+                $errCode = (int) ($res->json('error.code') ?? 0);
+                $errMsg = (string) ($res->json('error.message') ?? $res->body());
+                $needsReconnect = in_array($errCode, [10, 190, 200], true)
+                    || str_contains(strtolower($errMsg), 'permission')
+                    || str_contains(strtolower($errMsg), 'session has been invalidated');
+
+                return [
+                    'success'         => false,
+                    'needs_reconnect' => $needsReconnect,
+                    'error_code'      => $errCode,
+                    'messages'        => [],
+                    'message'         => $errMsg,
+                ];
+            }
+
+            $out = [];
+            foreach (($res->json('data') ?? []) as $conv) {
+                $convId = (string) ($conv['id'] ?? '');
+                $participantsById = [];
+                foreach (($conv['participants']['data'] ?? []) as $p) {
+                    if (!empty($p['id'])) {
+                        $participantsById[(string) $p['id']] = [
+                            'username' => trim((string) ($p['username'] ?? '')),
+                            'name'     => trim((string) ($p['name'] ?? '')),
+                        ];
+                    }
+                }
+
+                foreach (($conv['messages']['data'] ?? []) as $m) {
+                    $msgId = (string) ($m['id'] ?? '');
+                    $text = trim((string) ($m['message'] ?? ''));
+                    $fromId = (string) ($m['from']['id'] ?? '');
+                    $fromUsername = trim((string) ($m['from']['username'] ?? ($participantsById[$fromId]['username'] ?? '')));
+                    $fromName = trim((string) ($m['from']['name'] ?? ($participantsById[$fromId]['name'] ?? '')));
+
+                    if ($msgId === '' || $text === '') {
+                        continue;
+                    }
+
+                    // Ignora mensagens enviadas pela própria loja (@de_minha_mania)
+                    if (($ownIgId !== '' && $fromId === $ownIgId) || ($fromUsername !== '' && strtolower(ltrim($fromUsername, '@')) === $ownUsername)) {
+                        continue;
+                    }
+
+                    $out[] = [
+                        'id'              => $msgId,
+                        'conversation_id' => $convId,
+                        'from_id'         => $fromId,
+                        'username'        => ltrim($fromUsername !== '' ? $fromUsername : ($fromName ?: ('ig_' . substr($fromId, -6))), '@'),
+                        'name'            => $fromName,
+                        'message'         => $text,
+                        'created_time'    => $m['created_time'] ?? null,
+                    ];
+                }
+            }
+
+            return [
+                'success'  => true,
+                'messages' => $out,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('[InstagramService@fetchRecentDirectMessages] Erro: ' . $e->getMessage());
+            return ['success' => false, 'messages' => [], 'message' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Envia resposta no Direct do Instagram para uma cliente que acabou de enviar mensagem (janela 24h).
+     */
+    public function sendDirectMessageToUser(string $recipientIgsid, string $messageText): array
+    {
+        $account = $this->getActiveAccount();
+        if (!$account || empty($account->access_token)) {
+            return ['success' => false, 'message' => 'Instagram desconectado.'];
+        }
+
+        $settings = is_array($account->settings) ? $account->settings : (json_decode((string) $account->settings, true) ?: []);
+        $pageId = trim((string) ($settings['page_id'] ?? ''));
+        $endpointOwner = $pageId !== '' ? $pageId : (string) $account->channel_id;
+
+        if ($endpointOwner === '' || trim($recipientIgsid) === '') {
+            return ['success' => false, 'message' => 'Destinatário ou Page ID inválido.'];
+        }
+
+        try {
+            $res = Http::timeout(12)->post("https://graph.facebook.com/{$this->graphVersion}/{$endpointOwner}/messages", [
+                'recipient'    => ['id' => $recipientIgsid],
+                'message'      => ['text' => mb_substr(trim($messageText), 0, 950)],
+                'access_token' => $account->access_token,
+            ]);
+
+            if ($res->successful()) {
+                return ['success' => true, 'message_id' => $res->json('message_id')];
+            }
+
+            return ['success' => false, 'message' => (string) ($res->json('error.message') ?? $res->body())];
+        } catch (\Throwable $e) {
+            return ['success' => false, 'message' => $e->getMessage()];
         }
     }
 
