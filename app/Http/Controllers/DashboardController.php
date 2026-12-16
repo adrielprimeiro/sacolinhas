@@ -109,84 +109,74 @@ class DashboardController extends Controller
                 'valor_total'   => (float) ((clone $sacolasQuery)->selectRaw('COALESCE(SUM(quantity * price), 0) as total')->value('total') ?? 0),
             ];
 
-            // 4. Movimentação do Mês Atual (Entradas por Avaliação e Saídas por Pedidos)
+            // 4. Movimentação do Mês Atual (Entradas reais no estoque e Saídas reais via items_pedido)
             $inicioMes = Carbon::now()->startOfMonth()->toDateTimeString();
             $fimMes    = Carbon::now()->endOfMonth()->toDateTimeString();
 
             $entradasMesAvaliacao = 0;
             $entradasMesProprias = 0;
             $entradasMesParcerias = 0;
+            $vendasMesParcerias = 0;
+            $saidasMesPedidos = 0;
+            $saidasMesProprios = 0;
 
             if (!$isParceiro) {
-                // Entradas de Avaliações Próprias da Mania
-                $entradasMesProprias = (int) DB::table('avaliacao_items')
-                    ->join('avaliacoes', 'avaliacoes.id', '=', 'avaliacao_items.avaliacao_id')
-                    ->whereBetween('avaliacao_items.created_at', [$inicioMes, $fimMes])
-                    ->where('avaliacoes.tipo_compra', '!=', 'parceria')
-                    ->count();
-
-                // Entradas em Parceria / Consignação
-                $entradasMesParcerias = (int) DB::table('avaliacao_items')
-                    ->join('avaliacoes', 'avaliacoes.id', '=', 'avaliacao_items.avaliacao_id')
-                    ->whereBetween('avaliacao_items.created_at', [$inicioMes, $fimMes])
-                    ->where('avaliacoes.tipo_compra', '=', 'parceria')
-                    ->count();
-
-                $entradasMesAvaliacao = $entradasMesProprias + $entradasMesParcerias;
-            }
-
-            if ($entradasMesAvaliacao === 0) {
-                $itensMesQuery = Item::whereBetween('created_at', [$inicioMes, $fimMes]);
-                if ($brechoId) {
-                    $itensMesQuery->where('brecho_id', $brechoId);
-                } else {
-                    $itensMesQuery->where(function($q) {
+                // Entradas reais no estoque da Matriz no mês (avaliações finalizadas + cadastros diretos; exclui rascunhos/canceladas)
+                $entradasMatriz = DB::table('items')
+                    ->whereBetween('created_at', [$inicioMes, $fimMes])
+                    ->where(function ($q) {
                         $q->where('brecho_id', 1)->orWhereNull('brecho_id');
-                    });
-                }
-                $entradasMesProprias = (int) $itensMesQuery->count();
+                    })
+                    ->selectRaw("
+                        SUM(CASE WHEN parceiro_id IS NULL AND origem_parceiro IS NULL THEN 1 ELSE 0 END) as proprias,
+                        SUM(CASE WHEN parceiro_id IS NOT NULL OR origem_parceiro IS NOT NULL THEN 1 ELSE 0 END) as parcerias
+                    ")
+                    ->first();
+
+                $entradasMesProprias  = (int) ($entradasMatriz->proprias ?? 0);
+                $entradasMesParcerias = (int) ($entradasMatriz->parcerias ?? 0);
+                $entradasMesAvaliacao = $entradasMesProprias + $entradasMesParcerias;
+
+                // Saídas reais a partir de items_pedido de pedidos válidos (não cancelados/rascunhos) da Matriz no mês
+                $saidasMatriz = DB::table('items_pedido as ip')
+                    ->join('pedidos as p', 'p.id', '=', 'ip.pedido_id')
+                    ->leftJoin('items as i', 'i.id', '=', 'ip.item_id')
+                    ->whereNotIn('p.status_pedido', ['cancelado', 'rascunho'])
+                    ->whereBetween('p.created_at', [$inicioMes, $fimMes])
+                    ->where(function ($q) {
+                        $q->where('p.brecho_id', 1)->orWhereNull('p.brecho_id');
+                    })
+                    ->selectRaw("
+                        COUNT(*) as total,
+                        SUM(CASE WHEN i.parceiro_id IS NULL AND i.origem_parceiro IS NULL THEN 1 ELSE 0 END) as proprios,
+                        SUM(CASE WHEN i.parceiro_id IS NOT NULL OR i.origem_parceiro IS NOT NULL THEN 1 ELSE 0 END) as parcerias
+                    ")
+                    ->first();
+
+                $saidasMesPedidos   = (int) ($saidasMatriz->total ?? 0);
+                $saidasMesProprios  = (int) ($saidasMatriz->proprios ?? 0);
+                $vendasMesParcerias = (int) ($saidasMatriz->parcerias ?? 0);
+            } else {
+                // Brechó parceiro mantém cálculo isolado pelo seu brecho_id
+                $entradasMesProprias = (int) Item::whereBetween('created_at', [$inicioMes, $fimMes])
+                    ->where('brecho_id', $brechoId)
+                    ->count();
                 $entradasMesAvaliacao = $entradasMesProprias;
+
+                $itensVendidosMes = (int) Item::where('status', 'vendido')
+                    ->whereBetween('updated_at', [$inicioMes, $fimMes])
+                    ->where('brecho_id', $brechoId)
+                    ->count();
+
+                $sacolasVendidasMes = (int) DB::table('sacolinhas')
+                    ->whereIn('status', ['pedido', 'vendido', 'fechado'])
+                    ->whereBetween('updated_at', [$inicioMes, $fimMes])
+                    ->where('brecho_id', $brechoId)
+                    ->sum('quantity');
+
+                $saidasMesPedidos  = max($itensVendidosMes, $sacolasVendidasMes);
+                $saidasMesProprios = $saidasMesPedidos;
             }
-
-            // Vendas totais do mês
-            $itensVendidosMesQuery = Item::where('status', 'vendido')
-                ->whereBetween('updated_at', [$inicioMes, $fimMes]);
-            if ($brechoId) {
-                $itensVendidosMesQuery->where('brecho_id', $brechoId);
-            } else {
-                $itensVendidosMesQuery->where(function($q) {
-                    $q->where('brecho_id', 1)->orWhereNull('brecho_id');
-                });
-            }
-            $itensVendidosMes = (int) $itensVendidosMesQuery->count();
-
-            // Vendas de Parceiros vs Próprios da Mania
-            $vendasMesParcerias = (int) Item::where('status', 'vendido')
-                ->whereBetween('updated_at', [$inicioMes, $fimMes])
-                ->where(function($q) {
-                    $q->whereNotNull('parceiro_id')->orWhereNotNull('origem_parceiro');
-                })
-                ->count();
-
-            $itensVendidosMesProprios = max(0, $itensVendidosMes - $vendasMesParcerias);
-
-            $sacolasVendidasQuery = DB::table('sacolinhas')
-                ->whereIn('status', ['pedido', 'vendido', 'fechado'])
-                ->whereBetween('updated_at', [$inicioMes, $fimMes]);
-
-            if ($brechoId) {
-                $sacolasVendidasQuery->where('brecho_id', $brechoId);
-            } else {
-                $sacolasVendidasQuery->where(function($q) {
-                    $q->where('brecho_id', 1)->orWhereNull('brecho_id');
-                });
-            }
-
-            $sacolasVendidasMes = (int) $sacolasVendidasQuery->sum('quantity');
-
-            // Total de saídas e saídas do estoque próprio
-            $saidasMesPedidos = max($itensVendidosMes, $sacolasVendidasMes);
-            $saidasMesProprios = max(0, $saidasMesPedidos - $vendasMesParcerias);
 
             // Diferença foca no Estoque Próprio da Mania (Entradas Próprias - Saídas Próprias)
             $diferencaMes = $entradasMesProprias - $saidasMesProprios;
