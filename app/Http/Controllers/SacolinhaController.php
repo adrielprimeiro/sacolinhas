@@ -1149,6 +1149,11 @@ class SacolinhaController extends Controller
                 'manual_height' => 'nullable|numeric|min:0.1',
                 'manual_width' => 'nullable|numeric|min:0.1',
                 'manual_length' => 'nullable|numeric|min:0.1',
+                'volumes' => 'nullable|array|min:1|max:20',
+                'volumes.*.weight' => 'required_with:volumes|numeric|min:0.001',
+                'volumes.*.height' => 'required_with:volumes|numeric|min:0.1',
+                'volumes.*.width' => 'required_with:volumes|numeric|min:0.1',
+                'volumes.*.length' => 'required_with:volumes|numeric|min:0.1',
             ]);
 
             // Calcula dimensões e peso com a nova lógica
@@ -1168,6 +1173,24 @@ class SacolinhaController extends Controller
             }
             if ($request->filled('manual_length')) {
                 $packageData['length'] = (float) $request->input('manual_length');
+            }
+
+            // Multiplos volumes informados manualmente (ex.: envio em 2+ caixas)
+            if (is_array($request->input('volumes')) && count($request->input('volumes')) > 0) {
+                $volumes = array_map(fn ($v) => [
+                    'weight' => round((float) $v['weight'], 3),
+                    'height' => round((float) $v['height'], 1),
+                    'width'  => round((float) $v['width'], 1),
+                    'length' => round((float) $v['length'], 1),
+                ], array_values($request->input('volumes')));
+
+                if (count($volumes) === 1) {
+                    unset($packageData['volumes']);
+                    $packageData = array_merge($packageData, $volumes[0]);
+                } else {
+                    $packageData['volumes'] = $volumes;
+                    $packageData['weight'] = round(array_sum(array_column($volumes, 'weight')), 3);
+                }
             }
 
             Log::info("Simulacao de Frete: CEP={$request->cep}, Itens=" . implode(',', $request->itens) . ", PackageData=" . json_encode($packageData));

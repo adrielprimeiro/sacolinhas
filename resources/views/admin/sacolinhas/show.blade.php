@@ -374,7 +374,7 @@
         <div class="flex items-center justify-center min-h-screen p-4">
             <div class="fixed inset-0 bg-black bg-opacity-50 transition-opacity" @click="modalFrete = false"></div>
 
-            <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6">
+            <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-lg p-6">
                 <div class="flex justify-between items-center mb-4">
                     <h3 class="text-lg font-bold text-gray-800">Simular Frete</h3>
                     <button @click="modalFrete = false" class="text-gray-500 hover:text-gray-700">
@@ -392,30 +392,52 @@
                         </button>
                     </div>
                     
-                    <!-- Dimensões Manuais do Pacote -->
+                    <!-- Volumes do Envio (1 ou mais caixas) -->
                     <div class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2 mb-3">
-                        <p class="text-xs font-bold text-gray-600 uppercase tracking-wider mb-1">Dimensões do Envio (Override)</p>
-                        <div class="grid grid-cols-2 gap-2">
-                            <div>
-                                <label class="block text-[10px] font-bold text-gray-500 uppercase">Peso (kg)</label>
-                                <input type="number" step="0.001" x-model="manualWeight" placeholder="Ex: 0.350"
-                                       class="w-full text-xs border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
-                            </div>
-                            <div>
-                                <label class="block text-[10px] font-bold text-gray-500 uppercase">Comprimento (cm)</label>
-                                <input type="number" step="0.1" x-model="manualLength" placeholder="Ex: 16"
-                                       class="w-full text-xs border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
-                            </div>
-                            <div>
-                                <label class="block text-[10px] font-bold text-gray-500 uppercase">Largura (cm)</label>
-                                <input type="number" step="0.1" x-model="manualWidth" placeholder="Ex: 11"
-                                       class="w-full text-xs border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
-                            </div>
-                            <div>
-                                <label class="block text-[10px] font-bold text-gray-500 uppercase">Altura (cm)</label>
-                                <input type="number" step="0.1" x-model="manualHeight" placeholder="Ex: 5"
-                                       class="w-full text-xs border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
-                            </div>
+                        <div class="flex justify-between items-center mb-1">
+                            <p class="text-xs font-bold text-gray-600 uppercase tracking-wider">
+                                Volumes do Envio (<span x-text="volumes.length"></span>)
+                            </p>
+                            <button type="button" @click="addVolume()"
+                                    class="text-blue-700 hover:text-blue-800 text-xs font-bold flex items-center gap-1">
+                                <i class="fas fa-plus text-[10px]"></i> Adicionar Volume
+                            </button>
+                        </div>
+                        <p class="text-[10px] text-gray-500">Deixe em branco para estimar pelo histórico. Para mais de uma caixa, preencha peso e medidas de cada volume.</p>
+                        <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+                            <template x-for="(vol, idx) in volumes" :key="idx">
+                                <div class="bg-white p-2 rounded-lg border border-gray-200 relative">
+                                    <div class="flex justify-between items-center mb-1">
+                                        <p class="text-[10px] font-bold text-gray-700 uppercase" x-text="'Volume ' + (idx + 1)"></p>
+                                        <button type="button" @click="removeVolume(idx)" x-show="volumes.length > 1"
+                                                class="text-red-600 hover:text-red-700 text-xs" title="Remover volume">
+                                            <i class="fas fa-trash-alt"></i>
+                                        </button>
+                                    </div>
+                                    <div class="grid grid-cols-4 gap-2">
+                                        <div>
+                                            <label class="block text-[10px] font-bold text-gray-500 uppercase">Peso (kg)</label>
+                                            <input type="number" step="0.001" x-model="vol.weight" placeholder="0.350"
+                                                   class="w-full text-xs text-gray-800 bg-white border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
+                                        </div>
+                                        <div>
+                                            <label class="block text-[10px] font-bold text-gray-500 uppercase">Compr.</label>
+                                            <input type="number" step="0.1" x-model="vol.length" placeholder="cm"
+                                                   class="w-full text-xs text-gray-800 bg-white border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
+                                        </div>
+                                        <div>
+                                            <label class="block text-[10px] font-bold text-gray-500 uppercase">Largura</label>
+                                            <input type="number" step="0.1" x-model="vol.width" placeholder="cm"
+                                                   class="w-full text-xs text-gray-800 bg-white border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
+                                        </div>
+                                        <div>
+                                            <label class="block text-[10px] font-bold text-gray-500 uppercase">Altura</label>
+                                            <input type="number" step="0.1" x-model="vol.height" placeholder="cm"
+                                                   class="w-full text-xs text-gray-800 bg-white border-gray-300 rounded-lg p-1.5 focus:ring-blue-400 focus:border-blue-400">
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
                         </div>
                     </div>
                     
@@ -636,10 +658,7 @@ function sacolinhaAdmin() {
         autorizadoPor: '{{ auth()->user()->name ?? '' }}',
         observacoesAutorizacao: '',
         savingAutorizacao: false,
-        manualWeight: '',
-        manualLength: '',
-        manualWidth: '',
-        manualHeight: '',
+        volumes: [{ weight: '', length: '', width: '', height: '' }],
         modalRemocao: false,
         modalEditPrice: false,
         savingPrice: false,
@@ -907,6 +926,14 @@ function sacolinhaAdmin() {
             }
         },
 
+        addVolume() {
+            this.volumes.push({ weight: '', length: '', width: '', height: '' });
+        },
+
+        removeVolume(idx) {
+            if (this.volumes.length > 1) this.volumes.splice(idx, 1);
+        },
+
         openModalFrete() {
             this.modalFrete = true;
             this.freteResults = null;
@@ -919,6 +946,24 @@ function sacolinhaAdmin() {
                 this.cepError = 'CEP inválido';
                 return;
             }
+            // Volumes: vazio (1 volume em branco) = estimativa automatica pelo historico
+            const isBlank = v => [v.weight, v.length, v.width, v.height].every(x => x === '' || x === null || x === undefined);
+            const isFull = v => [v.weight, v.length, v.width, v.height].every(x => x !== '' && x !== null && x !== undefined && parseFloat(String(x).replace(',', '.')) > 0);
+            let volumesPayload = null;
+            if (!(this.volumes.length === 1 && isBlank(this.volumes[0]))) {
+                const incompleto = this.volumes.findIndex(v => !isFull(v));
+                if (incompleto !== -1) {
+                    this.cepError = 'Preencha peso e as 3 medidas do Volume ' + (incompleto + 1) + ' (ou remova-o).';
+                    return;
+                }
+                volumesPayload = this.volumes.map(v => ({
+                    weight: parseFloat(String(v.weight).replace(',', '.')),
+                    length: parseFloat(String(v.length).replace(',', '.')),
+                    width: parseFloat(String(v.width).replace(',', '.')),
+                    height: parseFloat(String(v.height).replace(',', '.')),
+                }));
+            }
+
             this.loadingFrete = true;
             this.freteResults = null;
             this.cepError = '';
@@ -934,20 +979,20 @@ function sacolinhaAdmin() {
                     body: JSON.stringify({ 
                         cep: cep, 
                         itens: this.selectedItemIds,
-                        manual_weight: this.manualWeight,
-                        manual_length: this.manualLength,
-                        manual_width: this.manualWidth,
-                        manual_height: this.manualHeight
+                        volumes: volumesPayload
                     })
                 });
                 const data = await response.json();
                 if (data.success) {
                     this.freteResults = data.options;
-                    if (data.package && (!this.manualWeight || this.manualWeight === '')) {
-                        this.manualWeight = data.package.weight;
-                        this.manualLength = data.package.length;
-                        this.manualWidth = data.package.width;
-                        this.manualHeight = data.package.height;
+                    // Estimativa automatica: mostra os volumes usados para a equipe ajustar se precisar
+                    if (!volumesPayload && data.package) {
+                        const src = Array.isArray(data.package.volumes) && data.package.volumes.length
+                            ? data.package.volumes
+                            : [data.package];
+                        this.volumes = src.map(v => ({
+                            weight: v.weight ?? '', length: v.length ?? '', width: v.width ?? '', height: v.height ?? ''
+                        }));
                     }
                 } else {
                     this.cepError = data.message || 'Nenhuma opção encontrada';
