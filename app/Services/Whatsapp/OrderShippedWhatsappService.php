@@ -59,7 +59,12 @@ class OrderShippedWhatsappService
             return ['success' => false, 'skipped' => 'partner_brecho'];
         }
 
-        if (!$force && !$isTest && strtolower((string) $pedido->status_pedido) !== 'enviado') {
+        $statusLower = strtolower((string) $pedido->status_pedido);
+        $isPostedInTransit = !empty($pedido->data_envio)
+            && empty($pedido->data_entrega_realizada)
+            && $statusLower !== 'cancelado';
+
+        if (!$force && !$isTest && $statusLower !== 'enviado' && !$isPostedInTransit) {
             return ['success' => false, 'skipped' => 'status_not_enviado'];
         }
 

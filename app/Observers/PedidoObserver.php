@@ -321,7 +321,14 @@ class PedidoObserver
                 return;
             }
 
-            if (strtolower((string) $pedido->status_pedido) !== 'enviado') {
+            $statusLower = strtolower((string) $pedido->status_pedido);
+            $isPostedInTransit = !empty($pedido->data_envio)
+                && empty($pedido->data_entrega_realizada)
+                && $statusLower !== 'cancelado';
+
+            // Aceita tanto status 'enviado' quanto pedidos marcados manualmente como 'entregue' na expedição
+            // que acabaram de receber confirmação real de postagem (data_envio preenchida e ainda não entregues no destino)
+            if ($statusLower !== 'enviado' && !$isPostedInTransit) {
                 return;
             }
 
@@ -334,11 +341,12 @@ class PedidoObserver
                 return;
             }
 
-            // Só dispara quando o status virou 'enviado', quando o rastreio foi preenchido/alterado, ou na criação já como enviado
+            // Dispara quando status, rastreio ou data_envio mudarem (ou na criação já com rastreio)
             if (
                 !$pedido->wasRecentlyCreated
                 && !$pedido->wasChanged('status_pedido')
                 && !$pedido->wasChanged('codigo_rastreamento')
+                && !$pedido->wasChanged('data_envio')
             ) {
                 return;
             }

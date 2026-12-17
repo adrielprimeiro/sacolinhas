@@ -46,7 +46,12 @@ class SincronizarMelhorEnvio extends Command
                         $subQuery->whereIn('status_pedido', ['entregue', 'concluido', 'Entregue', 'Concluido', 'ENTREGUE', 'CONCLUIDO'])
                             ->where(function ($nullQuery) {
                                 $nullQuery->whereNull('codigo_rastreamento')
-                                    ->orWhere('codigo_rastreamento', '');
+                                    ->orWhere('codigo_rastreamento', '')
+                                    ->orWhere(function ($inTransit) {
+                                        // Pedidos marcados como 'entregue' na expedição mas ainda em trânsito na transportadora
+                                        $inTransit->whereNull('data_entrega_realizada')
+                                            ->where('updated_at', '>=', now()->subDays(25));
+                                    });
                             });
                     });
                 })
