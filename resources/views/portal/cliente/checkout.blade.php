@@ -21,6 +21,27 @@
         </div>
     </div>
 
+    @if(!empty($missingProfileFields))
+        <div class="bg-amber-50 border border-amber-300 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div class="text-amber-900 text-sm">
+                <p class="font-bold flex items-center gap-2 mb-1">
+                    <i class="fas fa-exclamation-triangle text-amber-700"></i>
+                    Faltam alguns dados no seu cadastro para o envio
+                </p>
+                <p class="text-xs text-amber-800 mb-1">Para emitirmos a sua etiqueta sem atrasos, atualize:</p>
+                <ul class="list-disc list-inside text-xs font-semibold text-amber-950 space-y-0.5">
+                    @foreach($missingProfileFields as $fieldLabel)
+                        <li>{{ $fieldLabel }}</li>
+                    @endforeach
+                </ul>
+            </div>
+            <a href="{{ route('portal.perfil') }}"
+               class="inline-flex items-center justify-center gap-2 bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold px-4 py-2.5 rounded-lg whitespace-nowrap transition">
+                <i class="fas fa-user-edit"></i> Atualizar Cadastro
+            </a>
+        </div>
+    @endif
+
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
         <!-- Coluna Esquerda: Itens e Frete -->
         <div class="md:col-span-2 space-y-6">

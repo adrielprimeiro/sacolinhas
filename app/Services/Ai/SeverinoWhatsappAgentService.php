@@ -1683,10 +1683,12 @@ class SeverinoWhatsappAgentService
             if ($fnName === 'cotar_frete_envio') {
                 $cepRaw = preg_replace('/\D+/', '', (string) ($args['cep'] ?? $user->cep ?? ''));
                 if (strlen($cepRaw) !== 8) {
+                    $missingFields = array_values(\App\Services\ShippingProfileValidator::getMissingFields($user));
                     return [
                         'success' => false,
                         'needs_cep' => true,
-                        'message' => 'A cliente ainda não possui CEP válido de 8 dígitos cadastrado. Peça o CEP para cotar o frete.',
+                        'dados_faltantes_cadastro' => $missingFields,
+                        'message' => 'A cliente ainda não possui CEP válido de 8 dígitos cadastrado. Peça o CEP para cotar o frete e aproveite para solicitar os dados faltantes no cadastro: ' . implode(', ', $missingFields) . '.',
                     ];
                 }
 
@@ -1732,11 +1734,16 @@ class SeverinoWhatsappAgentService
                 ];
 
                 $ctx = $this->buildClientLiveContext($user, $liveId);
+                $missingFields = array_values(\App\Services\ShippingProfileValidator::getMissingFields($user));
                 return [
                     'success' => true,
                     'cep' => $cepRaw,
                     'opcoes_frete' => $opcoes,
                     'total_pecas_sem_frete' => $ctx['total_pagar_live'],
+                    'dados_faltantes_cadastro' => $missingFields,
+                    'instrucao_cadastro' => !empty($missingFields)
+                        ? 'ATENÇÃO: Antes ou junto da confirmação de envio, informe com carinho que faltam os seguintes dados no cadastro dela para emitir a etiqueta e peça para ela enviar no chat: ' . implode(', ', $missingFields) . '.'
+                        : 'Cadastro completo para emissão de etiqueta.',
                 ];
             }
 

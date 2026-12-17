@@ -248,7 +248,13 @@ class CheckoutController extends Controller
             }
         }
 
-        return view('portal.cliente.checkout', compact('pedido', 'itens', 'shippingOptions', 'packageData', 'valorCobrar'));
+        $authUser = auth()->user();
+        $isMatriz = !$authUser || $authUser->brecho_id === null || (int) $authUser->brecho_id === 1;
+        $missingProfileFields = ($isMatriz && $authUser)
+            ? \App\Services\ShippingProfileValidator::getMissingFields($authUser)
+            : [];
+
+        return view('portal.cliente.checkout', compact('pedido', 'itens', 'shippingOptions', 'packageData', 'valorCobrar', 'missingProfileFields'));
     }
 
     /**

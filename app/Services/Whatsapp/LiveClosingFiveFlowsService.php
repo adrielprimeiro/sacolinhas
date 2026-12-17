@@ -375,12 +375,7 @@ class LiveClosingFiveFlowsService
 
             'quero_envio' => $this->buildShippingQuoteReply($user, $primeiroNome, $liveId, null, $portalLink),
 
-            'confirmar_envio_final' => [
-                'body' => "Perfeito, *{$primeiroNome}*! ✅\n\n"
-                    . "Já deixamos anotado o seu pedido de envio. Assim que você enviar o comprovante do *PIX* ({$pix}) ou pedir o link do cartão aqui, nossa equipe já prepara a sua caixinha! 📦",
-                'cta_text' => null,
-                'footer' => null,
-            ],
+            'confirmar_envio_final' => $this->buildConfirmShippingReply($user, $primeiroNome),
 
             'pagar_cartao' => $includePortal
                 ? [
@@ -1046,19 +1041,30 @@ class LiveClosingFiveFlowsService
         $pix = self::PIX_KEY_MATRIZ;
         $includePortal = $this->includePortalLinks();
 
+        $profileLink = ($includePortal && $user) ? $this->makeShortPortalLink($user->id, '/portal/perfil') : '';
+        $missingReminder = $user ? \App\Services\ShippingProfileValidator::formatWhatsappReminder($user, $profileLink) : null;
+
+        $fallbackBody = $includePortal
+            ? "Ótimo, *{$primeiroNome}*!\n"
+                . "📦 Vamos preparar o seu envio.\n\n"
+                . "• Me manda aqui o seu *CEP* que eu calculo o frete na hora, ou\n"
+                . "• Toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):"
+            : "Ótimo, *{$primeiroNome}*!\n"
+                . "📦 Vamos preparar o seu envio.\n\n"
+                . "Me manda aqui o seu *CEP* (apenas os 8 números) que eu calculo o frete na hora pra você!";
+
+        if ($missingReminder) {
+            $fallbackBody .= "\n\n{$missingReminder}";
+        }
+
         $fallback = $includePortal
             ? [
-                'body' => "Ótimo, *{$primeiroNome}*!\n"
-                    . "📦 Vamos preparar o seu envio.\n\n"
-                    . "• Me manda aqui o seu *CEP* que eu calculo o frete na hora, ou\n"
-                    . "• Toque no botão abaixo para calcular e fechar tudo sozinha (PIX ou cartão):",
+                'body' => $fallbackBody,
                 'cta_text' => 'Calcular e Enviar',
                 'footer'   => 'Acesso direto sem senha • Minha Mania',
             ]
             : [
-                'body' => "Ótimo, *{$primeiroNome}*!\n"
-                    . "📦 Vamos preparar o seu envio.\n\n"
-                    . "Me manda aqui o seu *CEP* (apenas os 8 números) que eu calculo o frete na hora pra você!",
+                'body' => $fallbackBody,
                 'cta_text' => null,
                 'footer'   => null,
             ];
@@ -1200,6 +1206,10 @@ class LiveClosingFiveFlowsService
                     ? "• *Cartão de crédito:* me avisa aqui ou\n• *Acesse:* {$linkSite}"
                     : "• *Cartão de crédito:* me avisa aqui que te envio o link");
 
+            if ($missingReminder) {
+                $body .= "\n\n{$missingReminder}";
+            }
+
             return [
                 'body'    => $body,
                 'buttons' => [
@@ -1215,6 +1225,31 @@ class LiveClosingFiveFlowsService
             ]);
             return $fallback;
         }
+    }
+
+    /**
+     * Resposta ao confirmar o envio final: confirma anotação do envio e, se houver dados faltantes no cadastro,
+     * solicita atualização imediatamente para agilizar a emissão da etiqueta.
+     */
+    protected function buildConfirmShippingReply(?User $user, string $primeiroNome): array
+    {
+        $pix = self::PIX_KEY_MATRIZ;
+        $body = "Perfeito, *{$primeiroNome}*! ✅\n\n"
+            . "Já deixamos anotado o seu pedido de envio. Assim que você enviar o comprovante do *PIX* ({$pix}) ou pedir o link do cartão aqui, nossa equipe já prepara a sua caixinha! 📦";
+
+        if ($user) {
+            $profileLink = $this->includePortalLinks() ? $this->makeShortPortalLink($user->id, '/portal/perfil') : '';
+            $missingReminder = \App\Services\ShippingProfileValidator::formatWhatsappReminder($user, $profileLink);
+            if ($missingReminder) {
+                $body .= "\n\n{$missingReminder}";
+            }
+        }
+
+        return [
+            'body'     => $body,
+            'cta_text' => null,
+            'footer'   => null,
+        ];
     }
 
     /**
