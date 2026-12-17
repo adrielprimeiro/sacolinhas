@@ -311,18 +311,24 @@ function badgeForRegua(r) {
         else if (r.touch1_sent_at) extra = ' • Lembrete 1';
         return `<span class="chip" style="background:#e0f2fe;color:#075985;border:1px solid #7dd3fc;"><i class="bi bi-clock-history"></i> Acompanhando${extra}</span>`;
     }
-    if (st === 'clube_exempt' || st === 'paused' || st === 'completed') {
-        const title = escapeHtml(r.followup_reason || 'Protegida pelas travas');
-        const shortReason = r.followup_reason ? `<div class="text-secondary mt-1" style="font-size:.72rem;max-width:160px;">${title}</div>` : '';
-        return `<span class="chip" style="background:#dcfce7;color:#166534;border:1px solid #86efac;" title="${title}"><i class="bi bi-shield-check"></i> Protegida</span>${shortReason}`;
-    }
     if (st === 'declined') {
         return `<span class="chip" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;"><i class="bi bi-x-circle"></i> Não vou ficar</span>`;
     }
     if (st === 'expired') {
         return `<span class="chip" style="background:#fef3c7;color:#92400e;border:1px solid #f59e0b;"><i class="bi bi-hourglass-bottom"></i> Vencida &gt;24h</span>`;
     }
-    return `<span class="chip" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;">${escapeHtml(st)}</span>`;
+    const protectedLabels = {
+        'clube_exempt': 'Protegida (Clube)',
+        'receipt_sent': 'Protegida (Comprovante)',
+        'human_support': 'Protegida (Atendimento)',
+        'paid': 'Protegida (Pago)',
+        'paused': 'Protegida',
+        'completed': 'Concluída',
+    };
+    const pLabel = protectedLabels[st] || 'Protegida';
+    const title = escapeHtml(r.followup_reason || pLabel);
+    const shortReason = r.followup_reason ? `<div class="text-secondary mt-1" style="font-size:.72rem;max-width:170px;">${title}</div>` : '';
+    return `<span class="chip" style="background:#dcfce7;color:#166534;border:1px solid #86efac;" title="${title}"><i class="bi bi-shield-check"></i> ${pLabel}</span>${shortReason}`;
 }
 
 function matchesFilter(r, filterKey) {

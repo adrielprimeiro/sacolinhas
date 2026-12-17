@@ -1191,12 +1191,13 @@ class ChatController extends Controller
 			$st = (string) ($f->status ?? '');
 			if ($st === 'active') {
 				$regua['active']++;
-			} elseif (in_array($st, ['clube_exempt', 'paused', 'completed'], true)) {
-				$regua['protected']++;
 			} elseif ($st === 'declined') {
 				$regua['declined']++;
 			} elseif ($st === 'expired') {
 				$regua['expired']++;
+			} elseif ($st !== '') {
+				// clube_exempt, paused, completed, human_support, receipt_sent, paid, etc.
+				$regua['protected']++;
 			}
 			if (!empty($f->touch1_sent_at)) $regua['reminders_sent']++;
 			if (!empty($f->touch2_sent_at)) $regua['reminders_sent']++;
@@ -1294,9 +1295,10 @@ class ChatController extends Controller
 					$decisionAt = $m->created_at;
 				}
 
-				// Mensagem humana (não é clique de botão padrão)
+				// Mensagem humana (não é clique de botão padrão nem placeholder de mídia)
 				$isButtonOnly = ($m->message_type === 'button') || in_array($lowerBody, $stage1ButtonAliases, true);
-				if (!$isButtonOnly && $rawBody !== '' && $rawBody !== '[image]' && $rawBody !== '[document]') {
+				$isMediaPlaceholder = in_array($lowerBody, ['[image]', '[document]', '[sticker]', '[audio]', '[video]'], true);
+				if (!$isButtonOnly && !$isMediaPlaceholder && $rawBody !== '') {
 					$lastHumanMsg = $m;
 				}
 			}
