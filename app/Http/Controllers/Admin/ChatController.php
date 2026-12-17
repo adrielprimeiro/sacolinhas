@@ -1040,20 +1040,57 @@ class ChatController extends Controller
 
 	public function dashboard(Request $request)
 	{
+		$recentLives = DB::table('lives')
+			->where(function ($q) {
+				$q->whereNull('brecho_id')->orWhere('brecho_id', 1);
+			})
+			->orderByDesc('id')
+			->limit(25)
+			->get(['id', 'data', 'tipo_live', 'ativo', 'encerrada_em']);
+
 		$liveId = (int) $request->query('live_id');
 
 		if (!$liveId) {
-			// Pega a última live (maior id). Se você preferir "última encerrada", me avise.
-			$liveId = (int) DB::table('lives')->max('id');
+			$liveId = (int) ($recentLives->first()->id ?? DB::table('lives')->max('id'));
 		}
 
 		if (!$liveId) {
 			abort(404, 'Nenhuma live encontrada.');
 		}
 
-		return view('admin.whatsapp_dashboard', compact('liveId'));
+		return view('admin.whatsapp_dashboard', compact('liveId', 'recentLives'));
 	}
-	
+
+	public function sendStage1FromDashboard(Request $request)
+	{
+		$validated = $request->validate([
+			'live_id' => 'required|integer|exists:lives,id',
+			'user_id' => 'required|integer|exists:users,id',
+		]);
+
+		try {
+			$flows = app(\App\Services\Whatsapp\LiveClosingFiveFlowsService::class);
+			$result = $flows->sendStage1Template((int) $validated['user_id'], (int) $validated['live_id']);
+
+			if (empty($result['success'])) {
+				return response()->json([
+					'success' => false,
+					'error' => $result['error'] ?? 'Falha ao enviar Etapa 1 via Meta.',
+				], 422);
+			}
+
+			return response()->json([
+				'success' => true,
+				'message' => 'Template Etapa 1 enviado via Meta Cloud API com sucesso!',
+				'result' => $result,
+			]);
+		} catch (\Throwable $e) {
+			return response()->json([
+				'success' => false,
+				'error' => 'Erro ao enviar Etapa 1: ' . $e->getMessage(),
+			], 500);
+		}
+	}
 
 	public function getDashboardStats(Request $request)
 	{
@@ -1062,145 +1099,349 @@ class ChatController extends Controller
 			return response()->json(['error' => 'live_id é obrigatório'], 422);
 		}
 
-		// TOTAL SACOLINHAS
-		$totalSacolinhas = DB::table('sacolinhas')
+		$live = DB::table('lives')->where('id', $liveId)->first(['id', 'data', 'tipo_live', 'ativo', 'encerrada_em', 'created_at']);
+		$liveCreatedAt = $live?->created_at;
+
+		// 1. Todas as clientes com sacolinha nesta live (exclui pedidos já fechados, mas cai para todas se a live inteira já virou pedido)
+		$sacolinhasByUser = DB::table('sacolinhas')
 			->where('live_id', $liveId)
 			->where('status', '!=', 'pedido')
-			->distinct()
-			->count('user_id');
+			->groupBy('user_id')
+			->selectRaw('user_id, SUM(COALESCE(quantity, 1)) as items_count, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as live_total')
+			->get()
+			->keyBy('user_id');
 
-		// STATS MSG1
-		$statsMsg1 = DB::table('whatsapp_messages')
-			->where('direction', 'outbound')
-			->where('live_id', $liveId)
-			->where('message_type', 'first')
-			->selectRaw("
-				COUNT(*) as total_msg1,
-				SUM(CASE WHEN status IN ('delivered','read') THEN 1 ELSE 0 END) as msg1_entregues,
-				SUM(CASE WHEN status IN ('failed','undelivered') THEN 1 ELSE 0 END) as msg1_falhas
-			")
-			->first();
-
-		// 1ª MSG RESPONDIDA
-		$msg1Respondida = DB::table('whatsapp_messages')
-			->where('direction', 'inbound')
+		// 2. Todas as mensagens WhatsApp desta live (outbound e inbound)
+		$liveMsgs = DB::table('whatsapp_messages')
 			->where('live_id', $liveId)
 			->whereNotNull('user_id')
-			->whereRaw("TRIM(LOWER(body)) = 'revisar e confirmar'")
-			->distinct()
-			->count('user_id');
+			->orderBy('id', 'asc')
+			->get([
+				'id', 'user_id', 'direction', 'status', 'account_sid', 'body',
+				'message_type', 'button_text', 'button_payload', 'num_media',
+				'media_url', 'media_content_type', 'created_at',
+			]);
 
-		// SUBQUERIES PARA TABELA
-		$subMsg1 = DB::table('whatsapp_messages')
-			->select('user_id', DB::raw('MAX(id) as msg1_id'))
-			->where('live_id', $liveId)
-			->where('direction', 'outbound')
-			->where('message_type', 'first')
-			->whereNotNull('user_id')
-			->groupBy('user_id');
+		$msgsByUser = $liveMsgs->groupBy('user_id');
 
-		$subMsg2 = DB::table('whatsapp_messages')
-			->select('user_id', DB::raw('MAX(id) as msg2_id'))
-			->where('live_id', $liveId)
-			->where('direction', 'outbound')
-			->where('message_type', 'second')
-			->whereNotNull('user_id')
-			->groupBy('user_id');
+		// 3. Followups (Régua 24h) desta live
+		$followupsByUser = collect();
+		if (\Illuminate\Support\Facades\Schema::hasTable('live_closing_followups')) {
+			$followupsByUser = DB::table('live_closing_followups')
+				->where('live_id', $liveId)
+				->get()
+				->keyBy('user_id');
+		}
 
-		$subConfirm = DB::table('whatsapp_messages')
-			->select('user_id', DB::raw('MAX(id) as confirm_id'))
-			->where('live_id', $liveId)
-			->where('direction', 'inbound')
-			->whereNotNull('user_id')
-			->whereRaw("TRIM(LOWER(body)) = 'revisar e confirmar'")
-			->groupBy('user_id');
+		// União de todos os user_ids relevantes na live (quem tem sacolinha + quem tem msg + quem está na régua)
+		$allUserIds = $sacolinhasByUser->keys()
+			->merge($msgsByUser->keys())
+			->merge($followupsByUser->keys())
+			->filter()
+			->unique()
+			->values()
+			->all();
 
-		$subMsg3 = DB::table('whatsapp_messages')
-			->select('user_id', DB::raw('MIN(id) as msg3_id'))
-			->where('live_id', $liveId)
-			->where('direction', 'inbound')
-			->whereNotNull('user_id')
-			->whereRaw("TRIM(LOWER(body)) <> 'revisar e confirmar'")
-			->groupBy('user_id');
+		$usersMap = empty($allUserIds)
+			? collect()
+			: DB::table('users')
+				->whereIn('id', $allUserIds)
+				->get(['id', 'name', 'apelido', 'instagram', 'youtube', 'tiktok', 'whatsapp', 'phone', 'telefone_principal'])
+				->keyBy('id');
 
-		$usersInLive = DB::query()
-			->fromSub(function ($q) use ($subMsg1, $subMsg2, $subConfirm, $subMsg3) {
-				$q->fromSub($subMsg1, 'a')->select('user_id')
-				  ->union(DB::query()->fromSub($subMsg2, 'b')->select('user_id'))
-				  ->union(DB::query()->fromSub($subConfirm, 'c')->select('user_id'))
-				  ->union(DB::query()->fromSub($subMsg3, 'd')->select('user_id'));
-			}, 'x');
+		// Última mensagem inbound geral (últimas 24h) para indicador de Janela Meta Aberta
+		$windowCutoff = now()->subHours(24);
+		$openWindowUsers = empty($allUserIds)
+			? []
+			: DB::table('whatsapp_messages')
+				->whereIn('user_id', $allUserIds)
+				->where('direction', 'inbound')
+				->where('created_at', '>=', $windowCutoff)
+				->groupBy('user_id')
+				->selectRaw('user_id, MAX(created_at) as last_inbound_at')
+				->pluck('last_inbound_at', 'user_id')
+				->all();
 
-		$rows = DB::query()
-			->fromSub($usersInLive, 'x')
-			->join('users as u', 'u.id', '=', 'x.user_id')
-			->leftJoinSub($subMsg1, 'm1', fn($j) => $j->on('m1.user_id','=','x.user_id'))
-			->leftJoinSub($subMsg2, 'm2', fn($j) => $j->on('m2.user_id','=','x.user_id'))
-			->leftJoinSub($subConfirm, 'cf', fn($j) => $j->on('cf.user_id','=','x.user_id'))
-			->leftJoinSub($subMsg3, 'm3', fn($j) => $j->on('m3.user_id','=','x.user_id'))
-			->leftJoin('whatsapp_messages as w1', 'w1.id', '=', 'm1.msg1_id')
-			->leftJoin('whatsapp_messages as w2', 'w2.id', '=', 'm2.msg2_id')
-			->leftJoin('whatsapp_messages as w3', 'w3.id', '=', 'm3.msg3_id')
-			->select([
-				'u.id as user_id',
-				'u.name as user_name',
-				'u.whatsapp as user_whatsapp',
-				DB::raw("(SELECT COUNT(*) FROM users u2 WHERE u2.whatsapp = u.whatsapp AND u2.id <> 1) as conflict_count"),
-				DB::raw("LEFT(COALESCE(w1.body,''), 30) as msg1_preview"),
-				DB::raw("COALESCE(w1.status,'') as msg1_status"),
-				DB::raw("COALESCE(w1.created_at,'') as msg1_at"),
-				DB::raw("LEFT(COALESCE(w2.body,''), 30) as msg2_preview"),
-				DB::raw("COALESCE(w2.status,'') as msg2_status"),
-				DB::raw("COALESCE(w2.created_at,'') as msg2_at"),
-				DB::raw("LEFT(COALESCE(w3.body,''), 30) as msg3_preview"),
-				DB::raw("COALESCE(w3.created_at,'') as msg3_at"),
-				DB::raw("CASE WHEN cf.confirm_id IS NULL THEN 0 ELSE 1 END as has_confirm")
-			])
-			->orderByDesc(DB::raw('COALESCE(w1.id, 0)'))
-			->get();
+		// KPIs agregados
+		$totalClientes = $sacolinhasByUser->count();
+		$totalPecas = (int) $sacolinhasByUser->sum('items_count');
+		$totalValorLive = round((float) $sacolinhasByUser->sum('live_total'), 2);
 
-		// CONFLITOS PARA MOSTRAR NA TABELA (COM MSG2 = ERRO)
-		$liveCreatedAt = DB::table('lives')->where('id', $liveId)->value('created_at');
+		$templatesEnviados = 0;
+		$entregues = 0;
+		$lidos = 0;
+		$falhas = 0;
+		$semEnvio = 0;
+		$clicouResumo = 0;
+		$escolheuAcao = 0;
+		$pediuEquipe = 0;
+		$comComprovante = 0;
+		$naoVouFicar = 0;
+
+		// Contadores da Régua 24h (espelhando /admin/sacolinhas)
+		$regua = [
+			'active' => 0,
+			'reminders_sent' => 0,
+			'protected' => 0,
+			'declined' => 0,
+			'expired' => 0,
+		];
+
+		foreach ($followupsByUser as $f) {
+			$st = (string) ($f->status ?? '');
+			if ($st === 'active') {
+				$regua['active']++;
+			} elseif (in_array($st, ['clube_exempt', 'paused', 'completed'], true)) {
+				$regua['protected']++;
+			} elseif ($st === 'declined') {
+				$regua['declined']++;
+			} elseif ($st === 'expired') {
+				$regua['expired']++;
+			}
+			if (!empty($f->touch1_sent_at)) $regua['reminders_sent']++;
+			if (!empty($f->touch2_sent_at)) $regua['reminders_sent']++;
+		}
+
+		$stage1ButtonAliases = ['ver meu resumo', 'revisar e confirmar', 'resumo', 'pdf'];
+		$rows = collect();
+
+		foreach ($allUserIds as $uid) {
+			$u = $usersMap->get($uid);
+			if (!$u) continue;
+
+			$sac = $sacolinhasByUser->get($uid);
+			$uMsgs = $msgsByUser->get($uid, collect());
+			$fup = $followupsByUser->get($uid);
+
+			$msg1 = $uMsgs->where('direction', 'outbound')->where('message_type', 'first')->last();
+			$msg2 = $uMsgs->where('direction', 'outbound')->where('message_type', 'second')->last();
+
+			$msg1Status = strtolower((string) ($msg1->status ?? ''));
+			$msg1Channel = $msg1 ? (($msg1->account_sid === 'meta_cloud') ? 'meta' : 'twilio') : null;
+
+			if ($msg1) {
+				$templatesEnviados++;
+				if (in_array($msg1Status, ['delivered', 'read'], true)) {
+					$entregues++;
+				}
+				if ($msg1Status === 'read') {
+					$lidos++;
+				}
+				if (in_array($msg1Status, ['failed', 'undelivered'], true)) {
+					$falhas++;
+				}
+			} elseif ($sac) {
+				$semEnvio++;
+			}
+
+			$inboundMsgs = $uMsgs->where('direction', 'inbound');
+			$msg1Time = $msg1?->created_at;
+
+			// Detecta clique na Etapa 1 ("Ver meu resumo" ou "Revisar e Confirmar") ou abertura da Etapa 2
+			$stage1ClickMsg = $inboundMsgs->first(function ($m) use ($stage1ButtonAliases) {
+				$b = mb_strtolower(trim((string) ($m->body ?? '')), 'UTF-8');
+				$bt = mb_strtolower(trim((string) ($m->button_text ?? '')), 'UTF-8');
+				return in_array($b, $stage1ButtonAliases, true) || in_array($bt, $stage1ButtonAliases, true);
+			});
+
+			$openedStage2 = (bool) ($stage1ClickMsg || $msg2 || ($fup && !empty($fup->stage2_opened_at)));
+			if ($openedStage2) {
+				$clicouResumo++;
+			}
+
+			// Detecta decisão / botões clicados e comprovante enviado após início da live
+			$decision = null; // sacolinha | envio | equipe | cancelou | regularizar
+			$decisionLabel = null;
+			$decisionAt = null;
+			$hasReceipt = false;
+			$receiptAt = null;
+			$lastHumanMsg = null;
+
+			foreach ($inboundMsgs as $m) {
+				$rawBody = trim((string) ($m->body ?? ''));
+				$rawBtn = trim((string) ($m->button_text ?? ''));
+				$rawPayload = trim((string) ($m->button_payload ?? ''));
+				$lowerAll = mb_strtolower($rawBody . ' ' . $rawBtn . ' ' . $rawPayload, 'UTF-8');
+				$lowerBody = mb_strtolower($rawBody, 'UTF-8');
+
+				// Comprovante / mídia recebida
+				$hasMedia = ((int) ($m->num_media ?? 0) > 0) || !empty($m->media_url);
+				$mime = strtolower((string) ($m->media_content_type ?? ''));
+				if ($hasMedia && ($mime === '' || str_starts_with($mime, 'image/') || str_contains($mime, 'pdf'))) {
+					$hasReceipt = true;
+					$receiptAt = $m->created_at;
+				}
+
+				if (str_contains($lowerAll, 'não vou ficar') || str_contains($lowerAll, 'nao vou ficar')) {
+					$decision = 'cancelou';
+					$decisionLabel = 'Não vou ficar';
+					$decisionAt = $m->created_at;
+				} elseif (str_contains($lowerAll, 'equipe') || str_contains($lowerAll, 'ajustar')) {
+					$decision = 'equipe';
+					$decisionLabel = 'Pediu Equipe / Ajuste';
+					$decisionAt = $m->created_at;
+				} elseif (str_contains($lowerAll, 'quitar') || str_contains($lowerAll, 'envio') || str_contains($lowerAll, 'frete')) {
+					$decision = 'envio';
+					$decisionLabel = 'Envio / Frete';
+					$decisionAt = $m->created_at;
+				} elseif (str_contains($lowerAll, 'sacola') || str_contains($lowerAll, 'sacolinha') || str_contains($lowerAll, 'guardar')) {
+					$decision = 'sacolinha';
+					$decisionLabel = 'Guardar na Sacolinha';
+					$decisionAt = $m->created_at;
+				} elseif (str_contains($lowerAll, 'regularizar')) {
+					$decision = 'regularizar';
+					$decisionLabel = 'Regularizar';
+					$decisionAt = $m->created_at;
+				}
+
+				// Mensagem humana (não é clique de botão padrão)
+				$isButtonOnly = ($m->message_type === 'button') || in_array($lowerBody, $stage1ButtonAliases, true);
+				if (!$isButtonOnly && $rawBody !== '' && $rawBody !== '[image]' && $rawBody !== '[document]') {
+					$lastHumanMsg = $m;
+				}
+			}
+
+			if ($fup && ($fup->status ?? '') === 'declined') {
+				$decision = 'cancelou';
+				$decisionLabel = 'Não vou ficar';
+			}
+
+			if ($hasReceipt) $comComprovante++;
+			if ($decision === 'equipe') $pediuEquipe++;
+			if ($decision === 'cancelou') $naoVouFicar++;
+			if ($hasReceipt || in_array($decision, ['sacolinha', 'envio', 'regularizar'], true)) {
+				$escolheuAcao++;
+			}
+
+			$phoneRaw = $u->whatsapp ?: ($u->phone ?: ($u->telefone_principal ?: ''));
+			$handle = $u->instagram ? ('@' . ltrim($u->instagram, '@'))
+				: ($u->youtube ? ('YT: ' . ltrim($u->youtube, '@'))
+					: ($u->tiktok ? ('TT: @' . ltrim($u->tiktok, '@')) : null));
+
+			// Prioridade de ordenação: 1) Falha/Sem envio, 2) Pediu Equipe, 3) Comprovante/Ação, 4) Abriu Resumo, 5) Demais por msg1_id desc
+			$priority = 50;
+			if ($decision === 'equipe') $priority = 10;
+			elseif (!$msg1 && $sac) $priority = 15;
+			elseif (in_array($msg1Status, ['failed', 'undelivered'], true)) $priority = 12;
+			elseif ($hasReceipt) $priority = 20;
+			elseif ($decision === 'cancelou') $priority = 22;
+			elseif ($openedStage2) $priority = 30;
+
+			$rows->push((object) [
+				'user_id' => (int) $u->id,
+				'user_name' => $u->name ?: ('Cliente #' . $u->id),
+				'user_handle' => $handle,
+				'user_whatsapp' => $phoneRaw,
+				'items_count' => (int) ($sac->items_count ?? 0),
+				'live_total' => round((float) ($sac->live_total ?? 0), 2),
+				'has_open_window' => isset($openWindowUsers[$uid]),
+				'last_inbound_at' => $openWindowUsers[$uid] ?? null,
+				'msg1_id' => (int) ($msg1->id ?? 0),
+				'msg1_preview' => $msg1 ? mb_substr((string) $msg1->body, 0, 50, 'UTF-8') : '',
+				'msg1_status' => $msg1Status,
+				'msg1_channel' => $msg1Channel,
+				'msg1_at' => $msg1->created_at ?? '',
+				'msg2_preview' => $msg2 ? mb_substr((string) $msg2->body, 0, 50, 'UTF-8') : '',
+				'msg2_status' => strtolower((string) ($msg2->status ?? '')),
+				'msg2_at' => $msg2->created_at ?? '',
+				'opened_stage2' => $openedStage2,
+				'stage1_click_at' => $stage1ClickMsg->created_at ?? ($fup->stage2_opened_at ?? ''),
+				'decision' => $decision,
+				'decision_label' => $decisionLabel,
+				'decision_at' => $decisionAt,
+				'has_receipt' => $hasReceipt,
+				'receipt_at' => $receiptAt,
+				'last_human_msg' => $lastHumanMsg ? mb_substr((string) $lastHumanMsg->body, 0, 75, 'UTF-8') : '',
+				'last_human_at' => $lastHumanMsg->created_at ?? '',
+				'flow' => $fup->flow ?? null,
+				'followup_status' => $fup->status ?? null,
+				'followup_reason' => $fup->pause_reason ?? null,
+				'touch1_sent_at' => $fup->touch1_sent_at ?? null,
+				'touch2_sent_at' => $fup->touch2_sent_at ?? null,
+				'is_conflict' => false,
+				'conflict_id' => null,
+				'_priority' => $priority,
+			]);
+		}
+
+		// Conflitos de telefone duplicado ainda não resolvidos
 		$conflicts = DB::table('whatsapp_conflicts')
 			->where('resolved', 0)
 			->where(function ($q) use ($liveId, $liveCreatedAt) {
 				$q->where('live_id', $liveId);
 				if ($liveCreatedAt) {
-					$q->orWhere(function($sub) use ($liveCreatedAt) {
+					$q->orWhere(function ($sub) use ($liveCreatedAt) {
 						$sub->whereNull('live_id')->where('created_at', '>=', $liveCreatedAt);
 					});
 				}
 			})
 			->get();
 
-		// ADICIONA LINHAS DE CONFLITO NA TABELA (COM MSG2 = ERRO)
 		foreach ($conflicts as $conflict) {
 			$rows->push((object) [
 				'user_id' => null,
 				'user_name' => 'CONFLITO #' . $conflict->id,
+				'user_handle' => 'Telefone duplicado (' . count(explode(',', (string) $conflict->matched_user_ids)) . ' cadastros)',
 				'user_whatsapp' => $conflict->digits,
-				'conflict_count' => 0,
+				'items_count' => 0,
+				'live_total' => 0,
+				'has_open_window' => false,
+				'last_inbound_at' => null,
+				'msg1_id' => 0,
 				'msg1_preview' => '',
-				'msg1_status' => '',
+				'msg1_status' => 'failed',
+				'msg1_channel' => null,
 				'msg1_at' => '',
-				'msg2_preview' => 'ERRO: Telefone duplicado - ' . count(explode(',', $conflict->matched_user_ids)) . ' cadastros',
-				'msg2_status' => '',
+				'msg2_preview' => 'ERRO: Telefone duplicado',
+				'msg2_status' => 'failed',
 				'msg2_at' => $conflict->created_at,
-				'msg3_preview' => '',
-				'msg3_at' => '',
-				'has_confirm' => 0
+				'opened_stage2' => false,
+				'stage1_click_at' => '',
+				'decision' => null,
+				'decision_label' => null,
+				'decision_at' => null,
+				'has_receipt' => false,
+				'receipt_at' => null,
+				'last_human_msg' => '',
+				'last_human_at' => '',
+				'flow' => null,
+				'followup_status' => null,
+				'followup_reason' => null,
+				'touch1_sent_at' => null,
+				'touch2_sent_at' => null,
+				'is_conflict' => true,
+				'conflict_id' => (int) $conflict->id,
+				'_priority' => 5,
 			]);
 		}
 
+		$sortedRows = $rows
+			->sortBy([
+				['_priority', 'asc'],
+				['msg1_id', 'desc'],
+			])
+			->values();
+
 		return response()->json([
 			'live_id' => $liveId,
+			'live' => $live,
 			'cards' => [
-				'total_sacolinhas' => (int) $totalSacolinhas,
-				'primeira_entregues' => (int) ($statsMsg1->msg1_entregues ?? 0),
-				'primeira_respondidas' => (int) $msg1Respondida,
-				'primeira_falhas' => (int) ($statsMsg1->msg1_falhas ?? 0),
+				'total_sacolinhas' => $totalClientes,
+				'total_pecas' => $totalPecas,
+				'total_valor_live' => $totalValorLive,
+				'templates_enviados' => $templatesEnviados,
+				'primeira_entregues' => $entregues,
+				'primeira_lidas' => $lidos,
+				'primeira_respondidas' => $clicouResumo,
+				'escolheu_acao' => $escolheuAcao,
+				'pediu_equipe' => $pediuEquipe,
+				'com_comprovante' => $comComprovante,
+				'nao_vou_ficar' => $naoVouFicar,
+				'primeira_falhas' => $falhas,
+				'sem_envio' => $semEnvio,
 			],
-			'table' => $rows,
+			'regua' => $regua,
+			'table' => $sortedRows,
 		]);
 	}
 

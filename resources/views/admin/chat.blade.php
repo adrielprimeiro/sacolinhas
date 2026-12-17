@@ -429,6 +429,10 @@ async function initialize() {
 		await loadAiConfig();
 	}
 	await loadConversations();
+	const preselectUserId = new URLSearchParams(window.location.search).get('user_id');
+	if (preselectUserId) {
+		selectConversation(preselectUserId);
+	}
 	setupSendMessage();
 
 	// Infinite scroll das mensagens

@@ -848,6 +848,7 @@ Route::prefix('admin')->middleware(['auth', 'check.admin'])->group(function () {
 Route::prefix('admin/whatsapp-dashboard')->middleware(['auth', 'check.admin'])->group(function () {
     Route::get('/', [\App\Http\Controllers\Admin\ChatController::class, 'dashboard'])->name('admin.whatsapp.dashboard');
     Route::get('/api/stats', [\App\Http\Controllers\Admin\ChatController::class, 'getDashboardStats']);
+    Route::post('/api/send-stage1', [\App\Http\Controllers\Admin\ChatController::class, 'sendStage1FromDashboard']);
 });
 
 // Divulgação & Grupos (Exclusivo Matriz — Gerador Clube/Geral/Instagram + Avaliador Top 3 + Painel por Canal)
