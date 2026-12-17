@@ -2,10 +2,16 @@
 
 namespace App\Services\Ai;
 
+use App\Models\ClassificacaoFinanceira;
+use App\Models\Pessoa;
+use App\Models\User;
+use App\Services\ConciliacaoService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class ChatReceiptExtractorService
 {
@@ -150,7 +156,7 @@ PROMPT;
             ],
             'generationConfig' => [
                 'temperature' => 0.0,
-                'maxOutputTokens' => 350,
+                'maxOutputTokens' => 1024,
                 'responseMimeType' => 'application/json',
             ],
         ];
@@ -217,6 +223,348 @@ PROMPT;
         }
 
         return $record;
+    }
+
+    /**
+     * Normaliza texto removendo acentos e pontuação para comparação de nomes de pagador.
+     */
+    protected function normalizeNameTokens(?string $text): array
+    {
+        if (empty($text)) {
+            return [];
+        }
+        $ascii = mb_strtolower(Str::ascii($text), 'UTF-8');
+        $clean = preg_replace('/[^a-z0-9\s]/', ' ', $ascii) ?? $ascii;
+        $stop = ['da', 'de', 'do', 'das', 'dos', 'e', 'ltda', 'me', 'sa', 'pix', 'recebido', 'cp'];
+        $parts = array_values(array_filter(
+            preg_split('/\s+/', trim($clean)) ?: [],
+            fn ($t) => strlen($t) >= 3 && !in_array($t, $stop, true)
+        ));
+        return array_values(array_unique($parts));
+    }
+
+    /**
+     * Verifica se o nome do pagador (ou da cliente) tem match forte na descrição do extrato bancário.
+     */
+    protected function hasStrongNameMatch(?string $nomePagador, string $clienteNome, string $descricaoExtrato): array
+    {
+        $descTokens = $this->normalizeNameTokens($descricaoExtrato);
+        if (empty($descTokens)) {
+            return ['matched' => false, 'hits' => 0, 'source' => null];
+        }
+
+        foreach (['pagador' => $nomePagador, 'cliente' => $clienteNome] as $source => $cand) {
+            $candTokens = $this->normalizeNameTokens($cand);
+            if (empty($candTokens)) {
+                continue;
+            }
+            $hits = count(array_intersect($candTokens, $descTokens));
+            $required = count($candTokens) >= 2 ? 2 : 1;
+            if ($hits >= $required) {
+                return ['matched' => true, 'hits' => $hits, 'source' => $source];
+            }
+        }
+
+        return ['matched' => false, 'hits' => 0, 'source' => null];
+    }
+
+    /**
+     * Verifica comprovante contra o extrato bancário (com sync relâmpago no Banco Inter se necessário)
+     * e, quando o Match Forte der 100% sem risco de Clube pendente, concilia e credita na carteira automaticamente.
+     */
+    public function verifyAndAutoReconcile(
+        User $user,
+        float $valor,
+        ?string $nomePagador = null,
+        ?string $dataPagamento = null,
+        ?int $whatsappMessageId = null,
+        bool $mencionouClube = false,
+        float $faltaPagarPecas = 0.0,
+        bool $allowAutoReconcile = true
+    ): array {
+        $valor = round($valor, 2);
+        if ($valor <= 0) {
+            return ['success' => false, 'message' => 'Valor do comprovante inválido.'];
+        }
+
+        $fromDate = now()->subDays(7)->toDateString();
+        $toDate = now()->addDay()->toDateString();
+        if (!empty($dataPagamento) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataPagamento)) {
+            try {
+                $dt = Carbon::parse($dataPagamento);
+                $fromDate = $dt->copy()->subDays(2)->toDateString();
+                $toDate = $dt->copy()->addDays(2)->toDateString();
+            } catch (\Throwable $e) {
+                // mantém janela de 7 dias
+            }
+        }
+
+        $queryMatches = function () use ($fromDate, $toDate, $valor) {
+            $minVal = $valor - 0.05;
+            $maxVal = $valor + 0.05;
+
+            return DB::table('transacoes_extrato')
+                ->where('tipo', 'entrada')
+                ->whereIn('status', ['pendente', 'conciliado'])
+                ->whereDate('data', '>=', $fromDate)
+                ->whereDate('data', '<=', $toDate)
+                ->where(function ($q) use ($minVal, $maxVal) {
+                    $q->whereBetween('valor', [$minVal, $maxVal])
+                      ->orWhereBetween('valor_bruto', [$minVal, $maxVal])
+                      ->orWhereBetween('valor_liquido', [$minVal, $maxVal]);
+                })
+                ->orderByDesc('data')
+                ->orderByDesc('id')
+                ->limit(10)
+                ->get(['id', 'data', 'descricao', 'valor', 'valor_bruto', 'origem', 'status', 'movimentacao_id']);
+        };
+
+        $matches = $queryMatches();
+        $interQuickSynced = false;
+
+        // Se não encontrou no extrato local, faz sync relâmpago dos últimos 2 dias no Banco Inter (cooldown 30s)
+        if ($matches->isEmpty() && !Cache::has('chat_ai_inter_quick_sync_lock')) {
+            Cache::put('chat_ai_inter_quick_sync_lock', true, 30);
+            try {
+                $concService = app(ConciliacaoService::class);
+                $concService->sincronizarBancoInter(now()->subDays(2)->toDateString(), now()->toDateString());
+                $interQuickSynced = true;
+                $matches = $queryMatches();
+            } catch (\Throwable $e) {
+                Log::warning('ChatReceiptExtractorService: sync relâmpago Inter falhou: ' . $e->getMessage());
+            }
+        }
+
+        // Avalia cada transação candidata quanto a ownership (mesma cliente vs outra) e Match Forte de nome
+        $alreadyReconciledForThisUser = null;
+        $pendingStrongMatch = null;
+        $pendingWeakMatches = [];
+
+        foreach ($matches as $tx) {
+            // Verifica se já está vinculada a outro comprovante de OUTRA cliente
+            $linkedOtherUser = DB::table('chat_comprovantes')
+                ->where('transacao_extrato_id', $tx->id)
+                ->where('user_id', '!=', $user->id)
+                ->exists();
+            if ($linkedOtherUser) {
+                continue;
+            }
+
+            if ($tx->status === 'conciliado') {
+                // Verifica se foi conciliada para ESTA mesma cliente
+                $txUserId = null;
+                if (!empty($tx->movimentacao_id)) {
+                    $txUserId = DB::table('movimentacoes as m')
+                        ->join('lancamentos as l', 'l.id', '=', 'm.lancamento_id')
+                        ->join('pessoas as p', 'p.id', '=', 'l.pessoa_id')
+                        ->where('m.id', $tx->movimentacao_id)
+                        ->value('p.user_id');
+                }
+                $linkedSameUser = ($txUserId && (int) $txUserId === (int) $user->id)
+                    || DB::table('chat_comprovantes')->where('transacao_extrato_id', $tx->id)->where('user_id', $user->id)->exists();
+
+                if ($linkedSameUser) {
+                    $alreadyReconciledForThisUser = $tx;
+                    break;
+                }
+                // Conciliada para outra pessoa — ignora!
+                continue;
+            }
+
+            // Transação pendente: checa Match Forte de nome do pagador/cliente na descrição do banco
+            $nameCheck = $this->hasStrongNameMatch($nomePagador, (string) $user->name, (string) $tx->descricao);
+            if ($nameCheck['matched'] && $pendingStrongMatch === null) {
+                $pendingStrongMatch = ['tx' => $tx, 'name_check' => $nameCheck];
+            } else {
+                $pendingWeakMatches[] = $tx;
+            }
+        }
+
+        $diffPecas = round($valor - $faltaPagarPecas, 2);
+        $comparacao = 'sem_saldo_pendente_de_pecas';
+        if ($faltaPagarPecas > 0) {
+            if (abs($diffPecas) <= 0.05) {
+                $comparacao = 'bate_exato_com_falta_pagar_das_pecas';
+            } elseif ($diffPecas > 0.05) {
+                $comparacao = 'maior_que_pecas_pode_incluir_frete_ou_credito';
+            } else {
+                $comparacao = 'menor_que_falta_pagar_das_pecas';
+            }
+        }
+
+        // Caso 1: Já estava conciliado e creditado para esta mesma cliente
+        if ($alreadyReconciledForThisUser) {
+            return [
+                'success' => true,
+                'confirmado_no_banco' => true,
+                'auto_conciliado' => false,
+                'ja_creditado_na_carteira' => true,
+                'inter_sync_tempo_real' => $interQuickSynced,
+                'valor_comprovante' => $valor,
+                'transacao' => [
+                    'id' => $alreadyReconciledForThisUser->id,
+                    'data' => Carbon::parse($alreadyReconciledForThisUser->data)->format('d/m/Y'),
+                    'valor' => round((float) ($alreadyReconciledForThisUser->valor ?: $alreadyReconciledForThisUser->valor_bruto), 2),
+                    'origem' => $alreadyReconciledForThisUser->origem,
+                    'descricao' => $alreadyReconciledForThisUser->descricao,
+                ],
+                'comparacao_sacolinha' => [
+                    'falta_pagar_das_pecas' => $faltaPagarPecas,
+                    'diferenca_valor_comprovante_menos_pecas' => $diffPecas,
+                    'status_comparacao' => $comparacao,
+                ],
+            ];
+        }
+
+        // Caso 2: Match Forte em transação pendente!
+        if ($pendingStrongMatch) {
+            $tx = $pendingStrongMatch['tx'];
+
+            // Trava Clube Mania: não auto-concilia se a cliente mencionou clube ou tem mensalidade do mês em aberto
+            $clubeAtivo = DB::table('clube_assinaturas')
+                ->where('user_id', $user->id)
+                ->where('status', 'ativa')
+                ->exists();
+            $clubePagoMes = $clubeAtivo && DB::table('clube_mensalidades')
+                ->where('user_id', $user->id)
+                ->where('competencia_ano', (int) date('Y'))
+                ->where('competencia_mes', (int) date('m'))
+                ->where('status_pagamento', 'pago')
+                ->exists();
+            $possivelClube = $mencionouClube || ($clubeAtivo && !$clubePagoMes);
+
+            $autoConciliado = false;
+            $motivoNaoAuto = null;
+            $novoSaldo = null;
+            $novoFaltaPagar = null;
+
+            if (!$allowAutoReconcile) {
+                $motivoNaoAuto = 'modo_simulacao_somente_leitura';
+            } elseif ($possivelClube) {
+                $motivoNaoAuto = 'possivel_pagamento_clube_pendente_requer_desmembramento';
+            } else {
+                try {
+                    $pessoa = Pessoa::where('user_id', $user->id)->first();
+                    if (!$pessoa) {
+                        $pessoa = Pessoa::create([
+                            'nome' => $user->name,
+                            'tipo' => 'cliente',
+                            'user_id' => $user->id,
+                            'email' => $user->email,
+                            'telefone' => $user->whatsapp ?: $user->phone,
+                            'cpf_cnpj' => $user->cpf,
+                        ]);
+                    }
+
+                    $classifRecarga = ClassificacaoFinanceira::where('id', 84)
+                        ->orWhere('codigo_contabil', '1.04')
+                        ->orWhereRaw('LOWER(nome) = ?', ['recarga de carteira'])
+                        ->first();
+
+                    if ($classifRecarga) {
+                        $obs = 'Auto-conciliado via IA Chat (Match Forte)'
+                            . ($whatsappMessageId ? " | Msg #{$whatsappMessageId}" : '')
+                            . ($nomePagador ? " | Pagador: {$nomePagador}" : '');
+
+                        DB::transaction(function () use ($tx, $classifRecarga, $pessoa, $obs, $whatsappMessageId, $user, $valor, $dataPagamento, $nomePagador) {
+                            app(ConciliacaoService::class)->vincularNovoLancamento(
+                                (int) $tx->id,
+                                (int) $classifRecarga->id,
+                                (int) $pessoa->id,
+                                null,
+                                $obs
+                            );
+
+                            if ($whatsappMessageId) {
+                                DB::table('chat_comprovantes')->updateOrInsert(
+                                    ['whatsapp_message_id' => $whatsappMessageId],
+                                    [
+                                        'user_id' => $user->id,
+                                        'is_comprovante' => 1,
+                                        'status_pagamento' => 'concluido',
+                                        'valor' => $valor,
+                                        'data_pagamento' => $dataPagamento ?: Carbon::parse($tx->data)->toDateString(),
+                                        'nome_pagador' => $nomePagador ? mb_substr($nomePagador, 0, 180) : null,
+                                        'transacao_extrato_id' => (int) $tx->id,
+                                        'updated_at' => now(),
+                                        'created_at' => now(),
+                                    ]
+                                );
+                            }
+                        });
+
+                        $autoConciliado = true;
+
+                        // Recalcula saldo atualizado da carteira após crédito automático
+                        $novoSaldo = round((float) (DB::table('conta_corrente')
+                            ->where('user_id', $user->id)
+                            ->orderByDesc('data_movimentacao')
+                            ->orderByDesc('id')
+                            ->value('saldo_atual') ?? 0), 2);
+
+                        $totalSacolinha = round((float) (DB::table('sacolinhas')
+                            ->where('user_id', $user->id)
+                            ->where('status', '!=', 'pedido')
+                            ->where(function ($q) {
+                                $q->where('brecho_id', 1)->orWhereNull('brecho_id');
+                            })
+                            ->selectRaw('COALESCE(SUM(COALESCE(quantity, 1) * COALESCE(price, 0)), 0) as tot')
+                            ->value('tot') ?? 0), 2);
+
+                        $novoFaltaPagar = round(max(0, $totalSacolinha - $novoSaldo), 2);
+                    }
+                } catch (\Throwable $e) {
+                    Log::error("ChatReceiptExtractorService auto-conciliação falhou tx #{$tx->id}: " . $e->getMessage());
+                    $motivoNaoAuto = 'erro_ao_auto_conciliar';
+                }
+            }
+
+            return [
+                'success' => true,
+                'confirmado_no_banco' => true,
+                'match_forte' => true,
+                'auto_conciliado' => $autoConciliado,
+                'ja_creditado_na_carteira' => $autoConciliado,
+                'motivo_nao_auto_conciliado' => $motivoNaoAuto,
+                'inter_sync_tempo_real' => $interQuickSynced,
+                'valor_comprovante' => $valor,
+                'transacao' => [
+                    'id' => $tx->id,
+                    'data' => Carbon::parse($tx->data)->format('d/m/Y'),
+                    'valor' => round((float) ($tx->valor ?: $tx->valor_bruto), 2),
+                    'origem' => $tx->origem,
+                    'descricao' => $tx->descricao,
+                ],
+                'saldo_atualizado' => $autoConciliado ? [
+                    'novo_saldo_carteira' => $novoSaldo,
+                    'novo_falta_pagar_das_pecas' => $novoFaltaPagar,
+                ] : null,
+                'comparacao_sacolinha' => [
+                    'falta_pagar_das_pecas' => $faltaPagarPecas,
+                    'diferenca_valor_comprovante_menos_pecas' => $diffPecas,
+                    'status_comparacao' => $comparacao,
+                ],
+            ];
+        }
+
+        // Caso 3: Não houve Match Forte (não encontrou no extrato ou nome do pagador não bateu)
+        return [
+            'success' => true,
+            'confirmado_no_banco' => false,
+            'match_forte' => false,
+            'auto_conciliado' => false,
+            'ja_creditado_na_carteira' => false,
+            'inter_sync_tempo_real' => $interQuickSynced,
+            'valor_comprovante' => $valor,
+            'motivo' => !empty($pendingWeakMatches)
+                ? 'valor_encontrado_mas_nome_pagador_nao_conferiu_com_extrato'
+                : 'pagamento_ainda_nao_apareceu_no_extrato',
+            'comparacao_sacolinha' => [
+                'falta_pagar_das_pecas' => $faltaPagarPecas,
+                'diferenca_valor_comprovante_menos_pecas' => $diffPecas,
+                'status_comparacao' => $comparacao,
+            ],
+        ];
     }
 
     protected function downloadMedia(object $message): ?array

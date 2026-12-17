@@ -393,12 +393,27 @@ class ChatAssistantService
             })
             ->slice(-2);
 
+        $latestInboundMediaId = null;
         foreach ($candidateMediaMsgs as $cm) {
             $inlinePart = $this->fetchMediaAsInlineData($cm);
             if ($inlinePart) {
                 $inlineMediaByMsgId[$cm->id] = $inlinePart;
+                $latestInboundMediaId = (int) $cm->id;
             }
         }
+
+        $mencionouClube = $recentMessages
+            ->where('direction', 'inbound')
+            ->slice(-6)
+            ->contains(function ($m) {
+                $b = mb_strtolower((string) ($m->body ?? ''), 'UTF-8');
+                return str_contains($b, 'clube') || str_contains($b, 'mensalidade') || str_contains($b, 'assinatura');
+            });
+
+        $toolContext = [
+            'latest_media_msg_id' => $latestInboundMediaId,
+            'mencionou_clube' => $mencionouClube,
+        ];
 
         $contents = [];
         foreach ($recentMessages as $m) {
@@ -521,7 +536,7 @@ class ChatAssistantService
                             $fnName = (string) ($fc['name'] ?? '');
                             $args = (array) ($fc['args'] ?? []);
 
-                            $toolResult = $this->executeTool($fnName, $args, $user, $snapshot);
+                            $toolResult = $this->executeTool($fnName, $args, $user, $snapshot, $toolContext);
                             $toolsUsed[] = [
                                 'tool' => $fnName,
                                 'args' => $args,
@@ -613,14 +628,20 @@ SEGURANÇA E ANTI-ALUCINAÇÃO (INVIOLÁVEL):
    - Apresente as opções mais econômicas/principais de forma clara (ex: transportadora, prazo e valor) e, se faltar valor de peças (`falta_pagar_das_pecas > 0`), mostre a soma certinha: peças faltantes + frete = total.
    - Se ela NÃO tem CEP cadastrado e não informou, peça o CEP de forma simpática.
 3. Quando a cliente enviar imagem ou PDF de *comprovante de pagamento*:
-   - Você CONSEGUE ler a imagem/PDF enviada em anexo! Extraia o *valor pago*, *data*, *status* (se é PIX concluído/efetuado ou apenas *agendado*) e *destinatário* (deve ser Minha Mania, Eloalef Comercio, Grasielle, Adriel ou chave mania@maniademelissa.com).
-   - Se o comprovante mostrar *PIX agendado / pendente*: avise a cliente educadamente que ele aparece como agendado (ainda não efetivado) e que assim que concluir a equipe confere.
+   - Você CONSEGUE ler a imagem/PDF enviada em anexo! Extraia o *valor pago*, *data*, *status* (se é PIX concluído/efetuado ou apenas *agendado*), *nome completo do pagador* e *destinatário* (deve ser Minha Mania, Eloalef Comercio, Grasielle, Adriel ou chave mania@maniademelissa.com).
+   - Se o comprovante mostrar *PIX agendado / pendente*: avise a cliente educadamente que ele aparece como agendado (ainda não efetivado) e que assim que concluir o banco confirma.
    - Se o destinatário NÃO parecer ser a Minha Mania / Eloalef: alerte educadamente e chame `escalar_para_humano`.
-   - SEMPRE chame `verificar_pagamento_extrato(valor, nome_pagador, data_pagamento)` com o valor exato lido no comprovante!
-   - Compare o valor lido no comprovante com `falta_pagar_das_pecas` (ou com `falta_pagar_das_pecas + frete` se houver uma opção de frete combinada na conversa):
-     * Se o valor *bate* e já apareceu no extrato (`encontrado_no_extrato = true`): diga que conferiu o comprovante de *R$ X*, que o valor bate certinho e já consta no nosso extrato — e que a equipe já vai dar baixa/separar o envio!
-     * Se o valor *bate*, mas ainda não sincronizou no extrato (`encontrado_no_extrato = false`): diga que conferiu o comprovante de *R$ X*, que o valor bate certinho com o total, e que já deixou para a equipe confirmar no banco e dar baixa/enviar! (NUNCA diga que o lançamento já foi feito na carteira.)
-     * Se o valor *NÃO bate* (ex.: pagou a menos ou houve diferença clara): informe com gentileza o valor que você leu no comprovante, o valor esperado e a diferença exata. Se houver dúvida ou divergência que precise de revisão manual, chame `escalar_para_humano`.
+   - SEMPRE chame `verificar_pagamento_extrato(valor, nome_pagador, data_pagamento)` passando o valor exato e o nome completo do pagador lido no comprovante! Essa ferramenta consulta o banco em tempo real e, quando houver Match Forte, já concilia e credita o valor na carteira da cliente automaticamente.
+   - Responda conforme o retorno de `verificar_pagamento_extrato`:
+     * Se `confirmado_no_banco = true` E (`auto_conciliado = true` OU `ja_creditado_na_carteira = true`):
+       - **FAÇA O SERVIÇO COMPLETO — NÃO diga "a equipe vai conferir no extrato"!**
+       - Confirme diretamente: que o PIX de *R$ X* já entrou na conta e já está creditado na carteira dela ✅!
+       - Informe de forma clara se quitou as peças (use `saldo_atualizado.novo_saldo_carteira` e `saldo_atualizado.novo_falta_pagar_das_pecas` se presentes) ou se ainda restou alguma diferença exata.
+       - **IMPORTANTE:** Se a cliente pediu *envio / fechar caixinha* junto com o comprovante, chame `escalar_para_humano("📦 PIX de R$ X confirmado e creditado na carteira — cliente pediu envio da caixinha")` e diga à cliente que o pagamento já está 100% confirmado e creditado, e que a equipe já recebeu o aviso para separar e despachar a caixinha dela! 📦✨
+     * Se `confirmado_no_banco = true`, mas `auto_conciliado = false` (ex.: `possivel_pagamento_clube_pendente_requer_desmembramento`):
+       - Confirme diretamente que o PIX de *R$ X* já caiu certinho na nossa conta ✅, e diga que a equipe vai só finalizar o lançamento (ex.: Clube/carteira) e/ou preparar o envio.
+     * Se `confirmado_no_banco = false` (ainda não apareceu na atualização do banco ou nome do pagador divergiu):
+       - Diga com simpatia que recebeu o comprovante de *R$ X* (informe também se o valor bate ou se há diferença sobre o esperado) e que, como ainda não apareceu na atualização automática do banco, já deixou para a equipe conferir rapidinho ✅.
    - Se a imagem/PDF enviada *NÃO* for comprovante (ex.: foto de peça, print de live, avaria/defeito): responda conforme o contexto e, se for avaria/reclamação/dúvida de estoque, chame `escalar_para_humano`.
 4. QUANDO CHAMAR `escalar_para_humano(motivo)` (OBRIGATÓRIO):
    - Pedido para *retirar, cancelar ou trocar* alguma peça da sacolinha (ex: "não pedi essa calça", "tira esse item").
@@ -721,7 +742,7 @@ PROMPT;
         ];
     }
 
-    protected function executeTool(string $name, array $args, User $user, array $snapshot = []): array
+    protected function executeTool(string $name, array $args, User $user, array $snapshot = [], array $toolContext = []): array
     {
         try {
             if ($name === 'simular_frete_sacolinha') {
@@ -827,73 +848,20 @@ PROMPT;
 
             if ($name === 'verificar_pagamento_extrato') {
                 $valor = round((float) ($args['valor'] ?? 0), 2);
-                if ($valor <= 0) {
-                    return ['success' => false, 'message' => 'Valor do comprovante inválido.'];
-                }
-
-                $dataPag = trim((string) ($args['data_pagamento'] ?? ''));
-                $nomePagador = trim((string) ($args['nome_pagador'] ?? ''));
-
-                $fromDate = now()->subDays(7)->toDateString();
-                $toDate = now()->addDay()->toDateString();
-                if ($dataPag !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataPag)) {
-                    try {
-                        $dt = Carbon::parse($dataPag);
-                        $fromDate = $dt->copy()->subDays(2)->toDateString();
-                        $toDate = $dt->copy()->addDays(2)->toDateString();
-                    } catch (\Throwable $e) {
-                        // mantém janela padrão de 7 dias
-                    }
-                }
-
-                $minVal = $valor - 0.05;
-                $maxVal = $valor + 0.05;
-
-                $matches = DB::table('transacoes_extrato')
-                    ->whereDate('data', '>=', $fromDate)
-                    ->whereDate('data', '<=', $toDate)
-                    ->where(function ($q) use ($minVal, $maxVal) {
-                        $q->whereBetween('valor', [$minVal, $maxVal])
-                          ->orWhereBetween('valor_bruto', [$minVal, $maxVal])
-                          ->orWhereBetween('valor_liquido', [$minVal, $maxVal]);
-                    })
-                    ->orderByDesc('data')
-                    ->orderByDesc('id')
-                    ->limit(5)
-                    ->get(['id', 'data', 'descricao', 'valor', 'valor_bruto', 'origem', 'status']);
-
+                $dataPag = trim((string) ($args['data_pagamento'] ?? '')) ?: null;
+                $nomePagador = trim((string) ($args['nome_pagador'] ?? '')) ?: null;
                 $faltaPecas = round((float) ($snapshot['carteira']['falta_pagar_das_pecas'] ?? 0), 2);
-                $diffPecas = round($valor - $faltaPecas, 2);
 
-                $comparacao = 'sem_saldo_pendente_de_pecas';
-                if ($faltaPecas > 0) {
-                    if (abs($diffPecas) <= 0.05) {
-                        $comparacao = 'bate_exato_com_falta_pagar_das_pecas';
-                    } elseif ($diffPecas > 0.05) {
-                        $comparacao = 'maior_que_pecas_pode_incluir_frete_ou_credito';
-                    } else {
-                        $comparacao = 'menor_que_falta_pagar_das_pecas';
-                    }
-                }
-
-                return [
-                    'success' => true,
-                    'valor_comprovante' => $valor,
-                    'nome_pagador_informado' => $nomePagador ?: null,
-                    'encontrado_no_extrato' => $matches->isNotEmpty(),
-                    'transacoes_compativeis' => $matches->take(3)->map(fn ($t) => [
-                        'data' => $t->data ? Carbon::parse($t->data)->format('d/m/Y') : null,
-                        'valor' => round((float) ($t->valor ?: $t->valor_bruto), 2),
-                        'origem' => $t->origem,
-                        'descricao' => $t->descricao,
-                        'status' => $t->status,
-                    ])->values()->toArray(),
-                    'comparacao_sacolinha' => [
-                        'falta_pagar_das_pecas' => $faltaPecas,
-                        'diferenca_valor_comprovante_menos_pecas' => $diffPecas,
-                        'status_comparacao' => $comparacao,
-                    ],
-                ];
+                return app(ChatReceiptExtractorService::class)->verifyAndAutoReconcile(
+                    $user,
+                    $valor,
+                    $nomePagador,
+                    $dataPag,
+                    $toolContext['latest_media_msg_id'] ?? null,
+                    (bool) ($toolContext['mencionou_clube'] ?? false),
+                    $faltaPecas,
+                    true
+                );
             }
 
             if ($name === 'escalar_para_humano') {
