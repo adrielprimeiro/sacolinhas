@@ -7,6 +7,9 @@ use Illuminate\Support\Facades\Log;
 
 class MelhorEnvioService
 {
+    /** Limite do Melhor Envio para valor segurado em envios nao comerciais (declaracao de conteudo). */
+    public const NON_COMMERCIAL_INSURANCE_LIMIT = 1500.00;
+
     protected $baseUrl;
     protected $token;
     protected $cepOrigem;
@@ -67,7 +70,7 @@ class MelhorEnvioService
 
         if (isset($packageData['insurance_value']) && (float) $packageData['insurance_value'] > 0) {
             $payload['options'] = [
-                'insurance_value' => round((float) $packageData['insurance_value'], 2),
+                'insurance_value' => round(min((float) $packageData['insurance_value'], self::NON_COMMERCIAL_INSURANCE_LIMIT), 2),
                 'receipt' => false,
                 'own_hand' => false,
             ];
@@ -242,6 +245,8 @@ class MelhorEnvioService
         $cidade = $user->cidade ?? 'São Paulo';
         $estado = $user->estado ?? 'SP';
 
+        $isNonCommercial = !($pedido->notaFiscal && $pedido->notaFiscal->isAutorizada());
+
         $payload = [
             'service' => $serviceId,
             'agency' => null, // Opcional, a não ser que seja Jadlog e não tenha coleta
@@ -289,7 +294,10 @@ class MelhorEnvioService
                 ]
             ],
             'options' => [
-                'insurance_value' => (float)($pedido->valor_total ?? 10.00),
+                // Envio nao comercial (sem NF-e autorizada): Melhor Envio limita o seguro a R$ 1.500,00 (E-CRT-0001)
+                'insurance_value' => $isNonCommercial
+                    ? min((float)($pedido->valor_total ?? 10.00), self::NON_COMMERCIAL_INSURANCE_LIMIT)
+                    : (float)($pedido->valor_total ?? 10.00),
                 'receipt' => false,
                 'own_hand' => false,
                 'reverse' => false,
