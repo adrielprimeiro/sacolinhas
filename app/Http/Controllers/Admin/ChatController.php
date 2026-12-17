@@ -190,7 +190,7 @@ class ChatController extends Controller
 				$m->has_media = !empty($m->media_url);
 				$m->download_url = $m->has_media ? route('admin.chat.download', ['id' => $m->id]) : null;
 				if (($m->message_type ?? '') === 'ai_chat' && empty($m->admin_name)) {
-					$m->admin_name = '🤖 Assistente IA';
+					$m->admin_name = 'Mani da Mania';
 				}
 
 				$m->wa_ui = $this->resolveWhatsappUiForMessage($m, $clientFirstName);

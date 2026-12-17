@@ -767,8 +767,21 @@ function renderMessages(messages, scrollToBottom = true) {
 			}
 
 			const adminLabel = document.createElement('span');
-			adminLabel.className = 'wa-sender-name ms-auto';
-			adminLabel.textContent = msg.admin_name ? msg.admin_name : 'Sistema';
+			adminLabel.className = 'wa-sender-name ms-auto d-inline-flex align-items-center gap-1';
+			if (msg.message_type === 'ai_chat' || msg.admin_name === 'Mani da Mania') {
+				const av = document.createElement('img');
+				av.src = '/images/mani-avatar.jpg';
+				av.alt = 'Mani da Mania';
+				av.style.width = '18px';
+				av.style.height = '18px';
+				av.style.borderRadius = '50%';
+				av.style.objectFit = 'cover';
+				av.style.border = '1px solid #f472b6';
+				adminLabel.appendChild(av);
+			}
+			const lblSpan = document.createElement('span');
+			lblSpan.textContent = msg.admin_name ? msg.admin_name : 'Sistema';
+			adminLabel.appendChild(lblSpan);
 
 			senderBar.appendChild(pillsWrap);
 			senderBar.appendChild(adminLabel);
@@ -1237,16 +1250,17 @@ async function loadAiConfig() {
 function renderAiGlobalButton() {
 	const btn = document.getElementById('aiGlobalBtn');
 	if (!btn) return;
+	const maniImg = '<img src="/images/mani-avatar.jpg" alt="Mani da Mania" style="width:16px;height:16px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:4px;border:1px solid rgba(255,255,255,0.6);">';
 	if (aiConfigState.mode === 'auto') {
-		btn.textContent = '⚡ IA: Auto';
+		btn.innerHTML = maniImg + 'Mani: Auto';
 		btn.style.background = '#15803d';
 		btn.style.color = '#ffffff';
 	} else if (aiConfigState.mode === 'test') {
-		btn.textContent = '🧪 IA: Teste';
+		btn.innerHTML = maniImg + 'Mani: Teste';
 		btn.style.background = '#b45309';
 		btn.style.color = '#ffffff';
 	} else {
-		btn.textContent = '🤖 IA: Off';
+		btn.innerHTML = maniImg + 'Mani: Off';
 		btn.style.background = '#1f2937';
 		btn.style.color = '#ffffff';
 	}
@@ -1418,7 +1432,10 @@ async function requestAiSuggestion() {
 <div id="aiConfigModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:10050; align-items:center; justify-content:center; padding:16px;">
 	<div style="background:#ffffff; color:#111827; border-radius:14px; width:100%; max-width:440px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,0.3);">
 		<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
-			<h5 style="margin:0; font-weight:700; color:#111827;">🤖 Assistente IA do Chat</h5>
+			<h5 style="margin:0; font-weight:700; color:#111827; display:flex; align-items:center; gap:8px;">
+				<img src="/images/mani-avatar.jpg" alt="Mani da Mania" style="width:32px; height:32px; border-radius:50%; object-fit:cover; border:2px solid #f472b6;">
+				<span>Mani da Mania</span>
+			</h5>
 			<button type="button" onclick="closeAiConfigModal()" style="background:transparent; border:none; color:#374151; font-size:1.3rem; font-weight:700; cursor:pointer;">×</button>
 		</div>
 		<div style="display:flex; flex-direction:column; gap:12px;">
