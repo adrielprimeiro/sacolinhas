@@ -71,6 +71,47 @@ class User extends Authenticatable
      */
     protected static function booted()
     {
+        static::saving(function ($user) {
+            $cleanCep = \App\Services\CepLookupService::normalizeCep($user->cep ?? '');
+            if (strlen($cleanCep) !== 8) {
+                return;
+            }
+
+            $estadoAtual = strtoupper(trim((string) ($user->estado ?? '')));
+            $ufInvalida  = !\App\Services\CepLookupService::isValidUf($estadoAtual);
+            $precisaEnriquecer = $ufInvalida
+                || trim((string) ($user->cidade ?? '')) === ''
+                || trim((string) ($user->bairro ?? '')) === ''
+                || trim((string) ($user->endereco ?? '')) === ''
+                || $user->isDirty('cep');
+
+            if (!$precisaEnriquecer) {
+                if ($estadoAtual !== ($user->estado ?? '')) {
+                    $user->estado = $estadoAtual;
+                }
+                return;
+            }
+
+            $cepData = \App\Services\CepLookupService::lookup($cleanCep);
+            if (!$cepData) {
+                return;
+            }
+
+            $ufDivergente = ($estadoAtual !== $cepData['estado']);
+            if ($ufInvalida || $ufDivergente) {
+                $user->estado = $cepData['estado'];
+            }
+            if (trim((string) ($user->cidade ?? '')) === '' || $ufDivergente) {
+                $user->cidade = $cepData['cidade'];
+            }
+            if (trim((string) ($user->bairro ?? '')) === '' && $cepData['bairro'] !== '') {
+                $user->bairro = $cepData['bairro'];
+            }
+            if (trim((string) ($user->endereco ?? '')) === '' && $cepData['endereco'] !== '') {
+                $user->endereco = $cepData['endereco'];
+            }
+        });
+
         static::created(function ($user) {
             if ($user->role === 'client') {
                 \App\Models\Pessoa::firstOrCreate(

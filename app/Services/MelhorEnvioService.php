@@ -236,14 +236,16 @@ class MelhorEnvioService
             return ['success' => false, 'message' => 'Melhor Envio não conectado ou token expirado. Por favor, conecte ao Melhor Envio.'];
         }
 
-        $cepDestino = preg_replace('/[^0-9]/', '', $user->cep ?? '');
         $cepOrigem = preg_replace('/[^0-9]/', '', $this->cepOrigem);
-        
-        $rua = $user->endereco ?? 'Rua Padrão';
-        $numero = $user->numero_endereco ?? 'S/N';
-        $bairro = $user->bairro ?? 'Centro';
-        $cidade = $user->cidade ?? 'São Paulo';
-        $estado = $user->estado ?? 'SP';
+
+        // Resolve endereço oficial pelo CEP (preenche campos vazios e corrige UF/cidade divergentes automaticamente)
+        $addr = CepLookupService::resolveAddressForUser($user, true);
+        $cepDestino = $addr['cep'];
+        $rua        = $addr['endereco'];
+        $numero     = $addr['numero'];
+        $bairro     = $addr['bairro'];
+        $cidade     = $addr['cidade'];
+        $estado     = $addr['estado'];
 
         $isNonCommercial = !($pedido->notaFiscal && $pedido->notaFiscal->isAutorizada());
 
