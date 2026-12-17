@@ -6478,7 +6478,7 @@
         const starClass = isMarked ? 'fas fa-star text-amber-400 text-lg' : 'far fa-star text-gray-500 hover:text-amber-400 text-lg';
         const rawClientName = msg.user_name || msg.user_apelido || '';
         const waPhoneBadge = (isWhatsApp && msg.host_account)
-            ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold" style="background-color:#dcfce7;color:#14532d;border:1px solid #86efac;"><i class="fab fa-whatsapp mr-0.5"></i>${escapeHtml(msg.host_account)}</span>`
+            ? `<button type="button" onclick="event.stopPropagation(); applyWhatsappPhoneToPreReg('${escapeHtml(msg.host_account)}')" title="Clique para preencher este telefone no Cadastro Prévio aberto (ou copiar)" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer hover:brightness-95 transition" style="background-color:#dcfce7;color:#14532d;border:1px solid #86efac;"><i class="fab fa-whatsapp mr-0.5"></i>${escapeHtml(msg.host_account)}</button>`
             : (isInstaDm
                 ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold" style="background-color:#fae8ff;color:#701a75;border:1px solid #e879f9;"><i class="fas fa-paper-plane mr-0.5"></i>IG Direct</span>`
                 : '');
@@ -6498,12 +6498,12 @@
                     <div class="flex items-center justify-between gap-2 mb-1.5">
                         <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                             <button type="button" 
-                                    onclick="event.stopPropagation(); startPreRegIg('${escapeHtml(cleanUser)}', '${msg.plataforma || 'instagram'}')" 
-                                    title="${rawClientName ? 'Cliente cadastrada: ' + escapeHtml(rawClientName) : 'Clique para cadastro prévio de ' + escapeHtml(cleanUser)}" 
+                                    onclick="event.stopPropagation(); ${isWhatsApp ? `applyWhatsappPhoneToPreReg('${escapeHtml(msg.host_account || '')}')` : `startPreRegIg('${escapeHtml(cleanUser)}', '${msg.plataforma || 'instagram'}')`}" 
+                                    title="${isWhatsApp ? 'Clique para usar o telefone ' + escapeHtml(msg.host_account || '') + ' no Cadastro Prévio' : (rawClientName ? 'Cliente cadastrada: ' + escapeHtml(rawClientName) : 'Clique para cadastro prévio de ' + escapeHtml(cleanUser))}" 
                                     class="${userClass} hover:opacity-80 underline-offset-2 transition cursor-pointer inline-flex items-center gap-1 group text-left border-0 bg-transparent p-0" 
                                     style="font-size: ${fontSizes.username}; font-weight: 800;">
                                 <span>${isWhatsApp ? escapeHtml(cleanUser) : '@' + escapeHtml(cleanUser)}</span>
-                                <i class="fas fa-user-plus text-[10px] opacity-0 group-hover:opacity-100 text-indigo-400 transition ml-0.5" title="Cadastro prévio"></i>
+                                <i class="fas ${isWhatsApp ? 'fa-phone-alt' : 'fa-user-plus'} text-[10px] opacity-0 group-hover:opacity-100 text-indigo-400 transition ml-0.5" title="${isWhatsApp ? 'Usar este telefone' : 'Cadastro prévio'}"></i>
                             </button>
                             ${waPhoneBadge}
                             ${msg.user_id ? (
@@ -7620,7 +7620,39 @@
                 box.style.backgroundColor = '#ecfdf5';
                 box.style.borderColor = '#059669';
             }
+        } else if (type === 'error') {
+            badge.style.backgroundColor = '#fee2e2';
+            badge.style.borderColor = '#ef4444';
+            badge.style.color = '#991b1b';
+            if (pingDot) pingDot.style.display = 'none';
+            if (box) {
+                box.style.backgroundColor = '#fef2f2';
+                box.style.borderColor = '#ef4444';
+            }
         }
+    }
+
+    function applyWhatsappPhoneToPreReg(rawPhone) {
+        const digits = String(rawPhone || '').replace(/\D/g, '');
+        if (!digits) return;
+        const formatted = formatPhoneMask(digits);
+
+        if (window.activePreReg && !window.activePreReg.isSaved) {
+            const phoneInput = document.getElementById('pre-reg-phone-input');
+            if (phoneInput) {
+                phoneInput.value = formatted;
+                setPreRegStatus('detected', 'Zap preenchido!');
+                showToast(`Telefone ${formatted} preenchido para @${window.activePreReg.username} — clique em Salvar!`);
+                const saveBtn = document.getElementById('pre-reg-save-btn');
+                if (saveBtn) saveBtn.focus();
+                return;
+            }
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(digits).catch(() => {});
+        }
+        showToast(`Telefone ${formatted} copiado! Clique primeiro no @ da cliente para abrir o Cadastro Prévio.`);
     }
 
     function startPreRegIg(username, platform) {
@@ -7719,16 +7751,24 @@
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
+                'Accept': 'application/json',
                 'X-CSRF-TOKEN': csrfToken
             },
             body: JSON.stringify({
                 username: targetUsername,
                 phone: phoneDigits,
                 platform: targetPlatform,
-                live_id: liveId
+                live_id: liveId ? parseInt(liveId, 10) : null
             })
         })
-        .then(res => res.json())
+        .then(async res => {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok && !data.message) {
+                const firstErr = data.errors ? Object.values(data.errors).flat()[0] : null;
+                data.message = firstErr || `Falha HTTP ${res.status}`;
+            }
+            return data;
+        })
         .then(data => {
             if (saveBtn) {
                 saveBtn.disabled = false;
@@ -7778,7 +7818,9 @@
                     fetchChatFeed(true);
                 }
             } else {
-                showToast('Erro ao cadastrar: ' + (data.message || 'Erro desconhecido'), 'error');
+                const errMsg = data.message || 'Erro desconhecido';
+                setPreRegStatus('error', 'Erro ao salvar');
+                showToast('Erro ao cadastrar: ' + errMsg, 'error');
             }
         })
         .catch(err => {
@@ -7787,6 +7829,7 @@
                 saveBtn.innerHTML = `<i class="fas fa-check text-xs"></i> <span>Salvar</span>`;
             }
             console.error('Erro ao salvar pré-cadastro:', err);
+            setPreRegStatus('error', 'Falha de rede');
             showToast('Erro de conexão ao salvar pré-cadastro.', 'error');
         });
     }

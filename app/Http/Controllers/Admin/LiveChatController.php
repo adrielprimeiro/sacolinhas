@@ -3514,20 +3514,108 @@ class LiveChatController extends Controller
     }
 
     /**
+     * Busca usuário por telefone considerando variações com/sem DDI 55 e com/sem 9º dígito móvel brasileiro.
+     */
+    protected function findUserByPhoneCandidates(string $rawPhone): ?User
+    {
+        $candidates = \App\Http\Controllers\Api\MetaWhatsappWebhookController::buildPhoneCandidates($rawPhone);
+        if (empty($candidates)) {
+            return null;
+        }
+
+        $users = User::query()
+            ->whereIn('whatsapp', $candidates)
+            ->orWhereIn('phone', $candidates)
+            ->orWhereIn('telefone_principal', $candidates)
+            ->get();
+
+        if ($users->count() <= 1) {
+            return $users->first();
+        }
+
+        return $users->sortByDesc(function ($u) {
+            return (int) (DB::table('sacolinhas')->where('user_id', $u->id)->max('live_id') ?? 0);
+        })->first();
+    }
+
+    /**
+     * Vincula retroativamente mensagens do WhatsApp recebidas antes do cadastro do cliente (user_id IS NULL).
+     */
+    protected function backfillOrphanWhatsappMessagesForUser(User $user, ?string $extraPhone = null, ?int $liveId = null): int
+    {
+        try {
+            $phones = array_filter([
+                $extraPhone,
+                $user->whatsapp,
+                $user->phone,
+                $user->telefone_principal,
+            ]);
+
+            $candidates = [];
+            foreach ($phones as $p) {
+                $candidates = array_merge(
+                    $candidates,
+                    \App\Http\Controllers\Api\MetaWhatsappWebhookController::buildPhoneCandidates((string) $p)
+                );
+            }
+            $candidates = array_values(array_unique(array_filter($candidates)));
+            if (empty($candidates)) {
+                return 0;
+            }
+
+            $fromCandidates = array_map(
+                fn ($c) => 'whatsapp:+' . (str_starts_with($c, '55') ? $c : '55' . $c),
+                $candidates
+            );
+
+            $query = DB::table('whatsapp_messages')
+                ->whereNull('user_id')
+                ->where(function ($q) use ($candidates, $fromCandidates) {
+                    $q->whereIn('wa_id', $candidates)
+                        ->orWhereIn('from', $fromCandidates);
+                });
+
+            $updates = ['user_id' => $user->id];
+            if ($liveId) {
+                $rows = (clone $query)->get(['id', 'live_id']);
+                $count = 0;
+                foreach ($rows as $row) {
+                    DB::table('whatsapp_messages')
+                        ->where('id', $row->id)
+                        ->update([
+                            'user_id' => $user->id,
+                            'live_id' => $row->live_id ?: $liveId,
+                        ]);
+                    $count++;
+                }
+                return $count;
+            }
+
+            return $query->update($updates);
+        } catch (\Throwable $e) {
+            Log::warning('backfillOrphanWhatsappMessagesForUser erro: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
      * Auto-cadastra um cliente com os dados da live e telefone detectado
      */
     public function autoRegisterClientFromLive($username, $phone, $platform = 'instagram', $liveId = null)
     {
         $cleanUser = UserSocialHandle::normalizeUsername($username);
         $cleanPhone = preg_replace('/\D/', '', (string) $phone);
+        if (strlen($cleanPhone) >= 12 && str_starts_with($cleanPhone, '55')) {
+            $cleanPhone = substr($cleanPhone, 2);
+        }
+        if (strlen($cleanPhone) === 10 && in_array($cleanPhone[2] ?? '', ['6', '7', '8', '9'], true)) {
+            $cleanPhone = substr($cleanPhone, 0, 2) . '9' . substr($cleanPhone, 2);
+        }
         $plat = UserSocialHandle::normalizePlatform($platform);
         if (empty($cleanUser) || empty($cleanPhone)) return null;
 
-        // Verificar se já existe por telefone ou username (incluindo múltiplos handles e YouTube)
-        $existing = User::where('whatsapp', $cleanPhone)
-            ->orWhere('phone', $cleanPhone)
-            ->orWhere('telefone_principal', $cleanPhone)
-            ->first();
+        // Verificar se já existe por telefone (com/sem 9º dígito) ou username (incluindo múltiplos handles e YouTube)
+        $existing = $this->findUserByPhoneCandidates($cleanPhone);
 
         if (!$existing) {
             $existing = $this->findUserByUsername($cleanUser, $plat);
@@ -3538,10 +3626,19 @@ class LiveChatController extends Controller
             if (empty($existing->whatsapp)) $update['whatsapp'] = $cleanPhone;
             if (empty($existing->phone)) $update['phone'] = $cleanPhone;
             if (empty($existing->telefone_principal)) $update['telefone_principal'] = $cleanPhone;
+            if (str_starts_with((string) $existing->name, 'WhatsApp ') || !preg_match('/\p{L}{2,}/u', (string) $existing->name)) {
+                $update['name'] = '@' . $cleanUser;
+                $update['nome_cliente'] = $cleanUser;
+                $update['apelido'] = $cleanUser;
+            }
             if (!empty($update)) {
                 $existing->update($update);
             }
             $existing->attachSocialHandle($plat, $cleanUser);
+            $this->backfillOrphanWhatsappMessagesForUser($existing, $cleanPhone, $liveId ? (int) $liveId : null);
+            if ($liveId) {
+                $this->syncPendingItemsForUser($liveId, $existing, $cleanUser);
+            }
             $this->bumpLiveUsersCacheVersion();
             return $existing;
         }
@@ -3578,6 +3675,16 @@ class LiveChatController extends Controller
         $user = User::create($userData);
         $user->attachSocialHandle($plat, $cleanUser, true);
 
+        \App\Models\ClienteLimite::firstOrCreate(
+            ['user_id' => $user->id],
+            [
+                'limite_credito' => 300.00,
+                'limite_utilizado' => 0.00,
+                'limite_disponivel' => 300.00,
+                'ativo' => true,
+            ]
+        );
+
         if ($brechoId > 1) {
             \Illuminate\Support\Facades\DB::table('brecho_clientes')->insertOrIgnore([
                 'brecho_id' => $brechoId,
@@ -3594,6 +3701,11 @@ class LiveChatController extends Controller
         $filename = "avatars/{$safeAvatarKey}.jpg";
         if ($safeAvatarKey !== '' && Storage::disk('public')->exists($filename)) {
             $user->update(['photo' => $filename]);
+        }
+
+        $this->backfillOrphanWhatsappMessagesForUser($user, $cleanPhone, $liveId ? (int) $liveId : null);
+        if ($liveId) {
+            $this->syncPendingItemsForUser($liveId, $user, $cleanUser);
         }
 
         $this->bumpLiveUsersCacheVersion();
@@ -3894,7 +4006,7 @@ class LiveChatController extends Controller
     {
         $validated = $request->validate([
             'username' => 'required|string|max:255',
-            'platform' => 'required|in:instagram,tiktok,youtube',
+            'platform' => 'required|in:instagram,tiktok,youtube,whatsapp,instagram_dm',
             'user_id' => 'required|exists:users,id',
             'live_id' => 'nullable|integer'
         ]);
@@ -3960,6 +4072,7 @@ class LiveChatController extends Controller
                 if ($liveId) {
                     $this->syncPendingItemsForUser($liveId, $user, $cleanUser);
                 }
+                $this->backfillOrphanWhatsappMessagesForUser($user, null, $liveId ? (int) $liveId : null);
             });
 
             $this->bumpLiveUsersCacheVersion();
@@ -3995,14 +4108,16 @@ class LiveChatController extends Controller
         $validated = $request->validate([
             'username' => 'required|string|max:255',
             'phone' => 'required|string|min:8|max:30',
-            'platform' => 'nullable|string|in:instagram,tiktok,youtube',
+            'platform' => 'nullable|string|in:instagram,tiktok,youtube,whatsapp,instagram_dm',
             'live_id' => 'nullable|integer'
         ]);
 
         try {
             $username = trim($validated['username']);
             $cleanUser = UserSocialHandle::normalizeUsername($username);
-            $platform = UserSocialHandle::normalizePlatform($validated['platform'] ?? 'instagram');
+            $rawPlat = strtolower(trim((string) ($validated['platform'] ?? 'instagram')));
+            $isWhatsappOnlyInput = ($rawPlat === 'whatsapp');
+            $platform = UserSocialHandle::normalizePlatform($rawPlat);
             $rawPhone = $validated['phone'];
             $phoneDigits = preg_replace('/\D/', '', $rawPhone);
             $liveId = $validated['live_id'] ?? null;
@@ -4018,18 +4133,17 @@ class LiveChatController extends Controller
             if (strlen($phoneDigits) >= 12 && substr($phoneDigits, 0, 2) === '55') {
                 $phoneDigits = substr($phoneDigits, 2);
             }
+            if (strlen($phoneDigits) === 10 && in_array($phoneDigits[2] ?? '', ['6', '7', '8', '9'], true)) {
+                $phoneDigits = substr($phoneDigits, 0, 2) . '9' . substr($phoneDigits, 2);
+            }
 
             DB::beginTransaction();
 
-            // 1. Procurar cliente por telefone primeiro (whatsapp / phone / telefone_principal)
-            $user = User::where(function($q) use ($phoneDigits) {
-                $q->where('phone', $phoneDigits)
-                  ->orWhere('whatsapp', $phoneDigits)
-                  ->orWhere('telefone_principal', $phoneDigits);
-            })->first();
+            // 1. Procurar cliente por telefone primeiro (incluindo variações com/sem 9º dígito)
+            $user = $this->findUserByPhoneCandidates($phoneDigits);
 
             // 2. Se não achou por telefone, procurar por username na plataforma (incluindo múltiplos handles e YouTube)
-            if (!$user) {
+            if (!$user && !$isWhatsappOnlyInput) {
                 $user = $this->findUserByUsername($cleanUser, $platform);
             }
 
@@ -4041,43 +4155,58 @@ class LiveChatController extends Controller
                     $updates['phone'] = $phoneDigits;
                     $updates['telefone_principal'] = $phoneDigits;
                 }
+                if (!$isWhatsappOnlyInput && (str_starts_with((string) $user->name, 'WhatsApp ') || !preg_match('/\p{L}{2,}/u', (string) $user->name))) {
+                    $updates['name'] = '@' . $cleanUser;
+                    $updates['nome_cliente'] = $cleanUser;
+                    $updates['apelido'] = $cleanUser;
+                }
                 if (!empty($updates)) {
                     $user->update($updates);
                 }
-                $user->attachSocialHandle($platform, $cleanUser);
+                if (!$isWhatsappOnlyInput && preg_match('/[\p{L}\p{N}]/u', $cleanUser)) {
+                    $user->attachSocialHandle($platform, $cleanUser);
+                }
             } else {
                 // Criar novo Cliente
-                $nomeFormatado = '@' . $cleanUser;
+                $hasHandle = !$isWhatsappOnlyInput && preg_match('/[\p{L}\p{N}]/u', $cleanUser);
+                $nomeFormatado = $hasHandle ? ('@' . $cleanUser) : ('WhatsApp ' . $phoneDigits);
                 $nomeParaEmail = strtolower(preg_replace('/[^a-z0-9]/', '', $cleanUser));
-                $emailAutomatico = ($nomeParaEmail ?: 'cliente' . time()) . '@mania.com';
+                $emailAutomatico = ($nomeParaEmail ?: 'cliente_' . $phoneDigits) . '@mania.com';
                 if (User::where('email', $emailAutomatico)->exists()) {
-                    $emailAutomatico = ($nomeParaEmail ?: 'cliente') . '_' . time() . '@mania.com';
+                    $emailAutomatico = ($nomeParaEmail ?: 'cliente_' . $phoneDigits) . '_' . time() . '@mania.com';
                 }
 
                 $user = Cliente::create([
                     'name' => $nomeFormatado,
-                    'nome_cliente' => $cleanUser,
-                    'apelido' => $cleanUser,
+                    'nome_cliente' => $hasHandle ? $cleanUser : $nomeFormatado,
+                    'apelido' => $hasHandle ? $cleanUser : $phoneDigits,
                     'email' => $emailAutomatico,
                     'password' => Hash::make('123456'),
                     'role' => 'client',
-                    'instagram' => $platform === 'instagram' ? $cleanUser : null,
-                    'tiktok' => $platform === 'tiktok' ? $cleanUser : null,
-                    'youtube' => $platform === 'youtube' ? $cleanUser : null,
+                    'instagram' => ($hasHandle && $platform === 'instagram') ? $cleanUser : null,
+                    'tiktok' => ($hasHandle && $platform === 'tiktok') ? $cleanUser : null,
+                    'youtube' => ($hasHandle && $platform === 'youtube') ? $cleanUser : null,
                     'whatsapp' => $phoneDigits,
                     'phone' => $phoneDigits,
                     'telefone_principal' => $phoneDigits,
                 ]);
-                $user->attachSocialHandle($platform, $cleanUser, true);
+                if ($hasHandle) {
+                    $user->attachSocialHandle($platform, $cleanUser, true);
+                }
 
-                \App\Models\ClienteLimite::create([
-                    'user_id' => $user->id,
-                    'limite_credito' => 300.00,
-                    'limite_utilizado' => 0.00,
-                    'limite_disponivel' => 300.00,
-                    'ativo' => true,
-                ]);
+                \App\Models\ClienteLimite::firstOrCreate(
+                    ['user_id' => $user->id],
+                    [
+                        'limite_credito' => 300.00,
+                        'limite_utilizado' => 0.00,
+                        'limite_disponivel' => 300.00,
+                        'ativo' => true,
+                    ]
+                );
             }
+
+            // Retro-vincula mensagens do WhatsApp (user_id IS NULL) desse número para aparecer no /admin/chat!
+            $this->backfillOrphanWhatsappMessagesForUser($user, $phoneDigits, $liveId ? (int) $liveId : null);
 
             // Associar live_code_requests
             LiveCodeRequest::where(function($q) use ($cleanUser, $username) {
@@ -4151,7 +4280,7 @@ class LiveChatController extends Controller
     {
         $validated = $request->validate([
             'username' => 'required|string|max:255',
-            'platform' => 'nullable|string|in:instagram,tiktok,youtube',
+            'platform' => 'nullable|string|in:instagram,tiktok,youtube,whatsapp,instagram_dm',
             'live_id' => 'nullable|integer'
         ]);
 
@@ -4699,21 +4828,42 @@ class LiveChatController extends Controller
             if ($phoneDigits && strlen($phoneDigits) >= 12 && substr($phoneDigits, 0, 2) === '55') {
                 $phoneDigits = substr($phoneDigits, 2);
             }
+            if ($phoneDigits && strlen($phoneDigits) === 10 && in_array($phoneDigits[2] ?? '', ['6', '7', '8', '9'], true)) {
+                $phoneDigits = substr($phoneDigits, 0, 2) . '9' . substr($phoneDigits, 2);
+            }
 
-            $cliente = Cliente::create([
-                'name' => $nomeCliente,
-                'nome_cliente' => $nomeCliente,
-                'apelido' => $primaryInsta ?: ($primaryYoutube ?: ($primaryTiktok ?: $nomeCliente)),
-                'email' => $emailAutomatico,
-                'password' => Hash::make('123456'),
-                'role' => 'client',
-                'instagram' => $primaryInsta,
-                'tiktok' => $primaryTiktok,
-                'youtube' => $primaryYoutube,
-                'whatsapp' => $phoneDigits,
-                'phone' => $phoneDigits,
-                'telefone_principal' => $phoneDigits,
-            ]);
+            $existingProvisional = $phoneDigits ? $this->findUserByPhoneCandidates($phoneDigits) : null;
+            $limiteCredito = $request->filled('limite_credito') ? (float) $request->limite_credito : 300.00;
+
+            if ($existingProvisional && (str_starts_with((string) $existingProvisional->name, 'WhatsApp ') || !preg_match('/\p{L}{2,}/u', (string) $existingProvisional->name))) {
+                $cliente = Cliente::findOrFail($existingProvisional->id);
+                $cliente->update([
+                    'name' => $nomeCliente,
+                    'nome_cliente' => $nomeCliente,
+                    'apelido' => $primaryInsta ?: ($primaryYoutube ?: ($primaryTiktok ?: $nomeCliente)),
+                    'instagram' => $primaryInsta ?: $cliente->instagram,
+                    'tiktok' => $primaryTiktok ?: $cliente->tiktok,
+                    'youtube' => $primaryYoutube ?: $cliente->youtube,
+                    'whatsapp' => $phoneDigits ?: $cliente->whatsapp,
+                    'phone' => $phoneDigits ?: $cliente->phone,
+                    'telefone_principal' => $phoneDigits ?: $cliente->telefone_principal,
+                ]);
+            } else {
+                $cliente = Cliente::create([
+                    'name' => $nomeCliente,
+                    'nome_cliente' => $nomeCliente,
+                    'apelido' => $primaryInsta ?: ($primaryYoutube ?: ($primaryTiktok ?: $nomeCliente)),
+                    'email' => $emailAutomatico,
+                    'password' => Hash::make('123456'),
+                    'role' => 'client',
+                    'instagram' => $primaryInsta,
+                    'tiktok' => $primaryTiktok,
+                    'youtube' => $primaryYoutube,
+                    'whatsapp' => $phoneDigits,
+                    'phone' => $phoneDigits,
+                    'telefone_principal' => $phoneDigits,
+                ]);
+            }
 
             $cliente->syncSocialHandles([
                 'instagram' => $instaHandles,
@@ -4721,16 +4871,20 @@ class LiveChatController extends Controller
                 'youtube' => $youtubeHandles,
             ]);
 
-            $limiteCredito = $request->filled('limite_credito') ? (float) $request->limite_credito : 300.00;
-            \App\Models\ClienteLimite::create([
-                'user_id' => $cliente->id,
-                'limite_credito' => $limiteCredito,
-                'limite_utilizado' => 0.00,
-                'limite_disponivel' => $limiteCredito,
-                'ativo' => true,
-            ]);
+            \App\Models\ClienteLimite::firstOrCreate(
+                ['user_id' => $cliente->id],
+                [
+                    'limite_credito' => $limiteCredito,
+                    'limite_utilizado' => 0.00,
+                    'limite_disponivel' => $limiteCredito,
+                    'ativo' => true,
+                ]
+            );
 
             $liveId = $request->input('live_id');
+            if ($phoneDigits) {
+                $this->backfillOrphanWhatsappMessagesForUser($cliente, $phoneDigits, $liveId ? (int) $liveId : null);
+            }
             $allHandlesToSync = array_values(array_unique(array_filter(array_merge(
                 $instaHandles,
                 $tiktokHandles,

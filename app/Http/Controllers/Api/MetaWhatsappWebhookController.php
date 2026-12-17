@@ -4,13 +4,18 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\ProcessMetaReceiptJob;
+use App\Models\Cliente;
+use App\Models\ClienteLimite;
+use App\Models\Live;
 use App\Models\User;
 use App\Services\Whatsapp\LiveClosingFiveFlowsService;
 use App\Services\Whatsapp\LiveClosingFollowupService;
 use App\Services\Whatsapp\MetaWhatsappCloudService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Webhook oficial da WhatsApp Cloud API Direta da Meta.
@@ -165,9 +170,22 @@ class MetaWhatsappWebhookController extends Controller
         }
 
         $user = $this->findUserByPhoneDigits($fromWaId);
+        if (!$user && $fromWaId !== '') {
+            $user = $this->autoCreateProvisionalWhatsappLead($fromWaId, $profileName);
+        }
         $liveId = $user ? $this->inferLatestLiveIdForUser($user->id) : null;
+        if (!$liveId) {
+            $liveId = Live::where('ativo', 1)
+                ->whereNull('encerrada_em')
+                ->where(function ($q) {
+                    $q->whereNull('brecho_id')->orWhere('brecho_id', 1);
+                })
+                ->orderByDesc('id')
+                ->value('id');
+            $liveId = $liveId ? (int) $liveId : null;
+        }
 
-        DB::table('whatsapp_messages')->insert([
+        $insertedMsgId = DB::table('whatsapp_messages')->insertGetId([
             'user_id'            => $user?->id,
             'live_id'            => $liveId,
             'direction'          => 'inbound',
@@ -196,14 +214,23 @@ class MetaWhatsappWebhookController extends Controller
         }
 
         // Espelha mensagens reais recebidas no WhatsApp ao vivo no Chat da Transmissão (quando há live ativa da Matriz)
-        // e vincula automaticamente caso a cliente nova informe seu @ (ex: "sou @fulana")!
-        app(\App\Services\Live\LiveChatOutboundService::class)->mirrorInboundWhatsappToActiveLive(
+        // e vincula automaticamente caso a cliente nova informe seu @ (ex: "sou @fulana") ou peça #NNN!
+        $mirrorRes = app(\App\Services\Live\LiveChatOutboundService::class)->mirrorInboundWhatsappToActiveLive(
             $fromWaId,
             $body,
             $user,
             $profileName,
             $type
         );
+
+        if (!$user && !empty($mirrorRes['user_id'])) {
+            $user = User::find((int) $mirrorRes['user_id']);
+            if ($user && $insertedMsgId) {
+                DB::table('whatsapp_messages')->where('id', $insertedMsgId)->update(['user_id' => $user->id]);
+            }
+        } elseif ($user) {
+            $user->refresh();
+        }
 
         if (!$user) {
             return;
@@ -260,13 +287,13 @@ class MetaWhatsappWebhookController extends Controller
         }
     }
 
-    protected function findUserByPhoneDigits(string $digits): ?User
+    public static function buildPhoneCandidates(string $digits): array
     {
         $digits = preg_replace('/\D+/', '', $digits);
         if ($digits === '') {
-            return null;
+            return [];
         }
-        $without55 = str_starts_with($digits, '55') ? substr($digits, 2) : $digits;
+        $without55 = (str_starts_with($digits, '55') && strlen($digits) >= 12) ? substr($digits, 2) : $digits;
         $with55 = '55' . $without55;
         $candidates = [$digits, $without55, $with55];
 
@@ -280,7 +307,15 @@ class MetaWhatsappWebhookController extends Controller
             $candidates[] = '55' . $sem9;
         }
 
-        $candidates = array_values(array_unique(array_filter($candidates)));
+        return array_values(array_unique(array_filter($candidates)));
+    }
+
+    protected function findUserByPhoneDigits(string $digits): ?User
+    {
+        $candidates = self::buildPhoneCandidates($digits);
+        if (empty($candidates)) {
+            return null;
+        }
 
         $users = User::query()
             ->whereIn('whatsapp', $candidates)
@@ -296,6 +331,80 @@ class MetaWhatsappWebhookController extends Controller
         return $users->sortByDesc(function ($u) {
             return (int) (DB::table('sacolinhas')->where('user_id', $u->id)->max('live_id') ?? 0);
         })->first();
+    }
+
+    /**
+     * Garante que nenhum contato novo que mande mensagem para o WhatsApp Oficial (+55 48 8869-6081)
+     * fique invisível (user_id = NULL) no /admin/chat. Quando o @ for vinculado no Cadastro Prévio
+     * ou pelo auto-vínculo da live, este mesmo cadastro é enriquecido mantendo todo o histórico unificado.
+     */
+    protected function autoCreateProvisionalWhatsappLead(string $fromWaId, string $profileName): ?User
+    {
+        try {
+            $digits = preg_replace('/\D+/', '', $fromWaId);
+            if (strlen($digits) < 10) {
+                return null;
+            }
+
+            $without55 = (str_starts_with($digits, '55') && strlen($digits) >= 12) ? substr($digits, 2) : $digits;
+            // Padroniza celular brasileiro de 10 dígitos (sem o 9 que a Meta omite em DDDs >= 31) para 11 dígitos locais
+            $canonicalLocal = (strlen($without55) === 10 && in_array($without55[2] ?? '', ['6', '7', '8', '9'], true))
+                ? substr($without55, 0, 2) . '9' . substr($without55, 2)
+                : $without55;
+
+            $formatted = strlen($canonicalLocal) === 11
+                ? sprintf('(%s) %s-%s', substr($canonicalLocal, 0, 2), substr($canonicalLocal, 2, 5), substr($canonicalLocal, 7, 4))
+                : (strlen($canonicalLocal) === 10
+                    ? sprintf('(%s) %s-%s', substr($canonicalLocal, 0, 2), substr($canonicalLocal, 2, 4), substr($canonicalLocal, 6, 4))
+                    : '+' . $digits);
+
+            $cleanProfile = trim($profileName);
+            $hasRealLetters = $cleanProfile !== '' && preg_match('/\p{L}{2,}/u', $cleanProfile);
+            $displayName = $hasRealLetters ? mb_substr($cleanProfile, 0, 120, 'UTF-8') : ('WhatsApp ' . $formatted);
+
+            $email = "wa_{$canonicalLocal}@live.sacolinhas.local";
+            if (User::where('email', $email)->exists()) {
+                $email = "wa_{$canonicalLocal}_" . uniqid() . "@live.sacolinhas.local";
+            }
+
+            $user = Cliente::create([
+                'name'               => $displayName,
+                'nome_cliente'       => $displayName,
+                'apelido'            => $hasRealLetters ? mb_substr($cleanProfile, 0, 80, 'UTF-8') : $canonicalLocal,
+                'email'              => $email,
+                'password'           => Hash::make(Str::random(16)),
+                'role'               => 'client',
+                'whatsapp'           => $canonicalLocal,
+                'phone'              => $canonicalLocal,
+                'telefone_principal' => $canonicalLocal,
+            ]);
+
+            ClienteLimite::firstOrCreate(
+                ['user_id' => $user->id],
+                [
+                    'limite_credito'    => 300.00,
+                    'limite_utilizado'  => 0.00,
+                    'limite_disponivel' => 300.00,
+                    'ativo'             => true,
+                ]
+            );
+
+            // Retro-vincula eventuais mensagens anteriores sem user_id desse mesmo telefone
+            $candidates = self::buildPhoneCandidates($digits);
+            $fromCandidates = array_map(fn ($c) => 'whatsapp:+' . (str_starts_with($c, '55') ? $c : '55' . $c), $candidates);
+            DB::table('whatsapp_messages')
+                ->whereNull('user_id')
+                ->where(function ($q) use ($candidates, $fromCandidates) {
+                    $q->whereIn('wa_id', $candidates)
+                        ->orWhereIn('from', $fromCandidates);
+                })
+                ->update(['user_id' => $user->id]);
+
+            return User::find($user->id);
+        } catch (\Throwable $e) {
+            Log::warning('MetaWhatsappWebhookController::autoCreateProvisionalWhatsappLead erro: ' . $e->getMessage());
+            return null;
+        }
     }
 
     protected function inferLatestLiveIdForUser(int $userId): ?int

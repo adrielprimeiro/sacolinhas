@@ -456,35 +456,73 @@ class LiveChatOutboundService
                 'captured_at'  => now(),
             ]);
 
-            // Auto-vínculo inteligente: se a cliente escreveu seu @ (ex: "sou @fulana" ou "@fulana") no Zap durante a live
+            // Auto-vínculo inteligente:
+            // Caso 1: cliente escreveu seu @ (ex: "sou @fulana" ou "@fulana") no Zap durante a live
+            // Caso 2: cliente escreveu "Peça 134" / "#134" + seu nome nas mensagens recentes (ex: "É Lílian" / "Machado" / "Peça 134")
+            //         e a peça #134 está reservada sem telefone para um @ que contém esse nome!
             $autoLinked = null;
+            $registeredUser = null;
+            $candidateHandle = null;
+
             if ($localPhone !== '' && preg_match('/@([a-zA-Z0-9._\-]{2,40})/', $trimmedBody, $handleMatch)) {
-                $mentionedHandle = ltrim($handleMatch[1], '@');
+                $candidateHandle = ltrim($handleMatch[1], '@');
+            } elseif ($localPhone !== '' && preg_match('/(?:pe[cç]a|c[oó]d(?:igo)?|item|#)\s*#?\s*(\d{1,4})\b/iu', $trimmedBody, $codeMatch)) {
+                $spokenCode = ltrim($codeMatch[1], '0') ?: '0';
+                $pendingByCode = DB::table('live_items')
+                    ->where('live_id', $activeLive->id)
+                    ->whereNull('user_id')
+                    ->whereNotNull('buyer_username')
+                    ->whereIn('codigo_live', array_values(array_unique([$codeMatch[1], $spokenCode])))
+                    ->first();
+
+                if ($pendingByCode && !empty($pendingByCode->buyer_username)) {
+                    $buyerCompact = \Illuminate\Support\Str::ascii(mb_strtolower(preg_replace('/[^a-zA-Z0-9\p{L}]/u', '', (string) $pendingByCode->buyer_username), 'UTF-8'));
+                    $recentTexts = DB::table('live_messages')
+                        ->where('live_id', $activeLive->id)
+                        ->where('plataforma', 'whatsapp')
+                        ->where('host_account', $formattedPhone)
+                        ->orderByDesc('id')
+                        ->limit(6)
+                        ->pluck('message')
+                        ->implode(' ');
+
+                    $combinedText = \Illuminate\Support\Str::ascii(mb_strtolower($profileName . ' ' . $recentTexts . ' ' . $trimmedBody, 'UTF-8'));
+                    preg_match_all('/[a-z]{4,}/', $combinedText, $wordMatches);
+                    $stopWords = ['peca', 'codigo', 'item', 'live', 'mania', 'minha', 'quero', 'esse', 'essa', 'hoje', 'noite', 'tarde', 'bomdia', 'boanoite'];
+                    foreach (($wordMatches[0] ?? []) as $token) {
+                        if (!in_array($token, $stopWords, true) && $buyerCompact !== '' && str_contains($buyerCompact, $token)) {
+                            $candidateHandle = ltrim((string) $pendingByCode->buyer_username, '@');
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ($candidateHandle !== null && $candidateHandle !== '') {
                 $pendingLiveItem = DB::table('live_items')
                     ->where('live_id', $activeLive->id)
                     ->whereNull('user_id')
-                    ->whereRaw("LOWER(TRIM(LEADING '@' FROM COALESCE(buyer_username, ''))) = ?", [mb_strtolower($mentionedHandle, 'UTF-8')])
+                    ->whereRaw("LOWER(TRIM(LEADING '@' FROM COALESCE(buyer_username, ''))) = ?", [mb_strtolower($candidateHandle, 'UTF-8')])
                     ->first();
 
                 if ($pendingLiveItem) {
-                    // Descobre a plataforma original da compradora nas mensagens da live
                     $origPlat = (string) (DB::table('live_messages')
                         ->where('live_id', $activeLive->id)
                         ->whereIn('plataforma', ['instagram', 'youtube', 'tiktok'])
-                        ->whereRaw("LOWER(TRIM(LEADING '@' FROM username)) = ?", [mb_strtolower($mentionedHandle, 'UTF-8')])
+                        ->whereRaw("LOWER(TRIM(LEADING '@' FROM username)) = ?", [mb_strtolower($candidateHandle, 'UTF-8')])
                         ->orderByDesc('id')
                         ->value('plataforma') ?: 'instagram');
 
                     try {
-                        app(LiveChatController::class)->autoRegisterClientFromLive(
-                            $mentionedHandle,
+                        $registeredUser = app(LiveChatController::class)->autoRegisterClientFromLive(
+                            $candidateHandle,
                             $localPhone,
                             $origPlat,
                             $activeLive->id
                         );
-                        $autoLinked = $mentionedHandle;
+                        $autoLinked = $candidateHandle;
                     } catch (\Throwable $e) {
-                        Log::warning("LiveChatOutboundService auto-link @{$mentionedHandle} erro: " . $e->getMessage());
+                        Log::warning("LiveChatOutboundService auto-link @{$candidateHandle} erro: " . $e->getMessage());
                     }
                 }
             }
@@ -493,6 +531,7 @@ class LiveChatOutboundService
                 'live_id'         => $activeLive->id,
                 'live_message_id' => $lm->id,
                 'auto_linked'     => $autoLinked,
+                'user_id'         => $registeredUser?->id ?? $user?->id,
             ];
         } catch (\Throwable $e) {
             Log::warning('LiveChatOutboundService::mirrorInboundWhatsappToActiveLive erro: ' . $e->getMessage());
