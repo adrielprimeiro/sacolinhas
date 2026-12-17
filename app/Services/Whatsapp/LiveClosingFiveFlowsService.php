@@ -189,6 +189,8 @@ class LiveClosingFiveFlowsService
 
         $saldoCliente = (float) ($resolved['saldoCliente'] ?? 0);
         $saldoFmt = number_format(abs($saldoCliente), 2, ',', '.');
+        $valorEmAberto = (float) ($resolved['valorEmAberto'] ?? max(0.0, round($valSacolaTotal - $saldoCliente, 2)));
+        $valorEmAbertoFmt = number_format($valorEmAberto, 2, ',', '.');
         $oldestDateFmt = $resolved['oldestItemDateFmt'] ?? $aberturaFmt;
         $isExpired = !empty($resolved['isExpired']);
 
@@ -263,7 +265,8 @@ class LiveClosingFiveFlowsService
             $saldoFmt,
             $oldestDateFmt,
             $isExpired,
-            $portalLink
+            $portalLink,
+            $valorEmAbertoFmt
         );
 
         $msgRes = $this->cloud->sendInteractiveButtons(
@@ -1268,7 +1271,8 @@ class LiveClosingFiveFlowsService
         string $saldoFmt,
         string $oldestDateFmt,
         bool $isExpired,
-        string $portalLink
+        string $portalLink,
+        ?string $valorEmAbertoFmt = null
     ): array {
         $pix = self::PIX_KEY_MATRIZ;
         $includePortal = $this->includePortalLinks();
@@ -1374,7 +1378,7 @@ class LiveClosingFiveFlowsService
                         ? "Notamos que sua sacolinha está aberta desde *{$oldestDateFmt}* (passou do prazo de 30 dias).\n"
                           . "💰 *Total na sacolinha:* R$ {$valSacolaTotalFmt}\n\n"
                         : "Notamos um valor em aberto:\n"
-                          . "💰 *Seu saldo/Débito:* R$ " . ($saldoCliente < 0 ? $saldoFmt : $valSacolaTotalFmt) . "\n\n")
+                          . "💰 *Seu saldo/Débito:* R$ " . ($saldoCliente < 0 ? $saldoFmt : ($valorEmAbertoFmt ?: $valSacolaTotalFmt)) . "\n\n")
                     . "Para liberar as peças de hoje sem risco de cancelamento, escolha uma das opções abaixo:\n\n"
                     . "• *PIX:* {$pix}",
                 'buttons' => [

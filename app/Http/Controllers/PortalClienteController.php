@@ -602,11 +602,17 @@ class PortalClienteController extends Controller
         $hasUnpaidItems = false;
         $isExpired = false;
         $oldestItemDateFmt = null;
+        $valorEmAberto = 0.0;
+
+        // Nunca deixar limite_disponivel negativo abater o saldo positivo (dinheiro já pago pela cliente)
+        $limiteDisponivelPositivo = max(0.0, $limiteDisponivel);
 
         if ($hasSacolinhaAberta) {
-            $totalAnteriores = $itensAnteriores->sum(fn($i) => ($i->quantity ?? 1) * ($i->price ?? 0));
+            $totalAnteriores = (float) $itensAnteriores->sum(fn($i) => ($i->quantity ?? 1) * ($i->price ?? 0));
+            $valorEmAberto = max(0.0, round($totalAnteriores - $saldoCliente, 2));
+
             if (!$isClube) {
-                $hasUnpaidItems = $totalAnteriores > ($saldoCliente + $limiteDisponivel);
+                $hasUnpaidItems = $valorEmAberto > ($limiteDisponivelPositivo + 0.01);
             }
 
             $oldestDate = $itensAnteriores->min('add_at');
@@ -614,6 +620,8 @@ class PortalClienteController extends Controller
                 $isExpired = \Carbon\Carbon::parse($oldestDate)->diffInDays(now()) > 30;
                 $oldestItemDateFmt = \Carbon\Carbon::parse($oldestDate)->format('d/m/Y');
             }
+        } elseif ($saldoCliente < -0.01) {
+            $valorEmAberto = round(abs($saldoCliente), 2);
         }
 
         $isBlocked = !empty($user?->bloqueado);
@@ -644,6 +652,7 @@ class PortalClienteController extends Controller
             'saldoCliente' => $saldoCliente,
             'limiteDisponivel' => $limiteDisponivel,
             'hasUnpaidItems' => $hasUnpaidItems,
+            'valorEmAberto' => $valorEmAberto,
             'isExpired' => $isExpired,
             'oldestItemDateFmt' => $oldestItemDateFmt,
         ];
