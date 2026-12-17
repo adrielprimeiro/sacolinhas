@@ -345,12 +345,13 @@ function matchesFilter(r, filterKey) {
 
 function renderTable() {
     const tbody = document.getElementById('tbody');
-    const q = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+    const stripAccents = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = stripAccents((document.getElementById('searchInput')?.value || '').trim());
 
     const filtered = ALL_ROWS.filter(r => {
         if (!matchesFilter(r, ACTIVE_FILTER)) return false;
         if (!q) return true;
-        const hay = `${r.user_name || ''} ${r.user_handle || ''} ${r.user_whatsapp || ''} ${r.last_human_msg || ''}`.toLowerCase();
+        const hay = stripAccents(`${r.user_name || ''} ${r.user_handle || ''} ${r.user_whatsapp || ''} ${r.last_human_msg || ''}`);
         return hay.includes(q);
     });
 

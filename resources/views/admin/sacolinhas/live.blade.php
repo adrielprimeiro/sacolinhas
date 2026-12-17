@@ -1014,23 +1014,19 @@
                         </div>
                     </div>
                     <div class="flex items-center gap-2 flex-wrap">
+                        ${IS_MATRIZ ? `
+                        <button onclick="enviarFechamentoLiveIndividual(${currentLiveId}, ${bag.client.id}, '${String(bag.client.name || '').replace(/'/g, "\\'")}', this)" 
+                                class="bg-green-600 hover:bg-green-700 text-white font-extrabold px-3 py-1.5 rounded-lg text-[10px] uppercase tracking-wide flex items-center gap-1.5 transition shadow-sm"
+                                title="Enviar fechamento oficial da Live (Meta Direto • 5 Fluxos) individualmente para esta cliente">
+                            <i class="fab fa-whatsapp text-xs"></i> Enviar fechamento da Live
+                        </button>
+                        ` : `
                         <button onclick="enviarMensagemInicial(${currentLiveId}, ${bag.client.id}, this)" 
                                 class="bg-green-600 hover:bg-green-700 text-white font-extrabold px-2.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wide flex items-center gap-1 transition shadow-sm"
                                 title="Testar Msg Inicial via Twilio (Portal)">
                             <i class="fab fa-whatsapp text-xs"></i> Msg Inicial (Twilio)
                         </button>
-                        ${IS_MATRIZ ? `
-                        <button onclick="testarPecaLiveSeverino(${currentLiveId}, ${bag.client.id}, this)" 
-                                class="bg-purple-600 hover:bg-purple-700 text-white font-extrabold px-2.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wide flex items-center gap-1 transition shadow-sm"
-                                title="Simular clique na cliente durante a live (Severino avisa a peça ganha em 2 balões na 1ª msg ou 1 balão curto nas demais)">
-                            <i class="fas fa-gift text-xs"></i> Peça Live (Severino)
-                        </button>
-                        <button onclick="enviarFechamentoSeverino(${currentLiveId}, ${bag.client.id}, this)" 
-                                class="bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold px-2.5 py-1.5 rounded-lg text-[9px] uppercase tracking-wide flex items-center gap-1 transition shadow-sm"
-                                title="Enviar PDF + Fechamento Completo no WhatsApp com o Severino (Evolution API)">
-                            <i class="fas fa-file-pdf text-xs"></i> Fechamento + PDF (Severino)
-                        </button>
-                        ` : ''}
+                        `}
                         <div class="text-right ml-1">
                             <span class="px-2.5 py-0.5 bg-blue-100 text-blue-800 rounded-full text-[10px] font-bold uppercase tracking-wide">Itens: ${bag.total_items}</span>
                             <div class="font-black text-green-600 text-sm mt-0.5">${bag.formatted_total}</div>
@@ -1167,6 +1163,45 @@
             }
         } catch (e) {
             alert('Erro ao enviar notificações. Verifique a conexão.');
+        }
+    }
+
+    async function enviarFechamentoLiveIndividual(liveId, userId, clientName, btn) {
+        const label = clientName ? `${clientName} (ID #${userId})` : `cliente #${userId}`;
+        if (!confirm(`Enviar o fechamento oficial da Live #${liveId} (Meta Direto) para ${label}?`)) {
+            return;
+        }
+
+        const originalHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Enviando...';
+
+        try {
+            const res = await fetch('/admin/whatsapp-dashboard/api/send-stage1', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                body: JSON.stringify({ live_id: liveId, user_id: userId })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                btn.innerHTML = '<i class="fas fa-check mr-1"></i> Enviado!';
+                setTimeout(() => { btn.innerHTML = originalHtml; }, 3000);
+                if (typeof refreshMetaDirectStatus === 'function') {
+                    refreshMetaDirectStatus(liveId);
+                }
+            } else {
+                alert(data.error || data.message || `Falha ao enviar fechamento (HTTP ${res.status}).`);
+                btn.innerHTML = originalHtml;
+            }
+        } catch (e) {
+            alert('Erro de conexão ao enviar o fechamento da live.');
+            btn.innerHTML = originalHtml;
+        } finally {
+            btn.disabled = false;
         }
     }
 

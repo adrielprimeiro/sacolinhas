@@ -545,14 +545,16 @@ function renderConversations() {
 		filtered = filtered.filter(conv => String(conv.assigned_admin_id) === String(selectedAdminId));
 	}
 
-	// Depois filtra por texto
-	filtered = term
+	// Depois filtra por texto (ignorando acentos, ex: "lili" encontra "Lílian")
+	const stripAccents = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+	const normTerm = stripAccents(term);
+	filtered = normTerm
 		? filtered.filter(conv => {
-			const name = String(conv.user_name || ('Usuário #' + conv.user_id)).toLowerCase();
-			const whatsapp = String(conv.user_whatsapp || '').toLowerCase();
-			const lastText = String(conv.last_message_body || '').toLowerCase();
-			const assigned = String(conv.assigned_admin_name || '').toLowerCase();
-			return name.includes(term) || whatsapp.includes(term) || lastText.includes(term) || assigned.includes(term);
+			const name = stripAccents(conv.user_name || ('Usuário #' + conv.user_id));
+			const whatsapp = stripAccents(conv.user_whatsapp || '');
+			const lastText = stripAccents(conv.last_message_body || '');
+			const assigned = stripAccents(conv.assigned_admin_name || '');
+			return name.includes(normTerm) || whatsapp.includes(normTerm) || lastText.includes(normTerm) || assigned.includes(normTerm);
 		})
 		: filtered;
 	const currentJson = JSON.stringify({ filtered, activeUserId });
