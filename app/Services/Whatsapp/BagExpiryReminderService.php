@@ -332,17 +332,17 @@ class BagExpiryReminderService
     ): array {
         $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
         $totalFmt = number_format($total, 2, ',', '.');
-        $templateName = (string) config('services.whatsapp_cloud.bag_reminder_template', 'aviso_sacolinha_prazo');
+        $templateName = (string) config('services.whatsapp_cloud.bag_reminder_template', 'prazo_envio_reserva');
         $lang = (string) config('services.whatsapp_cloud.closing_lang', 'pt_BR');
 
         $diasFaltam = max(1, 30 - $ageDays);
         if ($milestone === 'day_25') {
-            $statusMsg = "faltam {$diasFaltam} dia(s) para completar o prazo de 30 dias — você já pode fechar o envio ou aproveitar as próximas lives para completar sua caixinha";
+            $statusMsg = "faltam {$diasFaltam} dia(s) para o encerramento do prazo de guarda";
         } elseif ($milestone === 'day_29') {
             $venceTxt = $ageDays >= 30 ? 'vence hoje' : 'vence amanhã';
-            $statusMsg = "o prazo de 30 dias {$venceTxt} — já podemos calcular o frete para preparar sua caixinha";
+            $statusMsg = "o prazo de guarda {$venceTxt}";
         } else {
-            $statusMsg = "o prazo de 30 dias foi concluído — precisamos fechar o envio da sua caixinha para liberar suas próximas compras";
+            $statusMsg = "prazo de 30 dias concluído — aguardando definição de envio";
         }
 
         $res = $this->cloud->sendTemplate(
@@ -356,14 +356,15 @@ class BagExpiryReminderService
             return $res;
         }
 
-        $body = "Oi {$primeiroNome}! Atualização da sua sacolinha aberta em {$openedFmt} ({$qty} peça(s) — R$ {$totalFmt}): {$statusMsg}.\n\n"
-            . "Toque abaixo para calcular o frete de envio ou falar com nossa equipe.";
+        $body = "Oi {$primeiroNome}, informamos sobre o prazo de guarda da sua reserva iniciada em {$openedFmt} ({$qty} item(ns), total de R$ {$totalFmt}).\n\n"
+            . "Situação do prazo de 30 dias: {$statusMsg}.\n\n"
+            . "Toque abaixo para solicitar o cálculo do frete de envio ou falar com o atendimento.";
 
         $waUi = [
             'kind'          => 'template',
             'template_name' => $templateName,
-            'header'        => null,
-            'footer'        => null,
+            'header'        => 'Aviso de prazo de envio',
+            'footer'        => 'Minha Mania',
             'buttons'       => [
                 ['type' => 'reply', 'title' => 'Cotar Frete/Envio'],
                 ['type' => 'reply', 'title' => 'Falar com Equipe'],
