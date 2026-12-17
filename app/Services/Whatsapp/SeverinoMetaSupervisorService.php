@@ -475,6 +475,13 @@ class SeverinoMetaSupervisorService
         // Se o comprovante parece ter sido pago para OUTRO destinatário, alerta o supervisor!
         if (isset($data['recipient_matches_store']) && $data['recipient_matches_store'] === false) {
             $this->notifyAdminAllChannels($userId, $liveId, 'enviou um comprovante com destinatário diferente');
+        } elseif (!empty($sendRes['success'])) {
+            // Se a cliente pagou direto sem clicar em "Guardar Sacolinha" (contexto de manter sacolinha / pagamento geral / clube),
+            // dispara o convite único da loja no tamanho dela (deduplicado por live/24h)!
+            $intent = (string) ($data['context_intent'] ?? 'pagamento_geral');
+            if (in_array($intent, ['manter_sacolinha', 'clube_mania', 'pagamento_geral'], true)) {
+                app(LiveClosingFiveFlowsService::class)->maybeSendPostReceiptSizeUpsell($userId, $liveId, $fromWaId);
+            }
         }
 
         return [

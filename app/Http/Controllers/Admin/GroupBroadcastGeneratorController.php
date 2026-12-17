@@ -347,9 +347,9 @@ class GroupBroadcastGeneratorController extends Controller
             ->groupBy('label')
             ->havingRaw('COUNT(*) >= 10')
             ->orderByDesc('total')
-            ->limit(16)
+            ->limit(20)
             ->get()
-            ->filter(fn($r) => !in_array((string) $r->label, $ignored, true) && mb_strlen((string) $r->label) <= 6);
+            ->filter(fn($r) => !LiveClosingFiveFlowsService::isGenericOrWideRangeSize((string) $r->label));
 
         $videoRows = (clone $baseQuery)
             ->whereHas('medias', fn($q) => $q->where('media_type', 'video'))

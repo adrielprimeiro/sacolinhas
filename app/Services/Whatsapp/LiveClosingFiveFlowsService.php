@@ -499,6 +499,57 @@ class LiveClosingFiveFlowsService
     }
 
     /**
+     * Dispara (no máximo 1x por live/24h) o convite da loja no tamanho da cliente logo após
+     * ela enviar um comprovante válido direto no chat (caso tenha pulado o botão Guardar/Manter Sacolinha).
+     */
+    public function maybeSendPostReceiptSizeUpsell(int $userId, ?int $liveId, string $toPhone): void
+    {
+        try {
+            if (!config('services.whatsapp_cloud.sacolinha_size_upsell_enabled', true)) {
+                return;
+            }
+
+            // Não dispara se a cliente pediu envio imediato, suporte humano ou desistência nas últimas 24h
+            $blockedButton = DB::table('whatsapp_messages')
+                ->where('user_id', $userId)
+                ->where('account_sid', 'meta_cloud')
+                ->where('direction', 'inbound')
+                ->where('message_type', 'button')
+                ->where('created_at', '>=', now()->subHours(24))
+                ->where(function ($q) {
+                    $q->where('button_payload', 'like', 'quero_envio:%')
+                        ->orWhere('button_payload', 'like', 'confirmar_envio_final:%')
+                        ->orWhere('button_payload', 'like', 'falar_equipe:%')
+                        ->orWhere('button_payload', 'like', 'regularizar_pendencia:%')
+                        ->orWhere('button_payload', 'like', 'nao_vou_ficar:%')
+                        ->orWhere('button_payload', 'like', 'confirmar_desistencia:%');
+                })
+                ->exists();
+
+            if ($blockedButton) {
+                return;
+            }
+
+            // Garante que existe sacolinha aberta para aproveitar o mesmo frete
+            $hasOpenBag = DB::table('sacolinhas')
+                ->where('user_id', $userId)
+                ->where('status', '!=', 'pedido')
+                ->exists();
+
+            if (!$hasOpenBag) {
+                return;
+            }
+
+            $this->maybeSendPrePixSizeUpsell($userId, $liveId, $toPhone, 'pos_comprovante');
+        } catch (\Throwable $e) {
+            Log::warning('LiveClosingFiveFlowsService::maybeSendPostReceiptSizeUpsell erro: ' . $e->getMessage(), [
+                'user_id' => $userId,
+                'live_id' => $liveId,
+            ]);
+        }
+    }
+
+    /**
      * Dispara (no máximo 1x por live/24h) o 2º balão gratuito na janela de 24h com link autologin
      * direto para a loja filtrada no tamanho mais comprado da cliente (ou sobras em vídeo).
      */
@@ -549,7 +600,11 @@ class LiveClosingFiveFlowsService
         ?int $logUserId = null
     ): array {
         $sizeInfo = $this->resolveCustomerFavoriteSize($userId, $liveId);
-        $utmMedium = $triggerAction === 'confirmar_clube' ? 'clube_sacolinha' : 'pre_pix';
+        $utmMedium = match ($triggerAction) {
+            'confirmar_clube' => 'clube_sacolinha',
+            'pos_comprovante' => 'pos_comprovante',
+            default           => 'pre_pix',
+        };
 
         if ($sizeInfo !== null) {
             $size = $sizeInfo['size'];
@@ -570,11 +625,14 @@ class LiveClosingFiveFlowsService
             $targetPath = '/?' . http_build_query($params);
             $emVideoTxt = $comVideo ? ' em vídeo' : '';
 
-            $body = $triggerAction === 'confirmar_clube'
-                ? "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
-                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora na loja (já entra logada sem senha):"
-                : "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
-                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora se quiser incluir mais alguma coisa e pagar tudo junto:";
+            $body = match ($triggerAction) {
+                'confirmar_clube' => "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
+                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora na loja (já entra logada sem senha):",
+                'pos_comprovante' => "🛍️ *Sua sacolinha está aberta (aproveita o mesmo frete!)*\n\n"
+                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora na loja caso queira garimpar mais alguma coisa (já entra logada sem senha):",
+                default => "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
+                    . "Separei *{$count} peças Tam {$size}*{$emVideoTxt} disponíveis agora se quiser incluir mais alguma coisa e pagar tudo junto:",
+            };
 
             $btnTitle = mb_substr("Ver peças Tam {$size}", 0, 20);
         } else {
@@ -608,11 +666,14 @@ class LiveClosingFiveFlowsService
                     'utm_medium'   => $utmMedium,
                     'utm_campaign' => 'sobras_live_' . $liveId,
                 ]);
-                $body = $triggerAction === 'confirmar_clube'
-                    ? "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
-                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} (já entra logada sem senha):"
-                    : "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
-                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} se quiser incluir algo antes de pagar tudo junto:";
+                $body = match ($triggerAction) {
+                    'confirmar_clube' => "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
+                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} (já entra logada sem senha):",
+                    'pos_comprovante' => "🛍️ *Sua sacolinha está aberta (aproveita o mesmo frete!)*\n\n"
+                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} caso queira garimpar mais alguma coisa (já entra logada sem senha):",
+                    default => "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
+                        . "Separei as *{$liveVideoCount} peças em vídeo* que sobraram da Live #{$liveId} se quiser incluir algo antes de pagar tudo junto:",
+                };
                 $btnTitle = 'Ver sobras da live';
             } else {
                 $targetPath = '/?' . http_build_query([
@@ -621,11 +682,14 @@ class LiveClosingFiveFlowsService
                     'utm_medium'   => $utmMedium,
                     'utm_campaign' => 'vitrine_videos',
                 ]);
-                $body = $triggerAction === 'confirmar_clube'
-                    ? "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
-                        . "Dá uma olhadinha nas novidades em vídeo da loja — já entra logada sem senha e vai na mesma caixinha:"
-                    : "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
-                        . "Quer dar uma olhadinha rápida nas peças em vídeo disponíveis para incluir antes de pagar tudo junto?";
+                $body = match ($triggerAction) {
+                    'confirmar_clube' => "👑 *Aproveite o frete único da sua sacolinha do Clube!*\n\n"
+                        . "Dá uma olhadinha nas novidades em vídeo da loja — já entra logada sem senha e vai na mesma caixinha:",
+                    'pos_comprovante' => "🛍️ *Sua sacolinha está aberta (aproveita o mesmo frete!)*\n\n"
+                        . "Quer dar uma olhadinha nas novidades em vídeo da loja? Já entra logada sem senha e vai na mesma caixinha:",
+                    default => "💡 *Antes de fazer o PIX:* sua sacolinha já está aberta (aproveita o mesmo frete!).\n\n"
+                        . "Quer dar uma olhadinha rápida nas peças em vídeo disponíveis para incluir antes de pagar tudo junto?",
+                };
                 $btnTitle = 'Ver peças em vídeo';
             }
         }
@@ -674,12 +738,43 @@ class LiveClosingFiveFlowsService
     }
 
     /**
+     * Identifica tamanhos genéricos ou faixas largas (ex: "34 AO 40", "34-40", "P AO G", "ÚNICO")
+     * preservando tamanhos duplos reais de calçado Melissa (ex: "33/34", "39/40") e roupa ("P/M", "M/G").
+     */
+    public static function isGenericOrWideRangeSize(string $rawSize): bool
+    {
+        $tam = strtoupper(trim($rawSize));
+        if ($tam === '' || mb_strlen($tam) > 8) {
+            return true;
+        }
+
+        $ignored = ['U', 'UN', 'UNICO', 'ÚNICO', 'TAMANHO UNICO', 'TAMANHO ÚNICO', 'N/A', 'NA', '-', '0', 'VARIOS', 'VÁRIOS', 'TU'];
+        if (in_array($tam, $ignored, true)) {
+            return true;
+        }
+
+        // Qualquer faixa com "AO", "ATÉ" ou "A" (ex: "34 AO 40", "34 A 40", "P AO G")
+        if (preg_match('/\b(?:AO|ATE|ATÉ|A)\b/u', $tam)) {
+            return true;
+        }
+
+        // Faixas numéricas largas (ex: "34-40", "34/40") -> ignora se diferença >= 2; preserva "33/34" e "39/40" (diferença = 1)
+        if (preg_match('/^(\d{1,2})\s*([-~\/])\s*(\d{1,2})$/', $tam, $m)) {
+            $diff = abs((int) $m[3] - (int) $m[1]);
+            if ($diff >= 2 || $m[2] !== '/') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Descobre o tamanho mais comprado/reservado da cliente (dando peso maior à live atual)
      * e só retorna se houver pelo menos 3 peças elegíveis disponíveis na loja nesse tamanho.
      */
     public function resolveCustomerFavoriteSize(int $userId, ?int $liveId = null): ?array
     {
-        $ignored = ['U', 'UNICO', 'ÚNICO', 'TAMANHO UNICO', 'TAMANHO ÚNICO', 'N/A', 'NA', '-', '0', 'VARIOS', 'VÁRIOS', 'TU'];
         $scores = [];
 
         // 1) Itens na sacolinha (live atual tem peso 3; outras sacolinhas abertas peso 2)
@@ -693,7 +788,7 @@ class LiveClosingFiveFlowsService
 
         foreach ($bagSizes as $row) {
             $tam = strtoupper(trim((string) $row->tamanho));
-            if ($tam === '' || in_array($tam, $ignored, true) || mb_strlen($tam) > 10) {
+            if (self::isGenericOrWideRangeSize($tam)) {
                 continue;
             }
             $weight = ($liveId && (int) $row->live_id === $liveId) ? 3 : 2;
@@ -714,12 +809,12 @@ class LiveClosingFiveFlowsService
             ->selectRaw('UPPER(TRIM(i.tamanho)) as tam, COUNT(*) as total')
             ->groupBy('tam')
             ->orderByDesc('total')
-            ->limit(8)
+            ->limit(12)
             ->get();
 
         foreach ($histSizes as $row) {
             $tam = strtoupper(trim((string) $row->tam));
-            if ($tam === '' || in_array($tam, $ignored, true) || mb_strlen($tam) > 10) {
+            if (self::isGenericOrWideRangeSize($tam)) {
                 continue;
             }
             $scores[$tam] = ($scores[$tam] ?? 0) + (int) $row->total;
