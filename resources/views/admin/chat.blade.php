@@ -213,6 +213,60 @@
 
 		.icon-btn:hover { background:#f5f5f5; }
 
+		.attach-menu-wrap { position: relative; display: inline-flex; align-items: center; }
+		.attach-menu {
+			position: absolute;
+			bottom: 54px;
+			left: 0;
+			min-width: 225px;
+			background: #ffffff;
+			border: 1px solid #d1d5db;
+			border-radius: 12px;
+			box-shadow: 0 10px 25px rgba(0, 0, 0, 0.16);
+			padding: 6px;
+			z-index: 60;
+			display: none;
+		}
+		.attach-menu.open { display: block; }
+		.attach-menu-item {
+			width: 100%;
+			border: none;
+			background: transparent;
+			color: #111827;
+			display: flex;
+			align-items: center;
+			gap: 10px;
+			padding: 9px 12px;
+			border-radius: 8px;
+			font-size: 0.9rem;
+			font-weight: 600;
+			text-align: left;
+			cursor: pointer;
+		}
+		.attach-menu-item:hover { background: #f3f4f6; color: #111827; }
+		.attach-menu-item i { font-size: 1.05rem; width: 20px; text-align: center; }
+		.attach-orders-box {
+			border-top: 1px solid #e5e7eb;
+			margin-top: 6px;
+			padding-top: 6px;
+			max-height: 220px;
+			overflow-y: auto;
+		}
+		.attach-order-btn {
+			width: 100%;
+			border: 1px solid #e5e7eb;
+			background: #f9fafb;
+			color: #111827;
+			border-radius: 8px;
+			padding: 7px 10px;
+			margin-bottom: 5px;
+			text-align: left;
+			font-size: 0.8rem;
+			cursor: pointer;
+			display: block;
+		}
+		.attach-order-btn:hover { background: #eff6ff; border-color: #93c5fd; color: #1e3a8a; }
+
 		#sendButton { background:#075e54; color:#fff; }
 		#sendButton:hover { filter:brightness(0.95); }
 
@@ -319,9 +373,28 @@
 		<div class="chat-input" id="chatInput" style="display:none;">
 			<input type="file" id="fileInput" style="display:none;" />
 
-			<button type="button" class="icon-btn" id="attachButton" title="Anexar arquivo">
-				<i class="bi bi-paperclip"></i>
-			</button>
+			<div class="attach-menu-wrap">
+				<button type="button" class="icon-btn" id="attachButton" title="Anexar">
+					<i class="bi bi-paperclip"></i>
+				</button>
+				@if(!(auth()->user() && auth()->user()->isBrechoParceiro()))
+				<div class="attach-menu" id="attachMenu">
+					<button type="button" class="attach-menu-item" id="attachOptSacolinha">
+						<i class="bi bi-bag-heart-fill" style="color:#db2777;"></i>
+						<span>Sacolinha (PDF)</span>
+					</button>
+					<button type="button" class="attach-menu-item" id="attachOptPedido">
+						<i class="bi bi-box-seam-fill" style="color:#2563eb;"></i>
+						<span>Pedido (PDF)</span>
+					</button>
+					<button type="button" class="attach-menu-item" id="attachOptArquivo">
+						<i class="bi bi-file-earmark-arrow-up-fill" style="color:#374151;"></i>
+						<span>Arquivo</span>
+					</button>
+					<div class="attach-orders-box" id="attachOrdersBox" style="display:none;"></div>
+				</div>
+				@endif
+			</div>
 
 			<button type="button" id="aiSuggestBtn" onclick="requestAiSuggestion()" style="display:none; border:none; background:#4f46e5; color:#ffffff; height:44px; padding:0 14px; border-radius:22px; font-weight:700; font-size:0.82rem; align-items:center; justify-content:center; gap:6px; box-shadow:0 2px 4px rgba(79,70,229,0.28); cursor:pointer; white-space:nowrap;" title="Gerar sugestão verificada com IA (lê sacolinha, saldo, pedidos e cota frete)">
 				<i class="bi bi-stars"></i> <span>Sugerir IA</span>
@@ -986,7 +1059,135 @@ function setupSendMessage() {
 	input.addEventListener('input', autoResizeTextarea);
 	input.addEventListener('paste', () => setTimeout(autoResizeTextarea, 0));
 
-	attachBtn.addEventListener('click', () => fileInput.click());
+	const attachMenu = document.getElementById('attachMenu');
+	const attachOptSacolinha = document.getElementById('attachOptSacolinha');
+	const attachOptPedido = document.getElementById('attachOptPedido');
+	const attachOptArquivo = document.getElementById('attachOptArquivo');
+	const attachOrdersBox = document.getElementById('attachOrdersBox');
+
+	function closeAttachMenu() {
+		if (attachMenu) attachMenu.classList.remove('open');
+		if (attachOrdersBox) {
+			attachOrdersBox.style.display = 'none';
+			attachOrdersBox.innerHTML = '';
+		}
+	}
+
+	async function sendSystemPdf(type, pedidoId = null) {
+		hideSendError();
+		if (!activeUserId) return;
+		closeAttachMenu();
+
+		const token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
+		const form = new FormData();
+		form.append('user_id', String(activeUserId));
+		form.append('attachment_type', type);
+		if (pedidoId) form.append('pedido_id', String(pedidoId));
+		const customBody = input.value.trim();
+		if (customBody) form.append('body', customBody);
+
+		sendBtn.disabled = true;
+		attachBtn.disabled = true;
+
+		try {
+			const resp = await fetch('/admin/chat/api/send', {
+				method: 'POST',
+				headers: { 'X-CSRF-TOKEN': token, 'Accept': 'application/json' },
+				body: form
+			});
+			const data = await resp.json().catch(() => ({}));
+			if (!resp.ok || !data.success) {
+				showSendError(data?.error || 'Erro ao enviar PDF.');
+				return;
+			}
+			if (customBody) {
+				input.value = '';
+				autoResizeTextarea();
+			}
+			await loadMessages(activeUserId, true);
+			await loadConversations();
+		} catch (e) {
+			console.error(e);
+			showSendError('Falha de rede ao enviar PDF.');
+		} finally {
+			sendBtn.disabled = false;
+			attachBtn.disabled = false;
+		}
+	}
+
+	if (attachMenu) {
+		attachBtn.addEventListener('click', (e) => {
+			e.stopPropagation();
+			if (attachMenu.classList.contains('open')) {
+				closeAttachMenu();
+			} else {
+				if (attachOrdersBox) {
+					attachOrdersBox.style.display = 'none';
+					attachOrdersBox.innerHTML = '';
+				}
+				attachMenu.classList.add('open');
+			}
+		});
+
+		document.addEventListener('click', (e) => {
+			if (!attachMenu.contains(e.target) && e.target !== attachBtn) {
+				closeAttachMenu();
+			}
+		});
+
+		attachOptArquivo.addEventListener('click', () => {
+			closeAttachMenu();
+			fileInput.click();
+		});
+
+		attachOptSacolinha.addEventListener('click', () => sendSystemPdf('sacolinha'));
+
+		attachOptPedido.addEventListener('click', async () => {
+			if (!activeUserId) return;
+			attachOrdersBox.style.display = 'block';
+			attachOrdersBox.innerHTML = '<div style="font-size:0.78rem; color:#4b5563; padding:6px;">Carregando pedidos...</div>';
+
+			try {
+				const resp = await fetch(`/admin/chat/api/client-orders/${activeUserId}`, {
+					headers: { 'Accept': 'application/json' }
+				});
+				const data = await resp.json().catch(() => ({}));
+				const orders = data.orders || [];
+
+				if (!resp.ok || !data.success) {
+					closeAttachMenu();
+					showSendError(data?.error || 'Erro ao buscar pedidos.');
+					return;
+				}
+				if (orders.length === 0) {
+					closeAttachMenu();
+					showSendError('Esta cliente ainda não possui pedidos.');
+					return;
+				}
+				if (orders.length === 1) {
+					await sendSystemPdf('pedido', orders[0].id);
+					return;
+				}
+
+				attachOrdersBox.innerHTML = '<div style="font-size:0.72rem; font-weight:700; color:#4b5563; padding:2px 4px 6px; text-transform:uppercase;">Escolha o pedido:</div>';
+				orders.forEach((p) => {
+					const btn = document.createElement('button');
+					btn.type = 'button';
+					btn.className = 'attach-order-btn';
+					btn.innerHTML = `<div style="font-weight:700;">${escapeHtml(p.numero_pedido)} • R$ ${escapeHtml(p.valor_total)}</div>`
+						+ `<div style="font-size:0.72rem; color:#4b5563;">${escapeHtml(p.data)} • ${escapeHtml(p.status_pedido || 'Em andamento')}</div>`;
+					btn.addEventListener('click', () => sendSystemPdf('pedido', p.id));
+					attachOrdersBox.appendChild(btn);
+				});
+			} catch (e) {
+				console.error(e);
+				closeAttachMenu();
+				showSendError('Falha ao carregar pedidos da cliente.');
+			}
+		});
+	} else {
+		attachBtn.addEventListener('click', () => fileInput.click());
+	}
 
 	fileInput.addEventListener('change', () => {
 		const file = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;

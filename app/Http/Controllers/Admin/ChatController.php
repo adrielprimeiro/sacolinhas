@@ -555,18 +555,57 @@ class ChatController extends Controller
 
 
 
+	/**
+	 * Lista os pedidos recentes da cliente para seleção no menu de anexos do Chat (exclusivo Matriz).
+	 */
+	public function getClientOrders($userId)
+	{
+		$authAdmin = auth()->user();
+		if ($authAdmin && method_exists($authAdmin, 'isBrechoParceiro') && $authAdmin->isBrechoParceiro()) {
+			return response()->json(['success' => false, 'error' => 'Recurso exclusivo da Matriz.'], 403);
+		}
+
+		$orders = \App\Models\Pedido::where('user_id', (int) $userId)
+			->where('status_pedido', '!=', 'cancelado')
+			->where(function ($q) {
+				$q->where('brecho_id', 1)->orWhereNull('brecho_id');
+			})
+			->orderByDesc('id')
+			->limit(10)
+			->get(['id', 'numero_pedido', 'data_pedido', 'created_at', 'valor_total', 'status_pedido', 'status_pagamento', 'codigo_rastreamento']);
+
+		return response()->json([
+			'success' => true,
+			'orders' => $orders->map(function ($p) {
+				$dt = $p->data_pedido ?: $p->created_at;
+				return [
+					'id' => $p->id,
+					'numero_pedido' => $p->numero_pedido ?: ('#' . $p->id),
+					'data' => $dt ? \Carbon\Carbon::parse($dt)->format('d/m/Y') : '',
+					'valor_total' => number_format((float) ($p->valor_total ?? 0), 2, ',', '.'),
+					'status_pedido' => (string) ($p->status_pedido ?? ''),
+					'status_pagamento' => (string) ($p->status_pagamento ?? ''),
+					'codigo_rastreamento' => (string) ($p->codigo_rastreamento ?? ''),
+				];
+			})->values(),
+		]);
+	}
+
 	public function sendMessage(Request $request)
 	{
 		$request->validate([
 			'user_id' => 'required|integer|exists:users,id',
 			'body' => 'nullable|string|max:1600',
 			'file' => 'nullable|file|max:20480',
+			'attachment_type' => 'nullable|in:sacolinha,pedido',
+			'pedido_id' => 'nullable|integer|exists:pedidos,id',
 		]);
 
 		$userId = (int) $request->input('user_id');
 		$body = trim((string) $request->input('body', ''));
+		$attachmentType = $request->input('attachment_type');
 
-		if ($body === '' && !$request->hasFile('file')) {
+		if ($body === '' && !$request->hasFile('file') && !$attachmentType) {
 			return response()->json([
 				'success' => false,
 				'error' => 'Envie uma mensagem ou um anexo.',
@@ -623,6 +662,113 @@ class ChatController extends Controller
 			// URL pública IGUAL ao padrão do PDF
 			$publicMediaUrl = asset("storage/{$relativePath}");
 
+		} elseif ($attachmentType === 'sacolinha' || $attachmentType === 'pedido') {
+			$isPartnerCheck = $authAdmin && method_exists($authAdmin, 'isBrechoParceiro') && $authAdmin->isBrechoParceiro();
+			if ($isPartnerCheck) {
+				return response()->json(['success' => false, 'error' => 'Recurso exclusivo da Matriz.'], 403);
+			}
+
+			$primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+
+			if ($attachmentType === 'sacolinha') {
+				$itens = DB::table('sacolinhas as s')
+					->join('items as i', 'i.id', '=', 's.item_id')
+					->where('s.user_id', $user->id)
+					->where('s.status', '!=', 'pedido')
+					->where(function ($q) {
+						$q->where('s.brecho_id', 1)->orWhereNull('s.brecho_id');
+					})
+					->orderBy('s.add_at', 'asc')
+					->select([
+						's.id as sacolinha_id', 's.item_id', 's.live_id', 's.quantity', 's.price',
+						's.preco_manual', 's.add_at', 's.status as sacolinha_status',
+						'i.codigo', 'i.nome_do_produto', 'i.tamanho', 'i.marca',
+					])
+					->get();
+
+				if ($itens->isEmpty()) {
+					return response()->json(['success' => false, 'error' => 'Esta cliente não possui itens abertos na sacolinha.'], 422);
+				}
+
+				$total = (float) $itens->sum(fn ($it) => (float) $it->price * (int) ($it->quantity ?? 1));
+				$ultimaCc = \App\Models\ContaCorrente::where('user_id', $user->id)
+					->orderByDesc('data_movimentacao')
+					->orderByDesc('id')
+					->first();
+				$valorPago = (float) ($ultimaCc?->saldo_atual ?? 0);
+				$isParceiro = false;
+				$brechoAtual = DB::table('brechos')->where('id', 1)->first();
+
+				$pdfOutput = \Barryvdh\DomPDF\Facade\Pdf::loadView(
+					'admin.sacolinhas.pdf',
+					compact('user', 'itens', 'total', 'valorPago', 'isParceiro', 'brechoAtual')
+				)->output();
+
+				$slugNome = \Illuminate\Support\Str::slug($primeiroNome, '_') ?: 'cliente';
+				$filename = 'sacolinha_' . $user->id . '_' . time() . '_' . uniqid() . '.pdf';
+				$relativePath = "pedidos/chat_uploads/{$filename}";
+				Storage::disk('public')->put($relativePath, $pdfOutput);
+
+				$uploadedAbsPath = storage_path('app/public/' . $relativePath);
+				$publicMediaUrl = asset("storage/{$relativePath}");
+				$mediaContentType = 'application/pdf';
+				$uploadedOriginalName = "Sacolinha_{$slugNome}.pdf";
+
+				if ($body === '') {
+					$qtdPecas = (int) $itens->sum(fn ($it) => max(1, (int) ($it->quantity ?? 1)));
+					$aberturaRaw = $itens->min('add_at');
+					$aberturaCarbon = $aberturaRaw ? \Carbon\Carbon::parse($aberturaRaw) : now();
+					$aberturaFmt = $aberturaCarbon->format('d/m/Y');
+					$vencimentoFmt = $aberturaCarbon->copy()->addDays(30)->format('d/m/Y');
+					$totalFmt = number_format($total, 2, ',', '.');
+
+					$body = "🛍️ Oi *{$primeiroNome}*! Segue em anexo o PDF atualizado da sua sacolinha:\n"
+						. "• Total: *{$qtdPecas} peça(s)* — *R$ {$totalFmt}*\n"
+						. "• Aberta em: *{$aberturaFmt}* (prazo até *{$vencimentoFmt}*)";
+
+					if ($valorPago > 0.009) {
+						$body .= "\n• Saldo em carteira: *R$ " . number_format($valorPago, 2, ',', '.') . "*";
+					}
+					$body .= "\n\nQualquer dúvida, é só chamar por aqui! 💖";
+				}
+			} else {
+				$pedidoQuery = \App\Models\Pedido::where('user_id', $user->id)
+					->where(function ($q) {
+						$q->where('brecho_id', 1)->orWhereNull('brecho_id');
+					});
+
+				if ($request->filled('pedido_id')) {
+					$pedido = (clone $pedidoQuery)->where('id', (int) $request->input('pedido_id'))->first();
+				} else {
+					$pedido = (clone $pedidoQuery)->where('status_pedido', '!=', 'cancelado')->orderByDesc('id')->first();
+				}
+
+				if (!$pedido) {
+					return response()->json(['success' => false, 'error' => 'Esta cliente não possui pedidos registrados.'], 422);
+				}
+
+				$pdfOutput = \Barryvdh\DomPDF\Facade\Pdf::loadView('admin.pedidos.pdf', compact('pedido'))->output();
+
+				$numPed = $pedido->numero_pedido ?: ('PED-' . $pedido->id);
+				$filename = 'pedido_' . $pedido->id . '_' . time() . '_' . uniqid() . '.pdf';
+				$relativePath = "pedidos/chat_uploads/{$filename}";
+				Storage::disk('public')->put($relativePath, $pdfOutput);
+
+				$uploadedAbsPath = storage_path('app/public/' . $relativePath);
+				$publicMediaUrl = asset("storage/{$relativePath}");
+				$mediaContentType = 'application/pdf';
+				$uploadedOriginalName = "Pedido_{$numPed}.pdf";
+
+				if ($body === '') {
+					$totalFmt = number_format((float) ($pedido->valor_total ?? 0), 2, ',', '.');
+					$body = "📦 Oi *{$primeiroNome}*! Segue em anexo o PDF do seu pedido *{$numPed}*:\n"
+						. "• Valor total: *R$ {$totalFmt}*";
+					if (!empty($pedido->codigo_rastreamento)) {
+						$body .= "\n• Rastreio: *{$pedido->codigo_rastreamento}*";
+					}
+					$body .= "\n\nQualquer dúvida, estamos por aqui! 💖";
+				}
+			}
 		}
 
 		// Roteamento automático para Meta Cloud API Direta (exclusivo Matriz) quando a conversa for 'meta_cloud'
