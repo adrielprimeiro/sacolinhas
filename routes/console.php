@@ -48,6 +48,12 @@ Schedule::command('me:sync')
     ->everyThreeHours()
     ->withoutOverlapping();
 
+// Régua inteligente de 24h pós-live via Meta WhatsApp Cloud API (Exclusivo Matriz)
+// Nota: avisos de sacolinha de 30 dias (whatsapp:process-bag-reminders) permanecem pausados a pedido
+Schedule::command('whatsapp:process-live-followups')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
