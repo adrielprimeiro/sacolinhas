@@ -1064,6 +1064,7 @@ function setupSendMessage() {
 	const attachOptPedido = document.getElementById('attachOptPedido');
 	const attachOptArquivo = document.getElementById('attachOptArquivo');
 	const attachOrdersBox = document.getElementById('attachOrdersBox');
+	let pendingSystemAttachment = null;
 
 	function closeAttachMenu() {
 		if (attachMenu) attachMenu.classList.remove('open');
@@ -1073,44 +1074,42 @@ function setupSendMessage() {
 		}
 	}
 
-	async function sendSystemPdf(type, pedidoId = null) {
+	async function prepareSystemPdf(type, pedidoId = null) {
 		hideSendError();
 		if (!activeUserId) return;
 		closeAttachMenu();
 
-		const token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-		const form = new FormData();
-		form.append('user_id', String(activeUserId));
-		form.append('attachment_type', type);
-		if (pedidoId) form.append('pedido_id', String(pedidoId));
-		const customBody = input.value.trim();
-		if (customBody) form.append('body', customBody);
-
-		sendBtn.disabled = true;
 		attachBtn.disabled = true;
-
 		try {
-			const resp = await fetch('/admin/chat/api/send', {
-				method: 'POST',
-				headers: { 'X-CSRF-TOKEN': token, 'Accept': 'application/json' },
-				body: form
+			const qs = new URLSearchParams({ type });
+			if (pedidoId) qs.append('pedido_id', String(pedidoId));
+			const resp = await fetch(`/admin/chat/api/prepare-pdf/${activeUserId}?${qs.toString()}`, {
+				headers: { 'Accept': 'application/json' }
 			});
 			const data = await resp.json().catch(() => ({}));
 			if (!resp.ok || !data.success) {
-				showSendError(data?.error || 'Erro ao enviar PDF.');
+				showSendError(data?.error || 'Não foi possível preparar o PDF.');
 				return;
 			}
-			if (customBody) {
-				input.value = '';
-				autoResizeTextarea();
+
+			fileInput.value = '';
+			pendingSystemAttachment = {
+				userId: activeUserId,
+				type: data.attachment_type,
+				pedidoId: data.pedido_id || null,
+				filename: data.filename || 'documento.pdf',
+			};
+			fileName.textContent = pendingSystemAttachment.filename;
+			filePill.style.display = 'inline-flex';
+			if (!input.value.trim() && data.default_body) {
+				input.value = data.default_body;
 			}
-			await loadMessages(activeUserId, true);
-			await loadConversations();
+			autoResizeTextarea();
+			input.focus();
 		} catch (e) {
 			console.error(e);
-			showSendError('Falha de rede ao enviar PDF.');
+			showSendError('Falha de rede ao preparar PDF.');
 		} finally {
-			sendBtn.disabled = false;
 			attachBtn.disabled = false;
 		}
 	}
@@ -1140,7 +1139,7 @@ function setupSendMessage() {
 			fileInput.click();
 		});
 
-		attachOptSacolinha.addEventListener('click', () => sendSystemPdf('sacolinha'));
+		attachOptSacolinha.addEventListener('click', () => prepareSystemPdf('sacolinha'));
 
 		attachOptPedido.addEventListener('click', async () => {
 			if (!activeUserId) return;
@@ -1165,7 +1164,7 @@ function setupSendMessage() {
 					return;
 				}
 				if (orders.length === 1) {
-					await sendSystemPdf('pedido', orders[0].id);
+					await prepareSystemPdf('pedido', orders[0].id);
 					return;
 				}
 
@@ -1176,7 +1175,7 @@ function setupSendMessage() {
 					btn.className = 'attach-order-btn';
 					btn.innerHTML = `<div style="font-weight:700;">${escapeHtml(p.numero_pedido)} • R$ ${escapeHtml(p.valor_total)}</div>`
 						+ `<div style="font-size:0.72rem; color:#4b5563;">${escapeHtml(p.data)} • ${escapeHtml(p.status_pedido || 'Em andamento')}</div>`;
-					btn.addEventListener('click', () => sendSystemPdf('pedido', p.id));
+					btn.addEventListener('click', () => prepareSystemPdf('pedido', p.id));
 					attachOrdersBox.appendChild(btn);
 				});
 			} catch (e) {
@@ -1192,9 +1191,10 @@ function setupSendMessage() {
 	fileInput.addEventListener('change', () => {
 		const file = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
 		if (!file) {
-			filePill.style.display = 'none';
+			if (!pendingSystemAttachment) filePill.style.display = 'none';
 			return;
 		}
+		pendingSystemAttachment = null;
 		fileName.textContent = file.name;
 		filePill.style.display = 'inline-flex';
 		autoResizeTextarea();
@@ -1202,6 +1202,7 @@ function setupSendMessage() {
 
 	removeFileBtn.addEventListener('click', () => {
 		fileInput.value = '';
+		pendingSystemAttachment = null;
 		filePill.style.display = 'none';
 	});
 
@@ -1220,14 +1221,22 @@ function setupSendMessage() {
 
 		const body = input.value.trim();
 		const file = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+		const sysAtt = (pendingSystemAttachment && pendingSystemAttachment.userId === activeUserId)
+			? pendingSystemAttachment
+			: null;
 
-		if (!body && !file) return;
+		if (!body && !file && !sysAtt) return;
 
 		const token = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
 		const form = new FormData();
 		form.append('user_id', String(activeUserId));
 		form.append('body', body);
-		if (file) form.append('file', file);
+		if (file) {
+			form.append('file', file);
+		} else if (sysAtt) {
+			form.append('attachment_type', sysAtt.type);
+			if (sysAtt.pedidoId) form.append('pedido_id', String(sysAtt.pedidoId));
+		}
 
 		sendBtn.disabled = true;
 		attachBtn.disabled = true;
@@ -1248,6 +1257,7 @@ function setupSendMessage() {
 
 			input.value = '';
 			fileInput.value = '';
+			pendingSystemAttachment = null;
 			filePill.style.display = 'none';
 			autoResizeTextarea();
 

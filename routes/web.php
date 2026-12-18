@@ -783,6 +783,7 @@ Route::post('/lives/{liveId}/sacolas/{userId}/whatsapp/first', [LiveController::
     Route::get('/chat/api/conversations', [ChatController::class, 'getConversations'])->name('admin.chat.api.conversations');
     Route::get('/chat/api/messages/{userId}', [ChatController::class, 'getMessages'])->name('admin.chat.api.messages');
     Route::get('/chat/api/client-orders/{userId}', [ChatController::class, 'getClientOrders'])->name('admin.chat.api.client-orders');
+    Route::get('/chat/api/prepare-pdf/{userId}', [ChatController::class, 'preparePdfAttachment'])->name('admin.chat.api.prepare-pdf');
     Route::post('/chat/api/send', [ChatController::class, 'sendMessage'])->name('admin.chat.api.send');
     Route::get('/twilio-balance', [ChatController::class, 'getTwilioBalance'])->name('admin.twilio.balance');
 });
@@ -797,6 +798,7 @@ Route::prefix('admin')->middleware(['auth', 'check.admin'])->group(function () {
     Route::get('/chat/api/conversations', [ChatController::class, 'getConversations'])->name('admin.chat.api.conversations');
     Route::get('/chat/api/messages/{userId}', [ChatController::class, 'getMessages'])->name('admin.chat.api.messages');
     Route::get('/chat/api/client-orders/{userId}', [ChatController::class, 'getClientOrders'])->name('admin.chat.api.client-orders');
+    Route::get('/chat/api/prepare-pdf/{userId}', [ChatController::class, 'preparePdfAttachment'])->name('admin.chat.api.prepare-pdf');
     Route::post('/chat/api/send', [ChatController::class, 'sendMessage'])->name('admin.chat.api.send');
     
     // NOVA ROTA: Download de mídia (anexos)

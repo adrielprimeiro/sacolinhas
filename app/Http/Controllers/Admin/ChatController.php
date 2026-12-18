@@ -591,6 +591,108 @@ class ChatController extends Controller
 		]);
 	}
 
+	/**
+	 * Prepara os dados de preview (nome do PDF + mensagem padrão) para anexar na barra do chat
+	 * SEM enviar ainda — o operador revisa e só dispara ao clicar em Enviar (exclusivo Matriz).
+	 */
+	public function preparePdfAttachment(Request $request, $userId)
+	{
+		$authAdmin = auth()->user();
+		if ($authAdmin && method_exists($authAdmin, 'isBrechoParceiro') && $authAdmin->isBrechoParceiro()) {
+			return response()->json(['success' => false, 'error' => 'Recurso exclusivo da Matriz.'], 403);
+		}
+
+		$type = (string) $request->query('type', '');
+		if (!in_array($type, ['sacolinha', 'pedido'], true)) {
+			return response()->json(['success' => false, 'error' => 'Tipo de anexo inválido.'], 422);
+		}
+
+		$user = User::find((int) $userId);
+		if (!$user) {
+			return response()->json(['success' => false, 'error' => 'Cliente não encontrada.'], 404);
+		}
+
+		$primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+
+		if ($type === 'sacolinha') {
+			$itens = DB::table('sacolinhas as s')
+				->where('s.user_id', $user->id)
+				->where('s.status', '!=', 'pedido')
+				->where(function ($q) {
+					$q->where('s.brecho_id', 1)->orWhereNull('s.brecho_id');
+				})
+				->get(['s.quantity', 's.price', 's.add_at']);
+
+			if ($itens->isEmpty()) {
+				return response()->json(['success' => false, 'error' => 'Esta cliente não possui itens abertos na sacolinha.'], 422);
+			}
+
+			$total = (float) $itens->sum(fn ($it) => (float) $it->price * max(1, (int) ($it->quantity ?? 1)));
+			$qtdPecas = (int) $itens->sum(fn ($it) => max(1, (int) ($it->quantity ?? 1)));
+			$aberturaRaw = $itens->min('add_at');
+			$aberturaCarbon = $aberturaRaw ? \Carbon\Carbon::parse($aberturaRaw) : now();
+			$aberturaFmt = $aberturaCarbon->format('d/m/Y');
+			$vencimentoFmt = $aberturaCarbon->copy()->addDays(30)->format('d/m/Y');
+			$totalFmt = number_format($total, 2, ',', '.');
+
+			$ultimaCc = \App\Models\ContaCorrente::where('user_id', $user->id)
+				->orderByDesc('data_movimentacao')
+				->orderByDesc('id')
+				->first();
+			$valorPago = (float) ($ultimaCc?->saldo_atual ?? 0);
+
+			$body = "🛍️ Oi *{$primeiroNome}*! Segue em anexo o PDF atualizado da sua sacolinha:\n"
+				. "• Total: *{$qtdPecas} peça(s)* — *R$ {$totalFmt}*\n"
+				. "• Aberta em: *{$aberturaFmt}* (prazo até *{$vencimentoFmt}*)";
+
+			if ($valorPago > 0.009) {
+				$body .= "\n• Saldo em carteira: *R$ " . number_format($valorPago, 2, ',', '.') . "*";
+			}
+			$body .= "\n\nQualquer dúvida, é só chamar por aqui! 💖";
+
+			$slugNome = \Illuminate\Support\Str::slug($primeiroNome, '_') ?: 'cliente';
+
+			return response()->json([
+				'success' => true,
+				'attachment_type' => 'sacolinha',
+				'pedido_id' => null,
+				'filename' => "Sacolinha_{$slugNome}.pdf",
+				'default_body' => $body,
+			]);
+		}
+
+		$pedidoQuery = \App\Models\Pedido::where('user_id', $user->id)
+			->where(function ($q) {
+				$q->where('brecho_id', 1)->orWhereNull('brecho_id');
+			});
+
+		$pedidoId = $request->query('pedido_id');
+		$pedido = $pedidoId
+			? (clone $pedidoQuery)->where('id', (int) $pedidoId)->first()
+			: (clone $pedidoQuery)->where('status_pedido', '!=', 'cancelado')->orderByDesc('id')->first();
+
+		if (!$pedido) {
+			return response()->json(['success' => false, 'error' => 'Esta cliente não possui pedidos registrados.'], 422);
+		}
+
+		$numPed = $pedido->numero_pedido ?: ('PED-' . $pedido->id);
+		$totalFmt = number_format((float) ($pedido->valor_total ?? 0), 2, ',', '.');
+		$body = "📦 Oi *{$primeiroNome}*! Segue em anexo o PDF do seu pedido *{$numPed}*:\n"
+			. "• Valor total: *R$ {$totalFmt}*";
+		if (!empty($pedido->codigo_rastreamento)) {
+			$body .= "\n• Rastreio: *{$pedido->codigo_rastreamento}*";
+		}
+		$body .= "\n\nQualquer dúvida, estamos por aqui! 💖";
+
+		return response()->json([
+			'success' => true,
+			'attachment_type' => 'pedido',
+			'pedido_id' => $pedido->id,
+			'filename' => "Pedido_{$numPed}.pdf",
+			'default_body' => $body,
+		]);
+	}
+
 	public function sendMessage(Request $request)
 	{
 		$request->validate([
