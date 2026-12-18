@@ -2,11 +2,15 @@
 
 namespace App\Services\Whatsapp;
 
+use App\Models\TransacaoExtrato;
 use App\Models\User;
+use App\Services\ConciliacaoService;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Supervisão inteligente do Severino sobre a Meta WhatsApp Cloud API (exclusivo Matriz):
@@ -431,12 +435,44 @@ class SeverinoMetaSupervisorService
         // Converte qualquer **negrito** markdown para *negrito* nativo do WhatsApp
         $replyText = preg_replace('/\*\*(.+?)\*\*/s', '*$1*', $replyText);
 
+        // Conferência em tempo real no extrato bancário (Banco Inter) quando é um comprovante válido para a loja
+        $bankMatch = null;
+        $amountNum = isset($data['amount']) && is_numeric($data['amount']) ? (float) $data['amount'] : 0.0;
+        $recipientOk = !isset($data['recipient_matches_store']) || $data['recipient_matches_store'] !== false;
+        $amountIsShort = !empty($data['amount_is_short']);
+
+        if ($recipientOk && !$amountIsShort && $amountNum > 0) {
+            $bankMatch = $this->verifyReceiptInBankStatement(
+                $user,
+                $amountNum,
+                isset($data['payer_name']) ? (string) $data['payer_name'] : null
+            );
+
+            if ($bankMatch) {
+                $valorFmt = 'R$ ' . number_format($amountNum, 2, ',', '.');
+                $intent = (string) ($data['context_intent'] ?? 'pagamento_geral');
+                $vencimentoFmt = (string) ($context['sacolinha_vencimento_fmt'] ?? now()->addDays(30)->format('d/m'));
+
+                if ($intent === 'quitar_e_enviar') {
+                    $replyText = "Obrigado, *{$primeiroNome}*! 💖 Pagamento de *{$valorFmt}* confirmado! "
+                        . "Nossa equipe já vai separar e preparar o envio da sua caixinha! 📦";
+                } elseif ($intent === 'clube_mania') {
+                    $replyText = "Obrigado, *{$primeiroNome}*! 💖 Pagamento de *{$valorFmt}* confirmado! "
+                        . "Suas peças já estão garantidas e ficarão na sua sacolinha do Clube até o dia *{$vencimentoFmt}*! 👑🛍️";
+                } else {
+                    $replyText = "Obrigado, *{$primeiroNome}*! 💖 Pagamento de *{$valorFmt}* confirmado! "
+                        . "Seus itens ficarão guardadinhos na sua sacolinha até o dia *{$vencimentoFmt}*! 🛍️";
+                }
+            }
+        }
+
         if ($dryRun) {
             return [
                 'success'    => true,
                 'handled'    => true,
                 'dry_run'    => true,
                 'analysis'   => $data,
+                'bank_match' => $bankMatch,
                 'reply_text' => $replyText,
             ];
         }
@@ -462,6 +498,7 @@ class SeverinoMetaSupervisorService
                 'failed_reason'     => $status === 'failed' ? mb_substr((string) ($sendRes['error'] ?? 'Falha envio Severino'), 0, 250) : null,
                 'raw_payload'       => json_encode([
                     'severino_receipt_analysis' => $data,
+                    'bank_statement_match'      => $bankMatch,
                     'meta_send'                 => $sendRes['raw'] ?? $sendRes,
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'status_updated_at' => now(),
@@ -534,16 +571,97 @@ class SeverinoMetaSupervisorService
             ->where('status', 'ativa')
             ->exists();
 
+        $aberturaCarbon = !empty($sacola?->abertura) ? Carbon::parse($sacola->abertura) : now();
+
         return [
-            'cliente_nome'         => $user->name,
-            'live_id'              => $liveId,
-            'clube_mania'          => $isClube,
-            'sacolinha_qtd_pecas'  => (int) ($sacola?->qtd ?? 0),
-            'sacolinha_valor'      => round((float) ($sacola?->total ?? 0), 2),
-            'saldo_carteira'       => round($saldoCarteira, 2),
-            'cep_cadastrado'       => $user->cep ?: null,
-            'ultimas_mensagens'    => $history,
+            'cliente_nome'             => $user->name,
+            'live_id'                  => $liveId,
+            'clube_mania'              => $isClube,
+            'sacolinha_qtd_pecas'      => (int) ($sacola?->qtd ?? 0),
+            'sacolinha_valor'          => round((float) ($sacola?->total ?? 0), 2),
+            'sacolinha_abertura_fmt'   => $aberturaCarbon->format('d/m/Y'),
+            'sacolinha_vencimento_fmt' => $aberturaCarbon->copy()->addDays(30)->format('d/m'),
+            'saldo_carteira'           => round($saldoCarteira, 2),
+            'cep_cadastrado'           => $user->cep ?: null,
+            'ultimas_mensagens'        => $history,
         ];
+    }
+
+    /**
+     * Confere em tempo real se o PIX/entrada do comprovante já caiu no extrato bancário (Banco Inter).
+     * Se ainda não estiver em transacoes_extrato, sincroniza os últimos 2 dias do Inter na hora.
+     */
+    public function verifyReceiptInBankStatement(User $user, float $amount, ?string $payerName = null): ?array
+    {
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $match = $this->findMatchingBankTransaction($user, $amount, $payerName);
+        if ($match) {
+            return $match;
+        }
+
+        // Ainda não apareceu no banco local: consulta o extrato do Banco Inter em tempo real (ontem e hoje)
+        try {
+            $conciliacao = app(ConciliacaoService::class);
+            $start = now()->subDay()->toDateString();
+            $end = now()->toDateString();
+            $conciliacao->sincronizarBancoInter($start, $end);
+        } catch (\Throwable $e) {
+            Log::warning('SeverinoMetaSupervisor: falha ao sincronizar extrato Inter em tempo real: ' . $e->getMessage());
+            return null;
+        }
+
+        return $this->findMatchingBankTransaction($user, $amount, $payerName);
+    }
+
+    protected function findMatchingBankTransaction(User $user, float $amount, ?string $payerName = null): ?array
+    {
+        $candidates = TransacaoExtrato::where('tipo', 'entrada')
+            ->where('data', '>=', now()->subDays(2)->startOfDay())
+            ->whereRaw('ABS(valor - ?) <= 0.01', [round($amount, 2)])
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get(['id', 'origem', 'data', 'valor', 'descricao', 'status']);
+
+        if ($candidates->isEmpty()) {
+            return null;
+        }
+
+        $tokens = $this->extractNameTokens(trim((string) $user->name . ' ' . (string) $payerName));
+
+        foreach ($candidates as $tx) {
+            $descNorm = Str::upper(Str::ascii((string) $tx->descricao));
+            foreach ($tokens as $tok) {
+                if (str_contains($descNorm, $tok)) {
+                    return [
+                        'id'        => $tx->id,
+                        'origem'    => $tx->origem,
+                        'data'      => (string) $tx->data,
+                        'valor'     => (float) $tx->valor,
+                        'descricao' => $tx->descricao,
+                        'status'    => $tx->status,
+                    ];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    protected function extractNameTokens(string $raw): array
+    {
+        $norm = Str::upper(Str::ascii($raw));
+        $parts = preg_split('/[^A-Z]+/', $norm) ?: [];
+        $stop = ['DAS', 'DOS', 'COM', 'PARA', 'LTDA', 'MEI', 'PIX'];
+        $tokens = [];
+        foreach ($parts as $p) {
+            if (strlen($p) >= 3 && !in_array($p, $stop, true)) {
+                $tokens[] = $p;
+            }
+        }
+        return array_values(array_unique($tokens));
     }
 
     /**
@@ -582,7 +700,7 @@ class SeverinoMetaSupervisorService
             . "CONTEXTO REAL DA CLIENTE:\n"
             . json_encode($context, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . "\n\n"
             . "Retorne APENAS um JSON válido com esta estrutura exata:\n"
-            . '{"is_receipt": boolean, "confidence": "high"|"medium"|"low", "payment_method": string|null, "amount": number|null, "amount_formatted": string|null, "recipient_name": string|null, "recipient_matches_store": boolean|null, "context_intent": "manter_sacolinha"|"quitar_e_enviar"|"regularizar_pendencia"|"clube_mania"|"pagamento_geral", "reply_text": string}';
+            . '{"is_receipt": boolean, "confidence": "high"|"medium"|"low", "payment_method": string|null, "amount": number|null, "amount_formatted": string|null, "payer_name": string|null, "recipient_name": string|null, "recipient_matches_store": boolean|null, "amount_is_short": boolean, "context_intent": "manter_sacolinha"|"quitar_e_enviar"|"regularizar_pendencia"|"clube_mania"|"pagamento_geral", "reply_text": string}';
 
         $models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
         $lastErr = 'Nenhum modelo Gemini respondeu.';
