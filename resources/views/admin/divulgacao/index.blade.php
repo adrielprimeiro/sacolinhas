@@ -631,7 +631,8 @@
                                     @if(!empty($conv->user_id))
                                         <button type="button"
                                                 onclick="enviarFechamentoSiteZap({{ (int) $conv->user_id }}, {{ \Illuminate\Support\Js::from($conv->user_name ?: 'Cliente') }}, this)"
-                                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition shadow-sm"
+                                                style="background-color: #059669; color: #ffffff;"
+                                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg hover:opacity-90 text-[11px] font-bold transition shadow-sm"
                                                 title="Enviar fechamento da sacolinha pelo WhatsApp">
                                             <i class="fab fa-whatsapp"></i> Zap
                                         </button>
