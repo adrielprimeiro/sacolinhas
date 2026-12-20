@@ -651,6 +651,15 @@ class LojaController extends Controller
                     (int) $sac->id,
                     (float) ($sac->price ?? 0)
                 );
+
+                // Se a cliente já está com janela gratuita de 24h aberta no WhatsApp, confirma na hora que a peça do site entrou na sacolinha
+                if (!$isAdmin) {
+                    app(\App\Services\Whatsapp\LiveClosingFiveFlowsService::class)->notifySiteItemAddedIfWindowOpen(
+                        (int) $sac->user_id,
+                        (int) $sac->item_id,
+                        (float) ($sac->price ?? 0)
+                    );
+                }
             }
 
             return response()->json([

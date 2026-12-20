@@ -388,6 +388,79 @@ class LiveClosingFiveFlowsService
     }
 
     /**
+     * Quando a cliente adiciona uma peça diretamente pela loja online e já possui janela gratuita de 24h
+     * aberta na Meta Cloud API, envia confirmação imediata no WhatsApp (custo R$ 0) para ela saber que a
+     * peça do site entrou na sacolinha junto com as da live.
+     */
+    public function notifySiteItemAddedIfWindowOpen(int $userId, int $itemId, float $price): void
+    {
+        try {
+            $user = User::find($userId);
+            if (!$user || !empty($user->brecho_id) && (int) $user->brecho_id > 1) {
+                return;
+            }
+
+            $lastInbound = DB::table('whatsapp_messages')
+                ->where('user_id', $userId)
+                ->where('account_sid', 'meta_cloud')
+                ->where('direction', 'inbound')
+                ->where('created_at', '>=', now()->subHours(23)->subMinutes(45))
+                ->orderByDesc('id')
+                ->first(['wa_id', 'from']);
+
+            if (!$lastInbound) {
+                return;
+            }
+
+            $to = preg_replace('/\D+/', '', (string) ($lastInbound->wa_id ?: $lastInbound->from));
+            if (strlen($to) < 10) {
+                return;
+            }
+
+            $item = DB::table('items')->where('id', $itemId)->first(['nome_do_produto', 'tamanho', 'codigo']);
+            if (!$item) {
+                return;
+            }
+
+            $sacola = DB::table('sacolinhas')
+                ->where('user_id', $userId)
+                ->where('status', '!=', 'pedido')
+                ->where(function ($q) {
+                    $q->where('brecho_id', 1)->orWhereNull('brecho_id');
+                })
+                ->selectRaw('SUM(COALESCE(quantity, 1)) as qtd, COALESCE(SUM(COALESCE(quantity, 1) * COALESCE(price, 0)), 0) as total')
+                ->first();
+
+            $saldoCarteira = (float) (DB::table('conta_corrente')
+                ->where('user_id', $userId)
+                ->orderByDesc('data_movimentacao')
+                ->orderByDesc('id')
+                ->value('saldo_atual') ?? 0);
+
+            $qtdTotal = (int) ($sacola?->qtd ?? 1);
+            $valTotal = round((float) ($sacola?->total ?? $price), 2);
+            $faltaPagar = round(max(0.0, $valTotal - $saldoCarteira), 2);
+
+            $nomePeca = trim((string) ($item->nome_do_produto ?: 'Peça'));
+            $tamTxt = !empty($item->tamanho) ? " (Tam {$item->tamanho})" : '';
+            $precoFmt = number_format($price, 2, ',', '.');
+            $totalFmt = number_format($valTotal, 2, ',', '.');
+            $faltaFmt = number_format($faltaPagar, 2, ',', '.');
+
+            $body = "🛍️ *Peça do site incluída na sua sacolinha!*\n"
+                . "• *{$nomePeca}*{$tamTxt} — *R$ {$precoFmt}*\n\n"
+                . "Sua sacolinha agora tem *{$qtdTotal} peça(s)* — total *R$ {$totalFmt}*"
+                . ($faltaPagar > 0.009 ? " (falta pagar: *R$ {$faltaFmt}*)" : ' (*100% quitada!*)')
+                . ".\nAproveita o mesmo frete! 💖";
+
+            $res = $this->cloud->sendText($to, $body, false);
+            $this->logOutboundMessage($userId, null, $to, $body, 'site_item_added', $res);
+        } catch (\Throwable $e) {
+            Log::debug('notifySiteItemAddedIfWindowOpen erro: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * ETAPA 2 — Disparada gratuitamente (janela 24h) quando a cliente toca no botão do Template 1
      * (ou sob demanda em testes). Envia o PDF + mensagem sob medida para o perfil (1 a 5) + botões interativos nativos.
      */

@@ -194,6 +194,7 @@ class ChatAssistantService
             ->select([
                 's.id as sacolinha_id',
                 's.item_id',
+                's.live_id',
                 's.price',
                 's.quantity',
                 's.add_at',
@@ -277,6 +278,7 @@ class ChatAssistantService
             'sacolinha_aberta' => [
                 'quantidade_itens' => $sacolinhaItens->count(),
                 'aberta_em' => $aberturaSacolinha ? Carbon::parse($aberturaSacolinha)->format('d/m/Y') : null,
+                'prazo_ate' => $aberturaSacolinha ? Carbon::parse($aberturaSacolinha)->addDays(30)->format('d/m/Y') : null,
                 'valor_total_itens' => $totalSacolinha,
                 'itens' => $sacolinhaItens->take(40)->map(fn ($it) => [
                     'codigo' => $it->codigo,
@@ -285,6 +287,7 @@ class ChatAssistantService
                     'tamanho' => $it->tamanho,
                     'cor' => $it->cor,
                     'preco' => round((float) $it->price, 2),
+                    'origem' => ((int) ($it->live_id ?? 0) <= 1) ? 'Site / Loja Online' : ('Live #' . $it->live_id),
                     'adicionado_em' => $it->add_at ? Carbon::parse($it->add_at)->format('d/m/Y') : null,
                 ])->values()->toArray(),
             ],
@@ -293,10 +296,11 @@ class ChatAssistantService
                 'falta_pagar_das_pecas' => $faltaPagarPecas,
                 'credito_sobrando_apos_pecas' => $creditoSobrando,
                 'resumo_financeiro_pronto' => sprintf(
-                    'Total peças na sacolinha: R$ %s | Saldo na carteira: R$ %s | Valor líquido que falta pagar das peças (sem frete): R$ %s',
+                    'Total peças na sacolinha: R$ %s | Dinheiro na carteira (cobrindo a sacolinha): R$ %s | Falta pagar das peças (sem frete): R$ %s | Crédito LIVRE sobrando (para frete/próximas compras): R$ %s',
                     number_format($totalSacolinha, 2, ',', '.'),
                     number_format($saldoCarteira, 2, ',', '.'),
-                    number_format($faltaPagarPecas, 2, ',', '.')
+                    number_format($faltaPagarPecas, 2, ',', '.'),
+                    number_format($creditoSobrando, 2, ',', '.')
                 ),
                 'ultimos_lancamentos' => $ultimosMovs->map(fn ($m) => [
                     'data' => $m->data_movimentacao ? Carbon::parse($m->data_movimentacao)->format('d/m/Y') : null,
@@ -612,7 +616,9 @@ TOM E FORMATO (CRÍTICO):
 CÁLCULO FINANCEIRO (NUNCA ERRE):
 - `falta_pagar_das_pecas` JÁ É o valor líquido que falta pagar das peças após descontar o `saldo_atual` da carteira (`valor_total_itens - saldo_atual`).
 - NUNCA some `valor_total_itens` com `falta_pagar_das_pecas`!
-- Total para fechar o envio = `falta_pagar_das_pecas` + `frete` (ou apenas `frete - credito_sobrando_apos_pecas` se o saldo for maior que o total das peças).
+- Total para fechar o envio = `falta_pagar_das_pecas` + `frete` (ou apenas `frete - credito_sobrando_apos_pecas` se `credito_sobrando_apos_pecas > 0`).
+- **REGRA CONTÁBIL CRÍTICA (NUNCA ERRE ISSO):** As peças da `sacolinha_aberta` AINDA NÃO foram debitadas da carteira (só saem da carteira quando a sacolinha vira Pedido). Portanto, `saldo_atual` / `novo_saldo_carteira` é o dinheiro que a cliente depositou **para quitar as peças da sacolinha aberta** — **NÃO** é crédito livre sobrando! Crédito livre sobrando para frete ou próximas compras existe **SOMENTE** quando `credito_sobrando_apos_pecas > 0` (ou `novo_credito_sobrando_apos_pecas > 0`). Se `credito_sobrando_apos_pecas` for `0`, **NUNCA** diga que sobrou crédito na carteira para frete ou próximas compras (diga apenas que as peças da sacolinha estão 100% quitadas e o frete é calculado à parte quando ela pedir o envio).
+- **PEÇAS ADICIONADAS NO SITE (`origem = "Site / Loja Online"`):** Sempre que houver alguma peça na `sacolinha_aberta.itens` com `origem = "Site / Loja Online"`, confirme explicitamente para a cliente que a peça escolhida no site (cite o nome dela) já está incluída na sacolinha junto com as demais peças!
 
 REGRAS REAIS DO NEGÓCIO MINHA MANIA:
 - Chave PIX oficial (e-mail): mania@maniademelissa.com
@@ -637,7 +643,7 @@ SEGURANÇA E ANTI-ALUCINAÇÃO (INVIOLÁVEL):
      * Se `confirmado_no_banco = true` E (`auto_conciliado = true` OU `ja_creditado_na_carteira = true`):
        - **FAÇA O SERVIÇO COMPLETO — NÃO diga "a equipe vai conferir no extrato"!**
        - Confirme diretamente: que o PIX de *R$ X* já entrou na conta e já está creditado na carteira dela ✅!
-       - Informe de forma clara se quitou as peças (use `saldo_atualizado.novo_saldo_carteira` e `saldo_atualizado.novo_falta_pagar_das_pecas` se presentes) ou se ainda restou alguma diferença exata.
+       - Confirme as peças incluídas na sacolinha (especialmente se houver peça com `origem = "Site / Loja Online"`) e informe se quitou 100% das peças (use `falta_pagar_das_pecas` / `novo_falta_pagar_das_pecas`). **SÓ mencione crédito sobrando para frete/próximas compras se `credito_sobrando_apos_pecas > 0` (ou `novo_credito_sobrando_apos_pecas > 0`)** — se for `0`, NÃO diga que há crédito sobrando! Informe também até que dia as peças ficam na sacolinha (`sacolinha_aberta.prazo_ate`).
        - **IMPORTANTE:** Se a cliente pediu *envio / fechar caixinha* junto com o comprovante, chame `escalar_para_humano("📦 PIX de R$ X confirmado e creditado na carteira — cliente pediu envio da caixinha")` e diga à cliente que o pagamento já está 100% confirmado e creditado, e que a equipe já recebeu o aviso para separar e despachar a caixinha dela! 📦✨
      * Se `confirmado_no_banco = true`, mas `auto_conciliado = false` (ex.: `possivel_pagamento_clube_pendente_requer_desmembramento`):
        - Confirme diretamente que o PIX de *R$ X* já caiu certinho na nossa conta ✅, e diga que a equipe vai só finalizar o lançamento (ex.: Clube/carteira) e/ou preparar o envio.

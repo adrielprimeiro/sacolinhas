@@ -512,6 +512,7 @@ PROMPT;
                             ->value('tot') ?? 0), 2);
 
                         $novoFaltaPagar = round(max(0, $totalSacolinha - $novoSaldo), 2);
+                        $novoCreditoLivre = round(max(0, $novoSaldo - $totalSacolinha), 2);
                     }
                 } catch (\Throwable $e) {
                     Log::error("ChatReceiptExtractorService auto-conciliação falhou tx #{$tx->id}: " . $e->getMessage());
@@ -536,8 +537,10 @@ PROMPT;
                     'descricao' => $tx->descricao,
                 ],
                 'saldo_atualizado' => $autoConciliado ? [
+                    'total_pecas_sacolinha' => $totalSacolinha,
                     'novo_saldo_carteira' => $novoSaldo,
                     'novo_falta_pagar_das_pecas' => $novoFaltaPagar,
+                    'novo_credito_sobrando_apos_pecas' => $novoCreditoLivre ?? 0.0,
                 ] : null,
                 'comparacao_sacolinha' => [
                     'falta_pagar_das_pecas' => $faltaPagarPecas,
