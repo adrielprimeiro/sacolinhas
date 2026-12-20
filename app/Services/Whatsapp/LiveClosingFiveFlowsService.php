@@ -140,6 +140,254 @@ class LiveClosingFiveFlowsService
     }
 
     /**
+     * FECHAMENTO DE SACOLINHA DO SITE (sem live — ex: cliente comprou direto na loja online).
+     * - Se já houver janela gratuita de 24h aberta na Meta: envia direto a Etapa 2 (PDF da sacolinha + botões).
+     * - Se a janela estiver fechada: envia o Template UTILITY `resumo_sacolinha_site` com botão "Ver meu resumo".
+     */
+    public function sendSiteBagClosing(int $userId, ?string $overridePhone = null): array
+    {
+        $user = User::find($userId);
+        if (!$user) {
+            return ['success' => false, 'error' => 'Cliente não encontrada.'];
+        }
+
+        $targetPhone = $overridePhone ?: ($user->whatsapp ?: ($user->phone ?: ($user->telefone_principal ?: $user->telefone_2)));
+        $to = MetaWhatsappCloudService::normalizeBrazilPhone((string) $targetPhone);
+        if (strlen($to) < 10) {
+            return ['success' => false, 'error' => 'Cliente sem telefone WhatsApp válido.'];
+        }
+
+        $dadosSacola = DB::table('sacolinhas')
+            ->where('user_id', $userId)
+            ->where('status', '!=', 'pedido')
+            ->where(function ($q) {
+                $q->where('brecho_id', 1)->orWhereNull('brecho_id');
+            })
+            ->selectRaw('COUNT(*) as total_rows, SUM(COALESCE(quantity, 1)) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
+            ->first();
+
+        $totalItens = (int) ($dadosSacola?->num_items ?: ($dadosSacola?->total_rows ?? 0));
+        if ($totalItens <= 0) {
+            return ['success' => false, 'error' => 'Esta cliente não possui peças abertas na sacolinha.'];
+        }
+
+        // Verifica se a janela de 24h da Meta está aberta (mensagem inbound recente)
+        $hasOpenWindow = !$overridePhone && DB::table('whatsapp_messages')
+            ->where('user_id', $userId)
+            ->where('account_sid', 'meta_cloud')
+            ->where('direction', 'inbound')
+            ->where('created_at', '>=', now()->subHours(23)->subMinutes(50))
+            ->exists();
+
+        if ($hasOpenWindow) {
+            $res = $this->sendSiteStage2Flow($userId, $to);
+            return array_merge($res, ['mode' => 'direct_24h']);
+        }
+
+        $valorTotalFmt = number_format((float) ($dadosSacola?->valor_total ?? 0), 2, ',', '.');
+        $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+        $templateName = (string) config('services.whatsapp_cloud.site_closing_template', 'resumo_sacolinha_site');
+        $lang = (string) config('services.whatsapp_cloud.closing_lang', 'pt_BR');
+
+        // Parâmetros {{1}}=Nome, {{2}}=Qtd peças, {{3}}=Valor
+        $res = $this->cloud->sendTemplate(
+            $to,
+            $templateName,
+            [$primeiroNome, (string) $totalItens, $valorTotalFmt],
+            $lang
+        );
+
+        $templateBody = "Oi {$primeiroNome}! Seu resumo da sacolinha no site ({$totalItens} peça(s) — R$ {$valorTotalFmt}) já está pronto.\n\n"
+            . "Toque no botão abaixo para receber o PDF e escolher como deseja prosseguir.";
+
+        $waUi = [
+            'kind'          => 'template',
+            'template_name' => $templateName,
+            'site_bag'      => true,
+            'header'        => null,
+            'footer'        => null,
+            'buttons'       => [
+                ['type' => 'reply', 'title' => 'Ver meu resumo'],
+            ],
+        ];
+
+        $this->logOutboundMessage(
+            $userId,
+            null,
+            $to,
+            $templateBody,
+            'first',
+            $res,
+            null,
+            null,
+            $waUi
+        );
+
+        return array_merge($res, [
+            'mode'    => 'template_stage1',
+            'user_id' => $userId,
+            'to'      => $to,
+        ]);
+    }
+
+    /**
+     * ETAPA 2 PARA COMPRA NO SITE — Envia o PDF atualizado da sacolinha + mensagem personalizada
+     * com os mesmos botões interativos do fechamento de live (Guardar Sacolinha / Envio imediato / Falar com Equipe).
+     */
+    public function sendSiteStage2Flow(int $userId, string $toPhone, ?string $forceFlow = null): array
+    {
+        $user = User::find($userId);
+        if (!$user) {
+            return ['success' => false, 'error' => 'Cliente não encontrada.'];
+        }
+
+        $to = MetaWhatsappCloudService::normalizeBrazilPhone($toPhone);
+        $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
+
+        $itens = DB::table('sacolinhas as s')
+            ->join('items as i', 'i.id', '=', 's.item_id')
+            ->where('s.user_id', $userId)
+            ->where('s.status', '!=', 'pedido')
+            ->where(function ($q) {
+                $q->where('s.brecho_id', 1)->orWhereNull('s.brecho_id');
+            })
+            ->orderBy('s.add_at', 'asc')
+            ->select([
+                's.id as sacolinha_id', 's.item_id', 's.live_id', 's.quantity', 's.price',
+                's.preco_manual', 's.add_at', 's.status as sacolinha_status',
+                'i.codigo', 'i.nome_do_produto', 'i.tamanho', 'i.marca',
+            ])
+            ->get();
+
+        if ($itens->isEmpty()) {
+            return ['success' => false, 'error' => 'Esta cliente não possui itens abertos na sacolinha.'];
+        }
+
+        $total = (float) $itens->sum(fn ($it) => (float) $it->price * max(1, (int) ($it->quantity ?? 1)));
+        $qtdSacolaTotal = (int) $itens->sum(fn ($it) => max(1, (int) ($it->quantity ?? 1)));
+        $aberturaRaw = $itens->min('add_at');
+        $aberturaFmt = $aberturaRaw ? Carbon::parse($aberturaRaw)->format('d/m/Y') : date('d/m/Y');
+        $valSacolaTotalFmt = number_format($total, 2, ',', '.');
+
+        $resolved = PortalClienteController::resolveUserWelcomeFlow($userId, null);
+        // Se for compra nova no site sem itens de live anterior, resolveUserWelcomeFlow retorna hasSacolinha=true pois não há $liveId para excluir;
+        // ajusta para first_purchase se nunca teve pedido aprovado e todos os itens foram adicionados nas últimas 24h.
+        $flow = ($forceFlow && in_array($forceFlow, ['first_purchase', 'no_bag', 'regular', 'clube', 'pendencies'], true))
+            ? $forceFlow
+            : $resolved['flow'];
+
+        if (!$forceFlow && $flow === 'regular' && !empty($resolved['isFirstPurchase']) && $aberturaRaw && Carbon::parse($aberturaRaw)->gte(now()->subHours(24))) {
+            $flow = 'first_purchase';
+        }
+
+        $saldoCliente = (float) ($resolved['saldoCliente'] ?? 0);
+        $saldoFmt = number_format(abs($saldoCliente), 2, ',', '.');
+        $valorEmAberto = (float) ($resolved['valorEmAberto'] ?? max(0.0, round($total - $saldoCliente, 2)));
+        $valorEmAbertoFmt = number_format($valorEmAberto, 2, ',', '.');
+        $oldestDateFmt = $resolved['oldestItemDateFmt'] ?? $aberturaFmt;
+        $isExpired = !empty($resolved['isExpired']);
+
+        // 1) Gera e envia o PDF completo da sacolinha
+        $valorPago = $saldoCliente;
+        $isParceiro = false;
+        $brechoAtual = DB::table('brechos')->where('id', 1)->first();
+        $pdfOutput = \Barryvdh\DomPDF\Facade\Pdf::loadView(
+            'admin.sacolinhas.pdf',
+            compact('user', 'itens', 'total', 'valorPago', 'isParceiro', 'brechoAtual')
+        )->output();
+
+        $fileSlug = Str::slug($primeiroNome, '_') ?: 'cliente';
+        $pdfFilename = "Sacolinha_Site_{$fileSlug}.pdf";
+        $relativePath = 'pedidos/chat_uploads/sacolinha_site_' . $userId . '_' . time() . '.pdf';
+        \Illuminate\Support\Facades\Storage::disk('public')->put($relativePath, $pdfOutput);
+        $absPath = storage_path('app/public/' . $relativePath);
+        $publicUrl = asset('storage/' . $relativePath);
+        $pdfCaption = "📄 Resumo da sua Sacolinha no Site — {$qtdSacolaTotal} peça(s) (R$ {$valSacolaTotalFmt})";
+
+        $pdfRes = $this->cloud->sendDocumentFromFile($to, $absPath, $pdfFilename, $pdfCaption, $publicUrl, 'application/pdf');
+        $this->logOutboundMessage($userId, null, $to, $pdfCaption, 'second_pdf', $pdfRes, $publicUrl, 'application/pdf');
+
+        // 2) Monta mensagem personalizada (reaproveita os 5 fluxos trocando "Live #0" por "sua compra no site")
+        $portalLink = $this->includePortalLinks() ? $this->makeShortPortalLink($userId, "/portal/boas-vindas?flow={$flow}") : '';
+        $spec = $this->buildFlowMessageAndButtons(
+            $flow,
+            $primeiroNome,
+            0,
+            $qtdSacolaTotal,
+            $valSacolaTotalFmt,
+            $qtdSacolaTotal,
+            $valSacolaTotalFmt,
+            $aberturaFmt,
+            $saldoCliente,
+            $saldoFmt,
+            $oldestDateFmt,
+            $isExpired,
+            $portalLink,
+            $valorEmAbertoFmt
+        );
+
+        $spec['body'] = str_replace(
+            ['da Live #0', 'Live #0'],
+            ['do seu pedido no site', 'sua compra no site'],
+            $spec['body']
+        );
+        if (!empty($spec['header'])) {
+            $spec['header'] = str_replace('Live #0', 'Compra no Site', $spec['header']);
+        }
+
+        $msgRes = $this->cloud->sendInteractiveButtons(
+            $to,
+            $spec['body'],
+            $spec['buttons'],
+            $spec['header'] ?? null,
+            $spec['footer'] ?? null
+        );
+
+        $waUi = [
+            'kind'    => 'interactive_buttons',
+            'flow'    => $flow,
+            'site_bag'=> true,
+            'header'  => $spec['header'] ?? null,
+            'footer'  => $spec['footer'] ?? null,
+            'buttons' => array_values(array_map(
+                fn ($b) => ['type' => 'reply', 'title' => (string) ($b['title'] ?? '')],
+                $spec['buttons'] ?? []
+            )),
+        ];
+
+        $this->logOutboundMessage($userId, null, $to, $spec['body'], 'second', $msgRes, null, null, $waUi);
+
+        return [
+            'success' => !empty($msgRes['success']),
+            'flow'    => $flow,
+            'pdf'     => $pdfRes,
+            'message' => $msgRes,
+            'error'   => $msgRes['error'] ?? null,
+        ];
+    }
+
+    /**
+     * Verifica se o último Template Etapa 1 enviado para a cliente foi de fechamento de sacolinha do site.
+     */
+    public function isLatestStage1SiteBag(int $userId): bool
+    {
+        $lastFirst = DB::table('whatsapp_messages')
+            ->where('user_id', $userId)
+            ->where('account_sid', 'meta_cloud')
+            ->where('message_type', 'first')
+            ->orderByDesc('id')
+            ->first(['live_id', 'raw_payload']);
+
+        if (!$lastFirst) {
+            return false;
+        }
+
+        return empty($lastFirst->live_id)
+            || str_contains((string) ($lastFirst->raw_payload ?? ''), 'resumo_sacolinha_site')
+            || str_contains((string) ($lastFirst->raw_payload ?? ''), '"site_bag":true');
+    }
+
+    /**
      * ETAPA 2 — Disparada gratuitamente (janela 24h) quando a cliente toca no botão do Template 1
      * (ou sob demanda em testes). Envia o PDF + mensagem sob medida para o perfil (1 a 5) + botões interativos nativos.
      */
@@ -339,6 +587,9 @@ class LiveClosingFiveFlowsService
         }
 
         if ($action === 'confirmar_resumo' || $action === 'ver_resumo') {
+            if (!$liveId && $this->isLatestStage1SiteBag($userId)) {
+                return $this->sendSiteStage2Flow($userId, $toPhone);
+            }
             $targetLiveId = $liveId ?: (int) DB::table('sacolinhas')
                 ->where('user_id', $userId)
                 ->whereNotNull('live_id')
@@ -347,6 +598,7 @@ class LiveClosingFiveFlowsService
             if ($targetLiveId > 0) {
                 return $this->sendStage2Flow($userId, $targetLiveId, $toPhone);
             }
+            return $this->sendSiteStage2Flow($userId, $toPhone);
         }
 
         $replySpec = match ($action) {

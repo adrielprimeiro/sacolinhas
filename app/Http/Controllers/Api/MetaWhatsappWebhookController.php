@@ -249,7 +249,9 @@ class MetaWhatsappWebhookController extends Controller
             } elseif (str_contains($lowerBtn, 'equipe') || str_contains($lowerBtn, 'ajustar')) {
                 $flows->handleInteractiveButtonTap($user->id, $liveId, $fromWaId, 'falar_equipe:' . ($liveId ?: 0));
             } elseif (str_contains($lowerBtn, 'resumo') || str_contains($lowerBtn, 'confirm') || str_contains($lowerBtn, 'revisar')) {
-                if ($liveId) {
+                if ($flows->isLatestStage1SiteBag($user->id) || !$liveId) {
+                    $flows->sendSiteStage2Flow($user->id, $fromWaId);
+                } else {
                     $flows->sendStage2Flow($user->id, $liveId, $fromWaId);
                 }
             }
@@ -257,8 +259,12 @@ class MetaWhatsappWebhookController extends Controller
             $flows->handleInteractiveButtonTap($user->id, $liveId, $fromWaId, $buttonPayload);
         } elseif ($type === 'text') {
             $norm = mb_strtolower(trim($body));
-            if (in_array($norm, ['ver meu resumo', 'revisar e confirmar', 'resumo', 'pdf'], true) && $liveId) {
-                $flows->sendStage2Flow($user->id, $liveId, $fromWaId);
+            if (in_array($norm, ['ver meu resumo', 'revisar e confirmar', 'resumo', 'pdf'], true)) {
+                if ($flows->isLatestStage1SiteBag($user->id) || !$liveId) {
+                    $flows->sendSiteStage2Flow($user->id, $fromWaId);
+                } else {
+                    $flows->sendStage2Flow($user->id, $liveId, $fromWaId);
+                }
             } elseif (preg_match('/^(?:cep\s*:?\s*)?(\d{5})[\s-]?(\d{3})$/i', trim($body), $cepMatch)) {
                 $cep8 = $cepMatch[1] . $cepMatch[2];
                 $flows->handleCepMessage($user->id, $liveId, $fromWaId, $cep8);

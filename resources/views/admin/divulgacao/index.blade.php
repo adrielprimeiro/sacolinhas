@@ -588,16 +588,33 @@
                         <tr class="border-b border-gray-200 text-[11px] uppercase text-gray-500">
                             <th class="py-2 pr-3 font-bold">Data</th>
                             <th class="py-2 px-3 font-bold">Cliente</th>
+                            <th class="py-2 px-3 font-bold">Código</th>
                             <th class="py-2 px-3 font-bold">Peça</th>
                             <th class="py-2 px-3 font-bold">Canal</th>
-                            <th class="py-2 pl-3 font-bold text-right">Valor</th>
+                            <th class="py-2 px-3 font-bold text-right">Valor</th>
+                            <th class="py-2 pl-3 font-bold text-right">Ação</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-100">
                         @foreach($stats['recent_conversions'] as $conv)
                             <tr class="hover:bg-gray-50">
                                 <td class="py-2 pr-3 text-gray-600 whitespace-nowrap">{{ \Carbon\Carbon::parse($conv->created_at)->tz('America/Sao_Paulo')->format('d/m H:i') }}</td>
-                                <td class="py-2 px-3 font-semibold text-gray-900">{{ $conv->user_name ?: 'Cliente' }}</td>
+                                <td class="py-2 px-3 font-semibold text-gray-900">
+                                    @if(!empty($conv->user_id))
+                                        <a href="{{ route('admin.sacolinha.ver', $conv->user_id) }}" target="_blank" class="text-gray-900 hover:text-indigo-700 hover:underline">
+                                            {{ $conv->user_name ?: 'Cliente' }}
+                                        </a>
+                                    @else
+                                        {{ $conv->user_name ?: 'Cliente' }}
+                                    @endif
+                                </td>
+                                <td class="py-2 px-3 whitespace-nowrap">
+                                    @if(!empty($conv->item_codigo))
+                                        <span class="px-2 py-0.5 rounded bg-gray-100 border border-gray-200 text-gray-800 font-mono text-[11px] font-bold">{{ $conv->item_codigo }}</span>
+                                    @else
+                                        <span class="text-gray-400">—</span>
+                                    @endif
+                                </td>
                                 <td class="py-2 px-3 text-gray-800">
                                     {{ $conv->item_name ?: 'Peça' }}
                                     @if(!empty($conv->item_size))
@@ -609,7 +626,17 @@
                                         {{ $conv->channel_label }}
                                     </span>
                                 </td>
-                                <td class="py-2 pl-3 text-right font-bold text-emerald-800">R$ {{ number_format((float) $conv->valor, 2, ',', '.') }}</td>
+                                <td class="py-2 px-3 text-right font-bold text-emerald-800">R$ {{ number_format((float) $conv->valor, 2, ',', '.') }}</td>
+                                <td class="py-2 pl-3 text-right whitespace-nowrap">
+                                    @if(!empty($conv->user_id))
+                                        <button type="button"
+                                                onclick="enviarFechamentoSiteZap({{ (int) $conv->user_id }}, {{ \Illuminate\Support\Js::from($conv->user_name ?: 'Cliente') }}, this)"
+                                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition shadow-sm"
+                                                title="Enviar fechamento da sacolinha pelo WhatsApp">
+                                            <i class="fab fa-whatsapp"></i> Zap
+                                        </button>
+                                    @endif
+                                </td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -884,6 +911,35 @@ function instagramCurator(opts) {
             }
         }
     };
+}
+
+async function enviarFechamentoSiteZap(userId, userName, btn) {
+    if (!confirm('Enviar fechamento da sacolinha no WhatsApp para ' + userName + '?')) return;
+    const origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ...';
+    try {
+        const res = await fetch(`/admin/sacolinha/ver/${userId}/enviar-fechamento-zap`, {
+            method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}'
+            }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            alert('✅ ' + (data.message || 'Fechamento enviado!'));
+        } else {
+            alert('❌ ' + (data.message || 'Não foi possível enviar o fechamento.'));
+        }
+    } catch (e) {
+        console.error(e);
+        alert('❌ Erro de rede ao enviar no WhatsApp.');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+    }
 }
 </script>
 @endsection

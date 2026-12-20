@@ -1073,6 +1073,7 @@ Route::middleware(['auth', 'check.admin'])->prefix('admin/sacolinhas-admin')->gr
     Route::get('/', [AdminSacolinhaController::class, 'index'])->name('admin.sacolinha.gestao');
     Route::get('/ver/{user}', [AdminSacolinhaController::class, 'show'])->name('admin.sacolinha.show');
     Route::get('/ver/{user}/pdf', [AdminSacolinhaController::class, 'pdf'])->name('admin.sacolinha.pdf');
+    Route::post('/ver/{user}/enviar-fechamento-zap', [AdminSacolinhaController::class, 'enviarFechamentoZap'])->name('admin.sacolinha.enviar_fechamento_zap');
     Route::get('/search-item', [AdminSacolinhaController::class, 'searchItem'])->name('admin.sacolinha.searchItem');
     Route::post('/add-item', [AdminSacolinhaController::class, 'addItem'])->name('admin.sacolinha.addItem');
     Route::post('/fechar-sacolinha', [AdminSacolinhaController::class, 'fecharSacolinha'])->name('admin.sacolinha.fechar');

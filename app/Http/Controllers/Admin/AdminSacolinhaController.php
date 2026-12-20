@@ -703,4 +703,33 @@ class AdminSacolinhaController extends Controller
 
         return response()->json(['success' => true, 'message' => 'Preço atualizado com sucesso!']);
     }
+
+    /**
+     * Envia fechamento da sacolinha (compra no site ou consolidado) pelo WhatsApp oficial da Meta (exclusivo Matriz).
+     */
+    public function enviarFechamentoZap(User $user)
+    {
+        if (auth()->check() && auth()->user()->isBrechoParceiro()) {
+            return response()->json(['success' => false, 'message' => 'Recurso exclusivo da Matriz.'], 403);
+        }
+
+        $res = app(\App\Services\Whatsapp\LiveClosingFiveFlowsService::class)->sendSiteBagClosing($user->id);
+
+        if (empty($res['success'])) {
+            return response()->json([
+                'success' => false,
+                'message' => $res['error'] ?? 'Falha ao enviar mensagem de fechamento no WhatsApp.',
+            ], 422);
+        }
+
+        $modoTxt = ($res['mode'] ?? '') === 'direct_24h'
+            ? 'PDF e botões enviados direto (janela de 24h já estava aberta)!'
+            : 'Template "Ver meu resumo" enviado! Assim que ela tocar no botão, recebe o PDF e as opções automaticamente.';
+
+        return response()->json([
+            'success' => true,
+            'mode'    => $res['mode'] ?? 'template_stage1',
+            'message' => $modoTxt,
+        ]);
+    }
 }

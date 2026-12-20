@@ -237,11 +237,13 @@ class TrafficAttributionService
                 ->limit(15)
                 ->get([
                     't.id',
+                    't.user_id',
                     't.source',
                     't.campaign',
                     't.valor',
                     't.created_at',
                     'u.name as user_name',
+                    'i.codigo as item_codigo',
                     'i.nome_do_produto as item_name',
                     'i.tamanho as item_size',
                 ])

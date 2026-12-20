@@ -122,6 +122,17 @@
                 <i class="fas fa-file-pdf notranslate" translate="no" style="color: #ffffff !important; font-size: 14px;"></i>
                 <span translate="no" class="notranslate text-white font-bold text-xs uppercase" style="color: #ffffff !important; display: inline-block; white-space: nowrap;">Imprimir Sacolinha</span>
             </a>
+            @if(empty($isParceiro) && ($brechoId == 1))
+                <button type="button"
+                        @click="enviarFechamentoZap()"
+                        :disabled="sendingFechamentoZap || items.length === 0"
+                        translate="no"
+                        style="background-color: #059669 !important; color: #ffffff !important;"
+                        class="notranslate w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold py-2 px-4 rounded-lg transition duration-200 uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm">
+                    <i class="fab fa-whatsapp notranslate" translate="no" style="color: #ffffff !important; font-size: 15px;"></i>
+                    <span translate="no" class="notranslate text-white font-bold text-xs uppercase" style="color: #ffffff !important;" x-text="sendingFechamentoZap ? 'Enviando...' : 'Fechamento no Zap'"></span>
+                </button>
+            @endif
         </div>
     </div>
 
@@ -653,6 +664,7 @@ function sacolinhaAdmin() {
         cepInput: '{{ $user->cep ?? '' }}',
         freteResults: null,
         loadingFrete: false,
+        sendingFechamentoZap: false,
         cepError: '',
         modalAutorizar: false,
         autorizadoPor: '{{ auth()->user()->name ?? '' }}',
@@ -932,6 +944,32 @@ function sacolinhaAdmin() {
 
         removeVolume(idx) {
             if (this.volumes.length > 1) this.volumes.splice(idx, 1);
+        },
+
+        async enviarFechamentoZap() {
+            if (!confirm('Enviar mensagem de fechamento da sacolinha no WhatsApp para {{ addslashes($user->name) }}?')) return;
+            this.sendingFechamentoZap = true;
+            try {
+                const response = await fetch('{{ route("admin.sacolinha.enviar_fechamento_zap", $user->id) }}', {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                    }
+                });
+                const data = await response.json().catch(() => ({}));
+                if (response.ok && data.success) {
+                    alert('✅ ' + (data.message || 'Fechamento enviado no WhatsApp!'));
+                } else {
+                    alert('❌ ' + (data.message || 'Não foi possível enviar o fechamento.'));
+                }
+            } catch (e) {
+                console.error(e);
+                alert('❌ Erro de rede ao enviar fechamento no WhatsApp.');
+            } finally {
+                this.sendingFechamentoZap = false;
+            }
         },
 
         openModalFrete() {
