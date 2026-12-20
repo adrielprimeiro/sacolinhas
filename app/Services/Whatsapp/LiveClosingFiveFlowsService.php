@@ -186,7 +186,7 @@ class LiveClosingFiveFlowsService
 
         $valorTotalFmt = number_format((float) ($dadosSacola?->valor_total ?? 0), 2, ',', '.');
         $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
-        $templateName = (string) config('services.whatsapp_cloud.site_closing_template', 'resumo_sacolinha_site');
+        $templateName = (string) config('services.whatsapp_cloud.site_closing_template', 'resumo_sacolinha_site_v2');
         $lang = (string) config('services.whatsapp_cloud.closing_lang', 'pt_BR');
 
         // Parâmetros {{1}}=Nome, {{2}}=Qtd peças, {{3}}=Valor
@@ -197,8 +197,8 @@ class LiveClosingFiveFlowsService
             $lang
         );
 
-        $templateBody = "Oi {$primeiroNome}! Seu resumo da sacolinha no site ({$totalItens} peça(s) — R$ {$valorTotalFmt}) já está pronto.\n\n"
-            . "Toque no botão abaixo para receber o PDF e escolher como deseja prosseguir.";
+        $templateBody = "Oi {$primeiroNome}! Aqui é a equipe do brechó Minha Mania (minhamania.net). Vimos que você separou {$totalItens} peça(s) (R$ {$valorTotalFmt}) na sua sacolinha em nosso site.\n\n"
+            . "Toque no botão abaixo para receber o resumo em PDF e escolher como deseja finalizar (PIX, cartão ou envio).";
 
         $waUi = [
             'kind'          => 'template',
