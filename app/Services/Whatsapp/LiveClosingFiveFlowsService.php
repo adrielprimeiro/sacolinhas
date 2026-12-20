@@ -197,6 +197,17 @@ class LiveClosingFiveFlowsService
             $lang
         );
 
+        // Se o template ainda está pendente de aprovação na Meta, não polui o chat com mensagem falha
+        $errCode = (int) ($res['error_code'] ?? 0);
+        if (empty($res['success']) && in_array($errCode, [132001, 132000], true)) {
+            return array_merge($res, [
+                'mode'    => 'template_pending',
+                'user_id' => $userId,
+                'to'      => $to,
+                'error'   => "Template '{$templateName}' ainda aguardando aprovação da Meta (tente novamente em alguns minutos).",
+            ]);
+        }
+
         $templateBody = "Oi {$primeiroNome}! Aqui é a equipe do brechó Minha Mania (minhamania.net). Vimos que você separou {$totalItens} peça(s) (R$ {$valorTotalFmt}) na sua sacolinha em nosso site.\n\n"
             . "Toque no botão abaixo para receber o resumo em PDF e escolher como deseja finalizar (PIX, cartão ou envio).";
 

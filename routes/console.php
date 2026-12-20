@@ -54,6 +54,11 @@ Schedule::command('whatsapp:process-live-followups')
     ->everyFifteenMinutes()
     ->withoutOverlapping();
 
+// Disparo automático de fechamento no WhatsApp 15 min após a cliente separar peças direto no site (Exclusivo Matriz)
+Schedule::command('whatsapp:process-site-bag-closings')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
