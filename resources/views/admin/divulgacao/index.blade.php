@@ -601,7 +601,7 @@
                                 <td class="py-2 pr-3 text-gray-600 whitespace-nowrap">{{ \Carbon\Carbon::parse($conv->created_at)->tz('America/Sao_Paulo')->format('d/m H:i') }}</td>
                                 <td class="py-2 px-3 font-semibold text-gray-900">
                                     @if(!empty($conv->user_id))
-                                        <a href="{{ route('admin.sacolinha.ver', $conv->user_id) }}" target="_blank" class="text-gray-900 hover:text-indigo-700 hover:underline">
+                                        <a href="{{ route('admin.sacolinha.show', $conv->user_id) }}" target="_blank" class="text-gray-900 hover:text-indigo-700 hover:underline">
                                             {{ $conv->user_name ?: 'Cliente' }}
                                         </a>
                                     @else
@@ -919,7 +919,7 @@ async function enviarFechamentoSiteZap(userId, userName, btn) {
     btn.disabled = true;
     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> ...';
     try {
-        const res = await fetch(`/admin/sacolinha/ver/${userId}/enviar-fechamento-zap`, {
+        const res = await fetch(`/admin/sacolinhas-admin/ver/${userId}/enviar-fechamento-zap`, {
             method: 'POST',
             headers: {
                 'Accept': 'application/json',
