@@ -1005,8 +1005,29 @@ class ConciliacaoService
 
             // Preservar payload_original detalhado da API se já existir no registro
             $payloadToSave = $payloadOriginal;
-            if ($existingExtrato && is_array($existingExtrato->payload_original) && isset($existingExtrato->payload_original['point_of_interaction'])) {
+            if ($existingExtrato && is_array($existingExtrato->payload_original) && (isset($existingExtrato->payload_original['point_of_interaction']) || isset($existingExtrato->payload_original['transaction_amount']))) {
                 $payloadToSave = $existingExtrato->payload_original;
+            }
+
+            // Preservar valor_bruto, valor_taxa e valor_liquido reais (vindos da API /v1/payments) para não zerar taxa nem quebrar auto-conciliação
+            $valorBrutoToSave = $valor;
+            $valorTaxaToSave = 0.0;
+            $valorLiquidoToSave = $valor;
+
+            if ($tipo === 'entrada') {
+                if ($existingExtrato && (float) $existingExtrato->valor_taxa > 0 && (float) $existingExtrato->valor_bruto > 0) {
+                    $valorBrutoToSave = (float) $existingExtrato->valor_bruto;
+                    $valorTaxaToSave = (float) $existingExtrato->valor_taxa;
+                    $valorLiquidoToSave = (float) ($existingExtrato->valor_liquido ?: max(0, $valorBrutoToSave - $valorTaxaToSave));
+                } elseif (is_array($payloadToSave) && !empty($payloadToSave['transaction_amount'])) {
+                    $txAmt = round((float) $payloadToSave['transaction_amount'], 2);
+                    $netAmt = round((float) ($payloadToSave['transaction_details']['net_received_amount'] ?? $valor), 2);
+                    if ($txAmt > $netAmt && $netAmt > 0) {
+                        $valorBrutoToSave = $txAmt;
+                        $valorLiquidoToSave = $netAmt;
+                        $valorTaxaToSave = round(max(0, $txAmt - $netAmt), 2);
+                    }
+                }
             }
 
             $transacao = TransacaoExtrato::updateOrCreate(
@@ -1014,10 +1035,10 @@ class ConciliacaoService
                 [
                     'data' => $date,
                     'descricao' => $description,
-                    'valor' => $valor,
-                    'valor_bruto' => $valor,
-                    'valor_taxa' => 0,
-                    'valor_liquido' => $valor,
+                    'valor' => $valorBrutoToSave,
+                    'valor_bruto' => $valorBrutoToSave,
+                    'valor_taxa' => $valorTaxaToSave,
+                    'valor_liquido' => $valorLiquidoToSave,
                     'tipo' => $tipo,
                     'status' => $statusToKeep,
                     'origem' => 'mercadopago',

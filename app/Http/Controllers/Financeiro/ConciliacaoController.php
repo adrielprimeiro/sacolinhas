@@ -103,10 +103,10 @@ class ConciliacaoController extends Controller
         $pessoasMap = $pessoas->keyBy('id');
         $pessoasByUserId = $pessoas->whereNotNull('user_id')->keyBy('user_id');
 
-        // Comprovantes lidos do WhatsApp (pendentes de conciliação)
+        // Comprovantes lidos do WhatsApp (pendentes de conciliação e ainda não creditados na carteira da cliente)
         $comprovantesChatPendentes = collect();
         if (\Illuminate\Support\Facades\Schema::hasTable('chat_comprovantes')) {
-            $comprovantesChatPendentes = \DB::table('chat_comprovantes as cc')
+            $rawComprovantes = \DB::table('chat_comprovantes as cc')
                 ->join('users as u', 'u.id', '=', 'cc.user_id')
                 ->leftJoin('whatsapp_messages as wm', 'wm.id', '=', 'cc.whatsapp_message_id')
                 ->where('cc.is_comprovante', 1)
@@ -121,6 +121,34 @@ class ConciliacaoController extends Controller
                     'wm.media_content_type'
                 )
                 ->get();
+
+            // Descarta comprovantes cujo valor já foi creditado na carteira (conta_corrente) da cliente na mesma janela de dias
+            if ($rawComprovantes->isNotEmpty()) {
+                $compUserIds = $rawComprovantes->pluck('user_id')->unique()->values();
+                $creditosRecentes = \DB::table('conta_corrente')
+                    ->whereIn('user_id', $compUserIds)
+                    ->where('tipo_movimentacao', 'credito')
+                    ->where('data_movimentacao', '>=', now()->subDays(35))
+                    ->get(['user_id', 'valor', 'data_movimentacao'])
+                    ->groupBy('user_id');
+
+                $comprovantesChatPendentes = $rawComprovantes->reject(function ($c) use ($creditosRecentes) {
+                    $userCreds = $creditosRecentes->get($c->user_id);
+                    if (!$userCreds || $userCreds->isEmpty()) {
+                        return false;
+                    }
+                    $refDate = $c->data_pagamento ?: ($c->enviado_em ?: $c->created_at);
+                    $cDate = $refDate ? \Carbon\Carbon::parse($refDate) : null;
+                    foreach ($userCreds as $cred) {
+                        if (abs((float) $cred->valor - (float) $c->valor) <= 0.05) {
+                            if (!$cDate || abs($cDate->diffInDays(\Carbon\Carbon::parse($cred->data_movimentacao))) <= 3) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                })->values();
+            }
         }
 
         $extratoComSugestoes = $extrato->map(function ($t) use ($lancamentos, $regras, $historicosGrouped, $transacoesConciliadasGrouped, $pessoasMap, $pessoasByUserId, $classificacoesMap, $comprovantesChatPendentes) {
@@ -482,8 +510,14 @@ class ConciliacaoController extends Controller
                         return $clone;
                     })
                     ->sortByDesc('match_score')
-                    ->take(3)
                     ->values();
+
+                // Se algum comprovante bateu o nome do pagador/cliente na descrição do banco, oculta os que só bateram por valor
+                $comNomeBatendo = $comprovantesMatch->filter(fn ($c) => ($c->match_score ?? 0) >= 120)->values();
+                if ($comNomeBatendo->isNotEmpty()) {
+                    $comprovantesMatch = $comNomeBatendo;
+                }
+                $comprovantesMatch = $comprovantesMatch->take(3)->values();
             }
 
             return [

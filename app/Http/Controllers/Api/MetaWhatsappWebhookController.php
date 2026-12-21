@@ -239,6 +239,15 @@ class MetaWhatsappWebhookController extends Controller
         // Atualiza relógio real da janela de 24h da Meta para a régua pós-live
         app(LiveClosingFollowupService::class)->recordInboundActivity($user->id, $liveId);
 
+        // Extrai automaticamente comprovantes (imagem/PDF) recebidos no WhatsApp Meta Cloud para a Conciliação
+        try {
+            if ($insertedMsgId && \App\Services\Ai\ChatReceiptExtractorService::isSupportedMedia($mediaUrl, $mediaMime)) {
+                \App\Jobs\ExtractChatReceiptJob::dispatch((int) $insertedMsgId);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('MetaWhatsappWebhookController: erro ao agendar ExtractChatReceiptJob: ' . $e->getMessage());
+        }
+
         // Roteamento automático de Etapa 1 -> Etapa 2 (Template Quick Reply) e Etapa 2 -> Etapa 3 (Botões Interativos)
         if ($type === 'button') {
             $lowerBtn = mb_strtolower($buttonText . ' ' . $buttonPayload);
