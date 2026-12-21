@@ -58,8 +58,9 @@ class OperacionalSiteController extends Controller
             ->where(function ($w) {
                 $w->where('p.brecho_id', 1)->orWhereNull('p.brecho_id');
             })
-            ->whereNotIn(DB::raw('LOWER(COALESCE(p.status_pedido, ""))'), ['cancelado', 'entregue'])
-            ->whereNull('p.data_envio');
+            ->whereNotIn(DB::raw('LOWER(COALESCE(p.status_pedido, ""))'), ['cancelado', 'entregue', 'concluido', 'enviado'])
+            ->whereNull('p.data_envio')
+            ->where('p.created_at', '>=', now()->subDays(60));
 
         $kpiPedidosEnviar = (int) (clone $pedidosBase)->count();
         $kpiSemEtiqueta = (int) (clone $pedidosBase)
@@ -172,8 +173,9 @@ class OperacionalSiteController extends Controller
             ->where(function ($w) {
                 $w->where('p.brecho_id', 1)->orWhereNull('p.brecho_id');
             })
-            ->whereNotIn(DB::raw('LOWER(COALESCE(p.status_pedido, ""))'), ['cancelado', 'entregue'])
-            ->whereNull('p.data_envio');
+            ->whereNotIn(DB::raw('LOWER(COALESCE(p.status_pedido, ""))'), ['cancelado', 'entregue', 'concluido', 'enviado'])
+            ->whereNull('p.data_envio')
+            ->where('p.created_at', '>=', now()->subDays(60));
 
         if ($statusEnv === 'pendentes') {
             $pedQuery->whereNull('p.embalado_em');
