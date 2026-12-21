@@ -151,6 +151,16 @@
                     <span>(-) CUSTO DAS MERCADORIAS VENDIDAS (CMV)</span>
                     <span class="text-red-600">R$ ({{ number_format($cmv, 2, ',', '.') }})</span>
                 </div>
+                @if(($cmvQtdSemCusto ?? 0) > 0)
+                    <div class="py-2 pl-6 flex justify-between items-center text-xs text-gray-500">
+                        <span>• Custo real cadastrado ({{ $cmvQtdReal ?? 0 }} pcs)</span>
+                        <span>R$ ({{ number_format($cmvReal ?? 0, 2, ',', '.') }})</span>
+                    </div>
+                    <div class="py-2 pl-6 flex justify-between items-center text-xs text-amber-700">
+                        <span>• Custo estimado a 60% ({{ $cmvQtdSemCusto }} pcs sem custo no cadastro)</span>
+                        <span>R$ ({{ number_format($cmvEstimado ?? 0, 2, ',', '.') }})</span>
+                    </div>
+                @endif
 
                 <!-- Lucro Bruto -->
                 <div class="py-3.5 flex justify-between items-center font-black text-gray-900 bg-purple-50/20 px-3 rounded-xl">

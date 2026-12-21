@@ -22,20 +22,26 @@ class DreController extends Controller
         $fim    = $periodo->copy()->endOfMonth();
 
         // 1. RECEITA BRUTA
-        // Faturamento comercial vindo de pedidos (Minha Mania)
-        $receitaVendas = (float) Pedido::where('status_pedido', '!=', 'cancelado')
+        // Faturamento comercial vindo de pedidos válidos (Minha Mania)
+        $receitaVendas = (float) Pedido::whereNotIn('status_pedido', ['cancelado', 'rascunho'])
             ->where(function ($q) {
                 $q->where('brecho_id', 1)->orWhereNull('brecho_id');
             })
             ->whereBetween('data_pedido', [$inicio->toDateTimeString(), $fim->toDateTimeString()])
             ->sum('valor_total');
 
-        // Outras receitas operacionais (lançamentos que não são pedidos e não são recargas de carteira)
+        // Outras receitas operacionais (ex: Clube Mania, vendas avulsas — inclui referencia_tipo NULL, exclui pedidos, recargas de carteira, transferências e empréstimos)
         $outrasReceitas = (float) Lancamento::where('tipo', 'receita')
-            ->where('referencia_tipo', '!=', 'pedido')
+            ->where('status', '!=', 'cancelado')
+            ->where(function ($q) {
+                $q->whereNull('referencia_tipo')
+                  ->orWhere('referencia_tipo', '!=', 'pedido');
+            })
             ->whereNotIn('classificacao_financeira_id', [84]) // Ignora recargas de carteira
             ->whereDoesntHave('classificacaoFinanceira', function ($q) {
-                $q->where('nome', 'Transferência entre Contas');
+                $q->whereIn('nome', ['Transferência entre Contas', 'Entrada de Empréstimo / Financiamento'])
+                  ->orWhere('nome', 'like', '%Empréstimo%')
+                  ->orWhere('nome', 'like', '%Emprestimo%');
             })
             ->whereBetween('data_emissao', [$inicio->toDateString(), $fim->toDateString()])
             ->sum('valor_total');
@@ -44,7 +50,7 @@ class DreController extends Controller
 
         // 2. DEDUÇÕES DA RECEITA BRUTA
         // Descontos aplicados nos pedidos
-        $descontosConcedidos = (float) Pedido::where('status_pedido', '!=', 'cancelado')
+        $descontosConcedidos = (float) Pedido::whereNotIn('status_pedido', ['cancelado', 'rascunho'])
             ->where(function ($q) {
                 $q->where('brecho_id', 1)->orWhereNull('brecho_id');
             })
@@ -53,6 +59,7 @@ class DreController extends Controller
 
         // Devoluções de Vendas (lançamentos classificados sob a categoria 81)
         $devolucoesVendas = (float) Lancamento::where('tipo', 'despesa')
+            ->where('status', '!=', 'cancelado')
             ->where('classificacao_financeira_id', 81)
             ->whereBetween('data_emissao', [$inicio->toDateString(), $fim->toDateString()])
             ->sum('valor_total');
@@ -63,25 +70,43 @@ class DreController extends Controller
         $receitaLiquida = $receitaBruta - $totalDeducoes;
 
         // 4. CUSTO DAS MERCADORIAS VENDIDAS (CMV)
-        // Calculado somando o custo individual dos itens vendidos no período
-        $cmv = (float) DB::table('pedidos')
+        // Usa custo real quando cadastrado; para peças sem custo (<= 0), estima 60% do preço de venda sem alterar o BD
+        $cmvRow = DB::table('pedidos')
             ->join('items_pedido', 'pedidos.id', '=', 'items_pedido.pedido_id')
             ->join('items', 'items_pedido.item_id', '=', 'items.id')
-            ->where('pedidos.status_pedido', '!=', 'cancelado')
+            ->whereNotIn('pedidos.status_pedido', ['cancelado', 'rascunho'])
             ->where(function ($q) {
                 $q->where('pedidos.brecho_id', 1)->orWhereNull('pedidos.brecho_id');
             })
             ->where('items_pedido.status_item', '!=', 'devolvido')
             ->whereBetween('pedidos.data_pedido', [$inicio->toDateTimeString(), $fim->toDateTimeString()])
-            ->sum(DB::raw('items_pedido.quantidade * COALESCE(items.custo, 0)'));
+            ->selectRaw("
+                COALESCE(SUM(CASE WHEN COALESCE(items.custo, 0) > 0 THEN items_pedido.quantidade * items.custo ELSE 0 END), 0) as cmv_real,
+                COALESCE(SUM(CASE WHEN COALESCE(items.custo, 0) <= 0 THEN items_pedido.quantidade * COALESCE(items_pedido.preco_unitario, 0) * 0.60 ELSE 0 END), 0) as cmv_estimado,
+                SUM(CASE WHEN COALESCE(items.custo, 0) > 0 THEN items_pedido.quantidade ELSE 0 END) as qtd_com_custo,
+                SUM(CASE WHEN COALESCE(items.custo, 0) <= 0 THEN items_pedido.quantidade ELSE 0 END) as qtd_sem_custo
+            ")
+            ->first();
+
+        $cmvReal       = round((float) ($cmvRow->cmv_real ?? 0), 2);
+        $cmvEstimado   = round((float) ($cmvRow->cmv_estimado ?? 0), 2);
+        $cmvQtdReal    = (int) ($cmvRow->qtd_com_custo ?? 0);
+        $cmvQtdSemCusto = (int) ($cmvRow->qtd_sem_custo ?? 0);
+        $cmv           = round($cmvReal + $cmvEstimado, 2);
 
         // 5. LUCRO BRUTO
         $lucroBruto = $receitaLiquida - $cmv;
 
-        // 6. DESPESAS OPERACIONAIS (Exclui Custo de Estoque/Fornecedor [19] e Devoluções [81])
+        // 6. DESPESAS OPERACIONAIS
+        // Exclui: Estoque/Fornecedor [19], Devoluções [81], Pagto Empréstimo Principal [39], Créditos internos de carteira (carteira_credito), Transferências e Cancelados
         $lancamentosDespesas = Lancamento::with('classificacaoFinanceira')
             ->where('tipo', 'despesa')
-            ->whereNotIn('classificacao_financeira_id', [19, 81])
+            ->where('status', '!=', 'cancelado')
+            ->where(function ($q) {
+                $q->whereNull('referencia_tipo')
+                  ->orWhere('referencia_tipo', '!=', 'carteira_credito');
+            })
+            ->whereNotIn('classificacao_financeira_id', [19, 39, 81])
             ->whereDoesntHave('classificacaoFinanceira', function ($q) {
                 $q->where('nome', 'Transferência entre Contas');
             })
@@ -125,6 +150,10 @@ class DreController extends Controller
             'totalDeducoes',
             'receitaLiquida',
             'cmv',
+            'cmvReal',
+            'cmvEstimado',
+            'cmvQtdReal',
+            'cmvQtdSemCusto',
             'lucroBruto',
             'despesasPorCategoria',
             'totalDespesasOperacionais',
