@@ -122,7 +122,7 @@ class ConciliacaoController extends Controller
                 )
                 ->get();
 
-            // Descarta comprovantes cujo valor já foi creditado na carteira (conta_corrente) da cliente na mesma janela de dias
+            // Marca quais comprovantes já têm um crédito do mesmo valor na carteira da cliente na mesma janela (usado para evitar falsos positivos sem match de nome)
             if ($rawComprovantes->isNotEmpty()) {
                 $compUserIds = $rawComprovantes->pluck('user_id')->unique()->values();
                 $creditosRecentes = \DB::table('conta_corrente')
@@ -132,21 +132,22 @@ class ConciliacaoController extends Controller
                     ->get(['user_id', 'valor', 'data_movimentacao'])
                     ->groupBy('user_id');
 
-                $comprovantesChatPendentes = $rawComprovantes->reject(function ($c) use ($creditosRecentes) {
+                $comprovantesChatPendentes = $rawComprovantes->map(function ($c) use ($creditosRecentes) {
+                    $c->ja_teve_credito_similar = false;
                     $userCreds = $creditosRecentes->get($c->user_id);
-                    if (!$userCreds || $userCreds->isEmpty()) {
-                        return false;
-                    }
-                    $refDate = $c->data_pagamento ?: ($c->enviado_em ?: $c->created_at);
-                    $cDate = $refDate ? \Carbon\Carbon::parse($refDate) : null;
-                    foreach ($userCreds as $cred) {
-                        if (abs((float) $cred->valor - (float) $c->valor) <= 0.05) {
-                            if (!$cDate || abs($cDate->diffInDays(\Carbon\Carbon::parse($cred->data_movimentacao))) <= 3) {
-                                return true;
+                    if ($userCreds && $userCreds->isNotEmpty()) {
+                        $refDate = $c->data_pagamento ?: ($c->enviado_em ?: $c->created_at);
+                        $cDate = $refDate ? \Carbon\Carbon::parse($refDate) : null;
+                        foreach ($userCreds as $cred) {
+                            if (abs((float) $cred->valor - (float) $c->valor) <= 0.05) {
+                                if (!$cDate || abs($cDate->diffInDays(\Carbon\Carbon::parse($cred->data_movimentacao))) <= 3) {
+                                    $c->ja_teve_credito_similar = true;
+                                    break;
+                                }
                             }
                         }
                     }
-                    return false;
+                    return $c;
                 })->values();
             }
         }
@@ -512,10 +513,13 @@ class ConciliacaoController extends Controller
                     ->sortByDesc('match_score')
                     ->values();
 
-                // Se algum comprovante bateu o nome do pagador/cliente na descrição do banco, oculta os que só bateram por valor
+                // Se algum comprovante bateu o nome do pagador/cliente na descrição do banco, mostra SOMENTE eles;
+                // caso contrário, descarta comprovantes cujo valor já teve crédito similar na carteira (evita falso positivo de terceiros)
                 $comNomeBatendo = $comprovantesMatch->filter(fn ($c) => ($c->match_score ?? 0) >= 120)->values();
                 if ($comNomeBatendo->isNotEmpty()) {
                     $comprovantesMatch = $comNomeBatendo;
+                } else {
+                    $comprovantesMatch = $comprovantesMatch->reject(fn ($c) => !empty($c->ja_teve_credito_similar))->values();
                 }
                 $comprovantesMatch = $comprovantesMatch->take(3)->values();
             }
