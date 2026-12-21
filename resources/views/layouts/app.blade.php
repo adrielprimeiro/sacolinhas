@@ -182,9 +182,9 @@
 
                 {{-- 3. Comercial & Sacolas --}}
                 @if($canSacolinhas || $canPedidos || $canAvaliacoes)
-                <div x-data="{ open: {{ request()->routeIs('admin.sacolinhas.*', 'sacolinhas.*', 'admin.sacolinha.*', 'admin.vencimentos*', 'admin.pedido.*', 'admin.avaliacoes.*', 'admin.fiscal.*') ? 'true' : 'false' }} }">
+                <div x-data="{ open: {{ request()->routeIs('admin.sacolinhas.*', 'sacolinhas.*', 'admin.sacolinha.*', 'admin.operacional.*', 'admin.vencimentos*', 'admin.pedido.*', 'admin.avaliacoes.*', 'admin.fiscal.*') ? 'true' : 'false' }} }">
                     <button type="button" @click="open = !open"
-                            class="w-full flex items-center justify-between px-3 py-2 rounded-lg transition duration-150 hover:bg-gray-100 {{ request()->routeIs('admin.sacolinhas.*', 'sacolinhas.*', 'admin.sacolinha.*', 'admin.vencimentos*', 'admin.pedido.*', 'admin.avaliacoes.*', 'admin.fiscal.*') ? 'bg-gray-100 font-bold text-gray-900' : 'text-gray-700' }}">
+                            class="w-full flex items-center justify-between px-3 py-2 rounded-lg transition duration-150 hover:bg-gray-100 {{ request()->routeIs('admin.sacolinhas.*', 'sacolinhas.*', 'admin.sacolinha.*', 'admin.operacional.*', 'admin.vencimentos*', 'admin.pedido.*', 'admin.avaliacoes.*', 'admin.fiscal.*') ? 'bg-gray-100 font-bold text-gray-900' : 'text-gray-700' }}">
                         <div class="flex items-center gap-3">
                             <i class="fas fa-shopping-bag w-5 text-center text-indigo-500"></i>
                             <span>Comercial & Sacolas</span>
@@ -192,6 +192,11 @@
                         <i class="fas fa-chevron-down text-gray-400 text-xs transition duration-200" :class="open ? 'transform rotate-180' : ''"></i>
                     </button>
                     <div x-show="open" x-cloak class="pl-9 pr-2 py-1 space-y-1 bg-gray-50/80 rounded-lg mt-0.5 border border-gray-100">
+                        @if(!$isBrecho && ($canSacolinhas || $canPedidos))
+                        <a href="{{ route('admin.operacional.index') }}" class="block py-1 px-2 rounded text-xs text-gray-700 hover:text-indigo-700 hover:bg-white {{ request()->routeIs('admin.operacional.*') ? 'font-bold text-indigo-700 bg-white shadow-xs' : '' }}">
+                            <i class="fas fa-dolly mr-1.5 text-pink-600"></i> Operacional (Site &amp; Envios)
+                        </a>
+                        @endif
                         @if($canSacolinhas)
                         <a href="{{ route('admin.sacolinhas.index') }}" class="block py-1 px-2 rounded text-xs text-gray-600 hover:text-indigo-600 hover:bg-white {{ request()->routeIs('admin.sacolinhas.index') ? 'font-bold text-indigo-600 bg-white shadow-xs' : '' }}">
                             <i class="fas fa-shopping-bag mr-1.5 text-indigo-400"></i> Sacolas da Live

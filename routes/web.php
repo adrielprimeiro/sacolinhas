@@ -864,6 +864,13 @@ Route::prefix('admin/divulgacao-grupos')->middleware(['auth', 'check.admin'])->g
     Route::post('/ig/run-comments-bot', [\App\Http\Controllers\Admin\GroupBroadcastGeneratorController::class, 'runInstagramCommentsBot'])->name('admin.divulgacao.ig_run_comments');
 });
 
+// Painel Operacional — Separação de Peças do Site & Envios de Pedidos (Exclusivo Matriz)
+Route::prefix('admin/operacional')->middleware(['auth', 'check.admin'])->group(function () {
+    Route::get('/', [\App\Http\Controllers\Admin\OperacionalSiteController::class, 'index'])->name('admin.operacional.index');
+    Route::post('/sacolinha/{sacolinhaId}/toggle-separado', [\App\Http\Controllers\Admin\OperacionalSiteController::class, 'toggleSeparado'])->name('admin.operacional.toggle_separado');
+    Route::post('/pedido/{pedidoId}/toggle-embalado', [\App\Http\Controllers\Admin\OperacionalSiteController::class, 'toggleEmbalado'])->name('admin.operacional.toggle_embalado');
+});
+
 Route::post('/admin/whatsapp-dashboard/api/conflicts/{id}/send-msg2', [ChatController::class, 'sendMsg2FromConflict'])
     ->middleware(['auth', 'check.admin'])
     ->withoutMiddleware([\App\Http\Middleware\VerifyCsrfToken::class]);
