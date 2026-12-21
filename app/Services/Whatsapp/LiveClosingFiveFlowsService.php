@@ -157,16 +157,35 @@ class LiveClosingFiveFlowsService
             return ['success' => false, 'error' => 'Cliente sem telefone WhatsApp válido.'];
         }
 
-        $dadosSacola = DB::table('sacolinhas')
+        // Prioriza itens recém-adicionados pelo SITE (live_id = 1 nas últimas 48h) para não confundir com peças antigas de lives já pagas
+        $dadosSite = DB::table('sacolinhas')
             ->where('user_id', $userId)
             ->where('status', '!=', 'pedido')
+            ->where('live_id', 1)
+            ->where('add_at', '>=', now()->subHours(48))
             ->where(function ($q) {
                 $q->where('brecho_id', 1)->orWhereNull('brecho_id');
             })
             ->selectRaw('COUNT(*) as total_rows, SUM(COALESCE(quantity, 1)) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
             ->first();
 
-        $totalItens = (int) ($dadosSacola?->num_items ?: ($dadosSacola?->total_rows ?? 0));
+        $totalItens = (int) ($dadosSite?->num_items ?: ($dadosSite?->total_rows ?? 0));
+        $valorTemplate = (float) ($dadosSite?->valor_total ?? 0);
+
+        if ($totalItens <= 0) {
+            $dadosSacola = DB::table('sacolinhas')
+                ->where('user_id', $userId)
+                ->where('status', '!=', 'pedido')
+                ->where(function ($q) {
+                    $q->where('brecho_id', 1)->orWhereNull('brecho_id');
+                })
+                ->selectRaw('COUNT(*) as total_rows, SUM(COALESCE(quantity, 1)) as num_items, SUM(COALESCE(quantity, 1) * COALESCE(price, 0)) as valor_total')
+                ->first();
+
+            $totalItens = (int) ($dadosSacola?->num_items ?: ($dadosSacola?->total_rows ?? 0));
+            $valorTemplate = (float) ($dadosSacola?->valor_total ?? 0);
+        }
+
         if ($totalItens <= 0) {
             return ['success' => false, 'error' => 'Esta cliente não possui peças abertas na sacolinha.'];
         }
@@ -184,7 +203,7 @@ class LiveClosingFiveFlowsService
             return array_merge($res, ['mode' => 'direct_24h']);
         }
 
-        $valorTotalFmt = number_format((float) ($dadosSacola?->valor_total ?? 0), 2, ',', '.');
+        $valorTotalFmt = number_format($valorTemplate, 2, ',', '.');
         $primeiroNome = trim(explode(' ', trim((string) $user->name))[0] ?? '') ?: 'amiga';
         $templateName = (string) config('services.whatsapp_cloud.site_closing_template', 'resumo_sacolinha_site_v2');
         $lang = (string) config('services.whatsapp_cloud.closing_lang', 'pt_BR');
@@ -280,16 +299,21 @@ class LiveClosingFiveFlowsService
         $aberturaFmt = $aberturaRaw ? Carbon::parse($aberturaRaw)->format('d/m/Y') : date('d/m/Y');
         $valSacolaTotalFmt = number_format($total, 2, ',', '.');
 
-        $resolved = PortalClienteController::resolveUserWelcomeFlow($userId, null);
-        // Se for compra nova no site sem itens de live anterior, resolveUserWelcomeFlow retorna hasSacolinha=true pois não há $liveId para excluir;
-        // ajusta para first_purchase se nunca teve pedido aprovado e todos os itens foram adicionados nas últimas 24h.
+        // Separa o que foi adicionado no SITE (live_id = 1) para exibir o resumo do pedido do site sem confundir com peças antigas
+        $itensSite = $itens->filter(fn ($it) => (int) ($it->live_id ?? 0) === 1);
+        $qtdSite = (int) $itensSite->sum(fn ($it) => max(1, (int) ($it->quantity ?? 1)));
+        $valSite = (float) $itensSite->sum(fn ($it) => (float) $it->price * max(1, (int) ($it->quantity ?? 1)));
+        if ($qtdSite <= 0) {
+            $qtdSite = $qtdSacolaTotal;
+            $valSite = $total;
+        }
+        $valSiteFmt = number_format($valSite, 2, ',', '.');
+
+        // Passa liveId = 1 para que os itens recém-adicionados no site NÃO sejam tratados como pendência de lives anteriores!
+        $resolved = PortalClienteController::resolveUserWelcomeFlow($userId, 1);
         $flow = ($forceFlow && in_array($forceFlow, ['first_purchase', 'no_bag', 'regular', 'clube', 'pendencies'], true))
             ? $forceFlow
             : $resolved['flow'];
-
-        if (!$forceFlow && $flow === 'regular' && !empty($resolved['isFirstPurchase']) && $aberturaRaw && Carbon::parse($aberturaRaw)->gte(now()->subHours(24))) {
-            $flow = 'first_purchase';
-        }
 
         $saldoCliente = (float) ($resolved['saldoCliente'] ?? 0);
         $saldoFmt = number_format(abs($saldoCliente), 2, ',', '.');
@@ -324,8 +348,8 @@ class LiveClosingFiveFlowsService
             $flow,
             $primeiroNome,
             0,
-            $qtdSacolaTotal,
-            $valSacolaTotalFmt,
+            $qtdSite,
+            $valSiteFmt,
             $qtdSacolaTotal,
             $valSacolaTotalFmt,
             $aberturaFmt,
