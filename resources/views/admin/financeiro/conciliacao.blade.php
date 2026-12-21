@@ -31,7 +31,7 @@
             {{-- Botão rápido: Ler Comprovantes do WhatsApp --}}
             <form method="POST" action="{{ route('financeiro.conciliacao.sincronizar-comprovantes') }}" onsubmit="const b=this.querySelector('button'); b.disabled=true; b.innerHTML='<i class=\'fas fa-spinner fa-spin\'></i> Lendo comprovantes...';">
                 @csrf
-                <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm transition flex items-center gap-2" title="Lê imagens e PDFs de comprovantes enviados nos últimos 7 dias no WhatsApp">
+                <button type="submit" class="px-4 py-2.5 rounded-xl text-sm font-bold shadow-sm transition flex items-center gap-2 hover:opacity-90" style="background-color:#059669; color:#ffffff;" title="Lê imagens e PDFs de comprovantes enviados nos últimos 7 dias no WhatsApp">
                     <i class="fas fa-receipt"></i>
                     <span>Ler Comprovantes Chat</span>
                 </button>
@@ -262,7 +262,8 @@
                                             <input type="hidden" name="transacao_id" value="{{ $t->id }}">
                                             <input type="hidden" name="comprovante_id" value="{{ $comp->id }}">
                                             <button type="submit"
-                                                    class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition inline-flex items-center gap-1.5">
+                                                    class="text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition inline-flex items-center gap-1.5 hover:opacity-90"
+                                                    style="background-color:#059669; color:#ffffff;">
                                                 <i class="fas fa-check-circle"></i>
                                                 <span>Conciliar + Carteira ({{ $primeiroNomeComp }})</span>
                                             </button>
