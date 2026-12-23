@@ -154,9 +154,17 @@
                                     <td class="py-3 px-4">
                                         <div class="flex items-center gap-3">
                                             @if($imgUrl)
-                                                <img src="{{ $imgUrl }}" alt="" class="w-11 h-11 rounded-lg object-cover border border-gray-200 flex-shrink-0">
+                                                <button type="button"
+                                                        onclick="openImageLightbox({{ \Illuminate\Support\Js::from($imgUrl) }}, {{ \Illuminate\Support\Js::from(($it->codigo ?: '#' . $it->item_id) . ' — ' . $it->nome_do_produto) }}, {{ \Illuminate\Support\Js::from(trim(($it->tamanho ? 'Tam ' . $it->tamanho : '') . ($it->marca ? ' • ' . $it->marca : '') . ($it->localizacao ? ' • Local: ' . $it->localizacao : '') . ' • ' . $it->cliente_nome, ' •')) }})"
+                                                        class="relative group flex-shrink-0 rounded-lg overflow-hidden border border-gray-200 focus:outline-none cursor-zoom-in"
+                                                        title="Clique para ampliar e conferir">
+                                                    <img src="{{ $imgUrl }}" alt="{{ $it->nome_do_produto }}" class="w-12 h-12 object-cover group-hover:scale-105 transition">
+                                                    <span class="absolute bottom-0 right-0 px-1 text-[9px] rounded-tl" style="background-color:rgba(17,24,39,0.75); color:#ffffff;">
+                                                        <i class="fas fa-search-plus"></i>
+                                                    </span>
+                                                </button>
                                             @else
-                                                <div class="w-11 h-11 rounded-lg bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-400 flex-shrink-0">
+                                                <div class="w-12 h-12 rounded-lg bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-400 flex-shrink-0">
                                                     <i class="fas fa-tshirt"></i>
                                                 </div>
                                             @endif
@@ -345,13 +353,26 @@
                                     </p>
                                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                                         @foreach($itensPed as $ip)
+                                            @php
+                                                $ipImg = !empty($ip->image) ? asset('storage/' . ltrim($ip->image, '/')) : null;
+                                            @endphp
                                             <div class="bg-white border border-gray-200 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 text-xs">
-                                                <div class="min-w-0">
-                                                    <span class="font-mono font-extrabold text-gray-900">{{ $ip->codigo ?: '—' }}</span>
-                                                    @if(!empty($ip->tamanho))
-                                                        <span class="ml-1 px-1 py-0.5 rounded text-[10px] font-bold" style="background-color:#ede9fe; color:#5b21b6;">{{ $ip->tamanho }}</span>
+                                                <div class="flex items-center gap-2 min-w-0">
+                                                    @if($ipImg)
+                                                        <button type="button"
+                                                                onclick="openImageLightbox({{ \Illuminate\Support\Js::from($ipImg) }}, {{ \Illuminate\Support\Js::from(($ip->codigo ?: 'Peça') . ' — ' . $ip->nome_do_produto) }}, {{ \Illuminate\Support\Js::from(trim(($ip->tamanho ? 'Tam ' . $ip->tamanho : '') . ($ip->localizacao ? ' • Local: ' . $ip->localizacao : '') . ' • ' . ($ped->numero_pedido ?: 'PED-' . $ped->id) . ' (' . $ped->cliente_nome . ')', ' •')) }})"
+                                                                class="flex-shrink-0 rounded overflow-hidden border border-gray-200 cursor-zoom-in"
+                                                                title="Clique para ampliar e conferir">
+                                                            <img src="{{ $ipImg }}" alt="" class="w-9 h-9 object-cover hover:scale-105 transition">
+                                                        </button>
                                                     @endif
-                                                    <p class="text-gray-700 truncate">{{ $ip->nome_do_produto }}</p>
+                                                    <div class="min-w-0">
+                                                        <span class="font-mono font-extrabold text-gray-900">{{ $ip->codigo ?: '—' }}</span>
+                                                        @if(!empty($ip->tamanho))
+                                                            <span class="ml-1 px-1 py-0.5 rounded text-[10px] font-bold" style="background-color:#ede9fe; color:#5b21b6;">{{ $ip->tamanho }}</span>
+                                                        @endif
+                                                        <p class="text-gray-700 truncate">{{ $ip->nome_do_produto }}</p>
+                                                    </div>
                                                 </div>
                                                 @if(!empty($ip->localizacao))
                                                     <span class="px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap"
@@ -372,7 +393,47 @@
     </div>
 </div>
 
+{{-- Modal Lightbox para conferência da foto da peça --}}
+<div id="imgLightboxModal"
+     onclick="if (event.target === this) closeImageLightbox()"
+     style="display:none; position:fixed; inset:0; z-index:9999; background-color:rgba(17,24,39,0.85); padding:16px; align-items:center; justify-content:center;">
+    <div style="background-color:#ffffff; border-radius:16px; max-width:640px; width:100%; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,0.45);">
+        <div style="padding:12px 16px; border-bottom:1px solid #e5e7eb; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+            <div style="min-width:0;">
+                <p id="imgLightboxTitle" style="font-weight:800; font-size:0.95rem; color:#111827; margin:0;"></p>
+                <p id="imgLightboxSub" style="font-size:0.78rem; color:#4b5563; margin:2px 0 0 0;"></p>
+            </div>
+            <button type="button" onclick="closeImageLightbox()"
+                    style="background-color:#f3f4f6; color:#111827; border:1px solid #d1d5db; width:34px; height:34px; border-radius:8px; font-weight:800; cursor:pointer; flex-shrink:0;"
+                    title="Fechar (ESC)">
+                ✕
+            </button>
+        </div>
+        <div style="background-color:#f9fafb; display:flex; align-items:center; justify-content:center; padding:12px; max-height:76vh; overflow:auto;">
+            <img id="imgLightboxPic" src="" alt="Conferência da peça" style="max-width:100%; max-height:72vh; object-fit:contain; border-radius:8px;">
+        </div>
+    </div>
+</div>
+
 <script>
+function openImageLightbox(url, title, subtitle) {
+    const modal = document.getElementById('imgLightboxModal');
+    document.getElementById('imgLightboxPic').src = url;
+    document.getElementById('imgLightboxTitle').textContent = title || 'Conferência da peça';
+    document.getElementById('imgLightboxSub').textContent = subtitle || '';
+    modal.style.display = 'flex';
+}
+
+function closeImageLightbox() {
+    const modal = document.getElementById('imgLightboxModal');
+    modal.style.display = 'none';
+    document.getElementById('imgLightboxPic').src = '';
+}
+
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeImageLightbox();
+});
+
 async function toggleSeparado(sacolinhaId, btn) {
     btn.disabled = true;
     try {
