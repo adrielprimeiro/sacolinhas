@@ -1484,51 +1484,24 @@ class LiveChatController extends Controller
             }
         }
 
-        // Disparo em tempo real via Severino / Evolution API (Modo Teste ou Modo Live)
+        // Disparos externos (Severino WhatsApp + Aviso de cadastro no chat da live) em segundo plano para resposta instantânea
         $severinoWhatsappResult = null;
-        if ($userId && (int) $liveBrechoId === 1) {
-            try {
-                $severinoWhatsappResult = app(\App\Services\Ai\SeverinoWhatsappAgentService::class)
-                    ->sendLiveItemWonNotification(
-                        (int) $userId,
-                        (int) $itemId,
-                        (int) $liveId,
-                        (float) $price,
-                        $targetLiveItem->codigo_live ?? null
-                    );
-            } catch (\Throwable $e) {
-                Log::warning('Erro ao enviar notificação de peça ganha na live via Severino: ' . $e->getMessage());
-            }
-        }
-
-        // Aviso automático no chat da live quando cliente nova (sem telefone) é vinculada a uma peça (Exclusivo Matriz)
         $outboundChatNotice = null;
-        if (empty($buyerPhone) && (int) $liveBrechoId === 1 && !empty($username)) {
+        if ((int) $liveBrechoId === 1 && ($userId || (empty($buyerPhone) && !empty($username)))) {
             try {
-                $buyerPlatform = null;
-                if ($messageId) {
-                    $buyerPlatform = DB::table('live_messages')->where('id', $messageId)->value('plataforma');
-                }
-                if (!$buyerPlatform) {
-                    $cleanLookup = mb_strtolower(trim(ltrim($username, '@')), 'UTF-8');
-                    $buyerPlatform = DB::table('live_messages')
-                        ->where('live_id', $liveId)
-                        ->whereIn('plataforma', ['youtube', 'instagram', 'tiktok'])
-                        ->whereRaw("LOWER(TRIM(LEADING '@' FROM username)) = ?", [$cleanLookup])
-                        ->orderByDesc('id')
-                        ->value('plataforma') ?: 'instagram';
-                }
-                if (in_array($buyerPlatform, ['youtube', 'instagram', 'tiktok'], true)) {
-                    $outboundChatNotice = app(\App\Services\Live\LiveChatOutboundService::class)
-                        ->notifyBuyerMissingPhone(
-                            (int) $liveId,
-                            $username,
-                            (string) $buyerPlatform,
-                            $targetLiveItem->codigo_live ?? null
-                        );
-                }
+                \App\Jobs\NotifyLiveItemBuyerJob::dispatch(
+                    (int) $liveId,
+                    (int) $itemId,
+                    (float) $price,
+                    $userId ? (int) $userId : null,
+                    (string) $username,
+                    !empty($buyerPhone),
+                    $messageId ? (int) $messageId : null,
+                    $targetLiveItem->codigo_live ?? null
+                );
+                $outboundChatNotice = ['queued' => true];
             } catch (\Throwable $e) {
-                Log::warning('Erro ao disparar aviso automático de cadastro no chat da live: ' . $e->getMessage());
+                Log::warning('Erro ao enfileirar NotifyLiveItemBuyerJob: ' . $e->getMessage());
             }
         }
 
@@ -2455,13 +2428,14 @@ class LiveChatController extends Controller
         $liveObj = Live::find($liveId);
         $usersVer = (int) Cache::get('live_chat_users_ver', 1);
 
-        // Polling oficial do YouTube Live Chat (8s) e Instagram Direct (12s) sem precisar de aba aberta no navegador
-        if ($liveObj && (int) $liveObj->ativo === 1 && is_null($liveObj->encerrada_em)) {
-            try {
-                $outboundSvc = app(\App\Services\Live\LiveChatOutboundService::class);
-                $outboundSvc->pollYoutubeLiveChatIfDue($liveObj);
-                $outboundSvc->pollInstagramDirectIfDue($liveObj);
-            } catch (\Throwable $ignore) {
+        // Polling assíncrono em background (YouTube Chat, YouTube Viewers e Instagram Direct) via sacolinhas_worker
+        // Nunca faz chamadas HTTP externas síncronas dentro do getChatData para evitar travamentos de 4s+ no sistema!
+        if ($liveObj && (int) $liveObj->ativo === 1 && is_null($liveObj->encerrada_em) && (empty($liveObj->brecho_id) || (int) $liveObj->brecho_id === 1)) {
+            if (Cache::add("live_ext_poll_dispatch:{$liveId}", 1, now()->addSeconds(8))) {
+                try {
+                    \App\Jobs\PollLiveExternalDataJob::dispatch((int) $liveObj->id);
+                } catch (\Throwable $ignore) {
+                }
             }
         }
 
@@ -3196,6 +3170,7 @@ class LiveChatController extends Controller
         $totalItensBipados = isset($liAgg) ? (int) ($liAgg->cnt ?? 0) : 0;
         $taxaConversao = $totalItensBipados > 0 ? round(($totalSacolinhasItens / $totalItensBipados) * 100, 1) : null;
         $durationMetrics = $this->computeLiveDurationAndRate($liveObj, $totalSacolinhasValor);
+        $viewersSnapshot = $this->getLiveViewersSnapshot($liveObj, $isLiveActive, (bool) $youtubeStopped);
 
         $responsePayload = [
             'success' => true,
@@ -3219,6 +3194,8 @@ class LiveChatController extends Controller
             'last_insta_msg_sec_ago' => $lastInstaAt ? now()->diffInSeconds($lastInstaAt) : null,
             'last_tiktok_msg_sec_ago' => $lastTiktokAt ? now()->diffInSeconds($lastTiktokAt) : null,
             'last_youtube_msg_sec_ago' => $lastYoutubeAt ? now()->diffInSeconds($lastYoutubeAt) : null,
+            'youtube_likes' => $liveObj ? Cache::get("live_youtube_likes:{$liveObj->id}") : null,
+            'viewers' => $viewersSnapshot,
             'live' => $liveObj ? [
                 'id' => $liveObj->id,
                 'ativo' => (bool)$liveObj->ativo,
@@ -3266,6 +3243,148 @@ class LiveChatController extends Controller
         }
 
         return response()->json($responsePayload);
+    }
+
+    /**
+     * Recebe contagem de espectadores online em tempo real (Instagram, TikTok ou YouTube)
+     * enviada pela extensão Chrome ou pelos serviços Node (tiktok-service / insta-service).
+     */
+    public function receiveViewerCount(Request $request)
+    {
+        if ($request->isMethod('options')) {
+            return response('', 200)
+                ->header('Access-Control-Allow-Origin', '*')
+                ->header('Access-Control-Allow-Methods', 'POST, OPTIONS')
+                ->header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, Origin');
+        }
+
+        $raw = $request->getContent();
+        $payload = [];
+        if (!empty($raw)) {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded)) {
+                $payload = $decoded;
+            }
+        }
+        if (empty($payload)) {
+            $payload = $request->all();
+        }
+
+        $liveIdInput = $payload['live_id'] ?? $request->input('live_id');
+        $targetLiveId = ($liveIdInput && is_numeric($liveIdInput) && (int) $liveIdInput > 0) ? (int) $liveIdInput : null;
+        $activeLive = $this->getActiveLiveForChat($targetLiveId);
+
+        if (!$activeLive) {
+            return response()->json(['success' => false, 'paused' => true], 200)
+                ->header('Access-Control-Allow-Origin', '*');
+        }
+
+        $platRaw = strtolower(trim((string) ($payload['platform'] ?? $payload['source'] ?? '')));
+        if (str_contains($platRaw, 'tiktok')) {
+            $plat = 'tiktok';
+        } elseif (str_contains($platRaw, 'youtube') || str_contains($platRaw, 'yt')) {
+            $plat = 'youtube';
+        } elseif (str_contains($platRaw, 'insta')) {
+            $plat = 'instagram';
+        } else {
+            return response()->json(['success' => false, 'error' => 'Plataforma inválida'], 422)
+                ->header('Access-Control-Allow-Origin', '*');
+        }
+
+        $rawCount = $payload['count'] ?? $payload['viewers'] ?? $payload['viewer_count'] ?? null;
+        if ($rawCount === null || !is_numeric($rawCount)) {
+            return response()->json(['success' => false, 'error' => 'Contagem inválida'], 422)
+                ->header('Access-Control-Allow-Origin', '*');
+        }
+
+        $count = max(0, (int) $rawCount);
+        $source = substr(trim((string) ($payload['origin'] ?? $payload['source_type'] ?? 'client')), 0, 40);
+        $this->storeLiveViewerCount((int) $activeLive->id, $plat, $count, $source);
+
+        return response()->json([
+            'success'  => true,
+            'live_id'  => (int) $activeLive->id,
+            'platform' => $plat,
+            'count'    => $count,
+        ], 200)->header('Access-Control-Allow-Origin', '*');
+    }
+
+    /**
+     * Persiste a contagem atual e o pico de espectadores de uma plataforma no cache da live.
+     */
+    public function storeLiveViewerCount(int $liveId, string $platform, int $count, string $source = 'client'): void
+    {
+        $key = "live_viewers:{$liveId}:{$platform}";
+        Cache::put($key, [
+            'count'      => $count,
+            'updated_at' => now()->timestamp,
+            'source'     => $source,
+        ], now()->addMinutes(10));
+
+        $peakKey = "live_viewers_peak:{$liveId}:{$platform}";
+        $prevPeak = (int) Cache::get($peakKey, 0);
+        if ($count > $prevPeak) {
+            Cache::put($peakKey, $count, now()->addHours(18));
+        }
+    }
+
+    /**
+     * Retorna o snapshot atual de espectadores simultâneos (Instagram, TikTok, YouTube e Total),
+     * atualizando o YouTube automaticamente via YouTube Data API v3 (throttle 20s, 1 unidade de cota).
+     */
+    protected function getLiveViewersSnapshot($liveObj, bool $isLiveActive, bool $youtubeStopped): array
+    {
+        $empty = [
+            'instagram' => null,
+            'tiktok'    => null,
+            'youtube'   => null,
+            'total'     => null,
+            'peaks'     => [
+                'instagram' => 0,
+                'tiktok'    => 0,
+                'youtube'   => 0,
+            ],
+        ];
+
+        if (!$liveObj) {
+            return $empty;
+        }
+
+        $liveId = (int) $liveObj->id;
+
+        // Leitura 100% em cache (< 1ms) — YouTube é atualizado em segundo plano pelo PollLiveExternalDataJob
+        $nowTs = now()->timestamp;
+        $staleAfterSec = 120; // Considera ao vivo se atualizado nos últimos 2 minutos
+        $platforms = ['instagram', 'tiktok', 'youtube'];
+        $counts = [];
+        $peaks = [];
+        $hasAny = false;
+        $sum = 0;
+
+        foreach ($platforms as $p) {
+            $peaks[$p] = (int) Cache::get("live_viewers_peak:{$liveId}:{$p}", 0);
+            if (!$isLiveActive) {
+                $counts[$p] = null;
+                continue;
+            }
+            $entry = Cache::get("live_viewers:{$liveId}:{$p}");
+            if (is_array($entry) && isset($entry['count'], $entry['updated_at']) && ($nowTs - (int) $entry['updated_at']) <= $staleAfterSec) {
+                $val = max(0, (int) $entry['count']);
+                $counts[$p] = $val;
+                $sum += $val;
+                $hasAny = true;
+            } else {
+                $counts[$p] = null;
+            }
+        }
+
+        return [
+            'instagram' => $counts['instagram'],
+            'tiktok'    => $counts['tiktok'],
+            'youtube'   => $counts['youtube'],
+            'total'     => $hasAny ? $sum : null,
+            'peaks'     => $peaks,
+        ];
     }
 
     /**
@@ -3731,13 +3850,19 @@ class LiveChatController extends Controller
             ->get();
 
         foreach ($items as $it) {
-            DB::table('live_items')
+            // Claim atômico para evitar duplicação na sacolinha se duas requisições sincronizarem no mesmo milissegundo
+            $claimed = DB::table('live_items')
                 ->where('id', $it->live_item_id)
+                ->whereNull('user_id')
                 ->update([
                     'user_id' => $user->id,
                     'buyer_name' => $user->name,
                     'updated_at' => now()
                 ]);
+
+            if ($claimed === 0) {
+                continue;
+            }
 
             $price = $it->preco;
             if ($live && $live->tipo_live === 'precinho') {

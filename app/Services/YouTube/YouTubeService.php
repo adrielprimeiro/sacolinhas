@@ -803,6 +803,82 @@ class YouTubeService
     }
 
     /**
+     * Consulta espectadores simultâneos (concurrentViewers) e likes (likeCount) da live ativa no YouTube.
+     * Custa apenas 1 unidade de cota na YouTube Data API v3 e usa cache de 20s.
+     *
+     * @return array{viewers: ?int, likes: ?int}
+     */
+    public function fetchLiveMetrics(string $videoId, bool $forceRefresh = false): array
+    {
+        $videoId = trim($videoId);
+        if ($videoId === '') {
+            return ['viewers' => null, 'likes' => null];
+        }
+
+        $cacheKey = "yt_live_metrics:{$videoId}";
+        if (!$forceRefresh && \Illuminate\Support\Facades\Cache::has($cacheKey)) {
+            $cached = \Illuminate\Support\Facades\Cache::get($cacheKey);
+            if (is_array($cached)) {
+                return [
+                    'viewers' => $cached['viewers'] ?? null,
+                    'likes'   => $cached['likes'] ?? null,
+                ];
+            }
+        }
+
+        $account = SocialChannelAccount::getActiveAccount('youtube');
+        if (!$account) {
+            return ['viewers' => null, 'likes' => null];
+        }
+
+        $accessToken = $this->getValidAccessToken($account);
+        if (!$accessToken) {
+            return ['viewers' => null, 'likes' => null];
+        }
+
+        try {
+            $resp = Http::withToken($accessToken)
+                ->timeout(8)
+                ->get('https://www.googleapis.com/youtube/v3/videos', [
+                    'part' => 'liveStreamingDetails,statistics',
+                    'id'   => $videoId,
+                ]);
+
+            if (!$resp->successful()) {
+                return ['viewers' => null, 'likes' => null];
+            }
+
+            $item    = $resp->json('items.0');
+            $details = is_array($item) ? ($item['liveStreamingDetails'] ?? null) : null;
+            $stats   = is_array($item) ? ($item['statistics'] ?? null) : null;
+
+            $likes = (is_array($stats) && isset($stats['likeCount']) && is_numeric($stats['likeCount']))
+                ? max(0, (int) $stats['likeCount'])
+                : null;
+
+            $viewers = null;
+            if (is_array($details) && empty($details['actualEndTime']) && isset($details['concurrentViewers']) && is_numeric($details['concurrentViewers'])) {
+                $viewers = max(0, (int) $details['concurrentViewers']);
+            }
+
+            $result = ['viewers' => $viewers, 'likes' => $likes];
+            \Illuminate\Support\Facades\Cache::put($cacheKey, $result, now()->addSeconds(20));
+            return $result;
+        } catch (\Throwable $e) {
+            Log::warning('[YouTubeService@fetchLiveMetrics] Erro: ' . $e->getMessage());
+            return ['viewers' => null, 'likes' => null];
+        }
+    }
+
+    /**
+     * Consulta o número atual de espectadores simultâneos (concurrentViewers) da live ativa no YouTube.
+     */
+    public function fetchLiveConcurrentViewers(string $videoId, bool $forceRefresh = false): ?int
+    {
+        return $this->fetchLiveMetrics($videoId, $forceRefresh)['viewers'];
+    }
+
+    /**
      * Envia uma mensagem diretamente no chat ao vivo do YouTube como o canal conectado (liveChatMessages.insert).
      */
     public function sendLiveChatMessage(string $liveChatId, string $messageText): array

@@ -469,8 +469,12 @@
         <!-- Linha 2: Monitor de Gravação Automática & Status das Redes (Instagram e TikTok) -->
         <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-gray-800/80 text-xs">
             <!-- Estatísticas do Stream -->
-            <div class="flex items-center gap-2.5 text-gray-300">
+            <div class="flex flex-wrap items-center gap-2.5 text-gray-300">
                 <span id="chat-total-msgs-badge" class="font-extrabold text-white bg-gray-800 px-2.5 py-1 rounded-xl border border-gray-700 text-xs shadow-inner">0 mensagens capturadas</span>
+                <span id="header-total-viewers-badge" class="hidden inline-flex items-center gap-1.5 font-black px-2.5 py-1 rounded-xl text-xs shadow-sm" style="background-color: #064e3b; color: #ffffff; border: 1px solid #10b981;" title="Total de pessoas assistindo ao vivo nas redes agora">
+                    <i class="fas fa-eye text-[11px]" style="color: #6ee7b7;"></i>
+                    <span id="header-total-viewers-text">0 assistindo</span>
+                </span>
                 <span id="chat-stream-status" class="text-emerald-400 font-bold flex items-center gap-1.5 text-xs">
                     <i class="fas fa-check-circle text-xs"></i> Sincronizando
                 </span>
@@ -484,6 +488,10 @@
                         <i class="fab fa-instagram text-pink-400 text-sm"></i>
                         <span id="header-insta-text">Instagram: Carregando...</span>
                     </span>
+                    <span id="header-insta-viewers" class="hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-black font-mono leading-none" style="background-color: #500724; color: #ffffff; border: 1px solid #f472b6;" title="Assistindo ao vivo no Instagram">
+                        <i class="fas fa-eye text-[9px]" style="color: #f9a8d4;"></i>
+                        <span id="header-insta-viewers-val">0</span>
+                    </span>
                     <button type="button" id="header-insta-toggle-btn" data-active="false" onclick="toggleInstagramCapture()" class="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-gray-700 text-gray-300 hover:bg-gray-600 shadow-sm" title="Ligar ou pausar a gravação do Instagram">
                         Gravar
                     </button>
@@ -495,6 +503,10 @@
                     <span id="header-tiktok-badge" class="flex items-center gap-1.5 font-bold text-xs text-gray-300">
                         <i class="fab fa-tiktok text-cyan-400 text-sm"></i>
                         <span id="header-tiktok-text">TikTok: Carregando...</span>
+                    </span>
+                    <span id="header-tiktok-viewers" class="hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-black font-mono leading-none" style="background-color: #083344; color: #ffffff; border: 1px solid #22d3ee;" title="Assistindo ao vivo no TikTok">
+                        <i class="fas fa-eye text-[9px]" style="color: #67e8f9;"></i>
+                        <span id="header-tiktok-viewers-val">0</span>
                     </span>
                     <button type="button" id="header-tiktok-toggle-btn" data-active="false" onclick="toggleTikTokCapture()" class="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-gray-700 text-gray-300 hover:bg-gray-600 shadow-sm" title="Ligar ou pausar a gravação do TikTok">
                         Gravar
@@ -508,10 +520,14 @@
                         <i class="fab fa-youtube text-red-500 text-sm"></i>
                         <span id="header-youtube-text">YouTube: Carregando...</span>
                     </span>
+                    <span id="header-youtube-viewers" class="hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-black font-mono leading-none" style="background-color: #450a0a; color: #ffffff; border: 1px solid #f87171;" title="Assistindo ao vivo no YouTube">
+                        <i class="fas fa-eye text-[9px]" style="color: #fca5a5;"></i>
+                        <span id="header-youtube-viewers-val">0</span>
+                    </span>
                     <button type="button" id="header-youtube-toggle-btn" data-active="false" onclick="toggleYouTubeCapture()" class="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition cursor-pointer bg-gray-700 text-gray-300 hover:bg-gray-600 shadow-sm" title="Ligar ou pausar a gravação do YouTube">
                         Gravar
                     </button>
-                    <span id="header-youtube-time" class="text-[10px] text-gray-400 hidden xl:inline"></span>
+                    <span id="header-youtube-time" class="hidden inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-black font-mono leading-none" style="background-color: #1e293b; color: #f8fafc; border: 1px solid #475569;" title="Likes ao vivo no YouTube"></span>
                 </div>
 
                 <!-- WhatsApp Ao Vivo Monitor (clique para filtrar só Zap) -->
@@ -8282,13 +8298,19 @@
             }
 
             if (ytTime) {
-                if (data.last_youtube_msg_at) {
-                    ytTime.textContent = `(última: ${data.last_youtube_msg_at})`;
+                if (data.youtube_likes !== null && data.youtube_likes !== undefined) {
+                    const likesNum = Number(data.youtube_likes);
+                    ytTime.innerHTML = `<i class="fas fa-thumbs-up text-[9px]" style="color: #60a5fa;"></i> <span>${likesNum.toLocaleString('pt-BR')}</span>`;
+                    ytTime.classList.remove('hidden');
                 } else {
-                    ytTime.textContent = '';
+                    ytTime.innerHTML = '';
+                    ytTime.classList.add('hidden');
                 }
             }
         }
+
+        // Atualiza contadores de espectadores online em tempo real (Instagram, TikTok, YouTube e Total)
+        updateLiveViewersUI(data.viewers, isLive);
 
         // Mecanismo de Alerta Automático de Gravação
         const banner = document.getElementById("recording-alert-banner");
@@ -8323,6 +8345,55 @@
                 }
             } else {
                 banner.classList.add("hidden");
+            }
+        }
+    }
+
+    function updateLiveViewersUI(viewers, isLive) {
+        const totalBadge = document.getElementById('header-total-viewers-badge');
+        const totalText = document.getElementById('header-total-viewers-text');
+
+        const map = [
+            { key: 'instagram', label: 'Instagram', wrapId: 'header-insta-viewers', valId: 'header-insta-viewers-val' },
+            { key: 'tiktok',    label: 'TikTok',    wrapId: 'header-tiktok-viewers', valId: 'header-tiktok-viewers-val' },
+            { key: 'youtube',   label: 'YouTube',   wrapId: 'header-youtube-viewers', valId: 'header-youtube-viewers-val' }
+        ];
+
+        const breakdown = [];
+        map.forEach(cfg => {
+            const wrap = document.getElementById(cfg.wrapId);
+            const valEl = document.getElementById(cfg.valId);
+            const count = (isLive && viewers && viewers[cfg.key] !== null && viewers[cfg.key] !== undefined)
+                ? Number(viewers[cfg.key])
+                : null;
+            const peak = (viewers && viewers.peaks && viewers.peaks[cfg.key]) ? Number(viewers.peaks[cfg.key]) : 0;
+
+            if (wrap && valEl) {
+                if (count !== null && !isNaN(count)) {
+                    valEl.textContent = count.toLocaleString('pt-BR');
+                    wrap.title = peak > 0
+                        ? `${count.toLocaleString('pt-BR')} assistindo agora no ${cfg.label} • Pico da live: ${peak.toLocaleString('pt-BR')}`
+                        : `${count.toLocaleString('pt-BR')} assistindo agora no ${cfg.label}`;
+                    wrap.classList.remove('hidden');
+                    breakdown.push(`${cfg.label}: ${count.toLocaleString('pt-BR')}`);
+                } else {
+                    wrap.classList.add('hidden');
+                }
+            }
+        });
+
+        if (totalBadge && totalText) {
+            const total = (isLive && viewers && viewers.total !== null && viewers.total !== undefined)
+                ? Number(viewers.total)
+                : null;
+            if (total !== null && !isNaN(total)) {
+                totalText.textContent = `${total.toLocaleString('pt-BR')} assistindo`;
+                totalBadge.title = breakdown.length > 0
+                    ? `Total ao vivo nas redes (${breakdown.join(' • ')})`
+                    : 'Total de pessoas assistindo ao vivo nas redes agora';
+                totalBadge.classList.remove('hidden');
+            } else {
+                totalBadge.classList.add('hidden');
             }
         }
     }
