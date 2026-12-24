@@ -6493,8 +6493,9 @@
         const userClass = isWhatsApp ? 'chat-user-whatsapp' : (isYouTube ? 'chat-user-youtube' : (isTikTok ? 'chat-user-tiktok' : 'chat-user-insta'));
         const starClass = isMarked ? 'fas fa-star text-amber-400 text-lg' : 'far fa-star text-gray-500 hover:text-amber-400 text-lg';
         const rawClientName = msg.user_name || msg.user_apelido || '';
-        const waPhoneBadge = (isWhatsApp && msg.host_account)
-            ? `<button type="button" onclick="event.stopPropagation(); applyWhatsappPhoneToPreReg('${escapeHtml(msg.host_account)}')" title="Clique para preencher este telefone no Cadastro Prévio aberto (ou copiar)" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer hover:brightness-95 transition" style="background-color:#dcfce7;color:#14532d;border:1px solid #86efac;"><i class="fab fa-whatsapp mr-0.5"></i>${escapeHtml(msg.host_account)}</button>`
+        const displayWaPhone = (isWhatsApp && msg.host_account) ? formatBrazilWhatsappDisplay(msg.host_account) : '';
+        const waPhoneBadge = displayWaPhone
+            ? `<button type="button" onclick="event.stopPropagation(); applyWhatsappPhoneToPreReg('${escapeHtml(displayWaPhone)}')" title="Clique para preencher este telefone no Cadastro Prévio aberto (ou copiar)" class="px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer hover:brightness-95 transition" style="background-color:#dcfce7;color:#14532d;border:1px solid #86efac;"><i class="fab fa-whatsapp mr-0.5"></i>${escapeHtml(displayWaPhone)}</button>`
             : (isInstaDm
                 ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold" style="background-color:#fae8ff;color:#701a75;border:1px solid #e879f9;"><i class="fas fa-paper-plane mr-0.5"></i>IG Direct</span>`
                 : '');
@@ -7568,6 +7569,22 @@
         }
 
         return null;
+    }
+
+    function formatBrazilWhatsappDisplay(v) {
+        if (!v) return '';
+        let digits = String(v).replace(/\D/g, '');
+        if (digits.length >= 12 && digits.startsWith('55')) digits = digits.substring(2);
+        if (digits.length === 10 && ['6', '7', '8', '9'].includes(digits[2])) {
+            digits = digits.slice(0, 2) + '9' + digits.slice(2);
+        }
+        if (digits.length === 11) {
+            return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7, 11)}`;
+        }
+        if (digits.length === 10) {
+            return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6, 10)}`;
+        }
+        return String(v);
     }
 
     function formatPhoneMask(v) {

@@ -310,7 +310,7 @@ class LiveChatOutboundService
             }
 
             if ($plat === 'youtube') {
-                $broadcast = $this->youtubeService->findActiveLiveBroadcast(true);
+                $broadcast = $this->youtubeService->findActiveLiveBroadcast(false);
                 if (!$broadcast || empty($broadcast['live_chat_id'])) {
                     $id = DB::table('live_chat_outbound_messages')->insertGetId([
                         'live_id'         => $liveId,
@@ -388,10 +388,12 @@ class LiveChatOutboundService
         string $fromWaId,
         string $body,
         ?User $user,
-        string $profileName,
+        ?string $profileName,
         string $msgType
     ): ?array {
         try {
+            $profileName = trim((string) ($profileName ?? ''));
+
             // Não poluir o chat da live com cliques de botão de fechamento de lives antigas
             if (in_array($msgType, ['button', 'interactive'], true)) {
                 return null;
@@ -458,8 +460,9 @@ class LiveChatOutboundService
 
             // Auto-vínculo inteligente:
             // Caso 1: cliente escreveu seu @ (ex: "sou @fulana" ou "@fulana") no Zap durante a live
-            // Caso 2: cliente escreveu "Peça 134" / "#134" + seu nome nas mensagens recentes (ex: "É Lílian" / "Machado" / "Peça 134")
-            //         e a peça #134 está reservada sem telefone para um @ que contém esse nome!
+            // Caso 2: cliente escreveu "Peça 134" / "#134" + seu nome nas mensagens recentes
+            // Caso 3: cliente informou seu nome (ex: "Sou Maria Ferreira") ou o próprio handle sem "@"
+            //         e bate de forma inequívoca com uma compradora pendente sem telefone na live ativa!
             $autoLinked = null;
             $registeredUser = null;
             $candidateHandle = null;
@@ -498,6 +501,16 @@ class LiveChatOutboundService
                 }
             }
 
+            // Caso 3: match seguro por nome completo / handle sem "@" contra pendentes da live ativa
+            if ($candidateHandle === null && $localPhone !== '') {
+                $candidateHandle = $this->matchPendingLiveBuyerByWhatsappContext(
+                    (int) $activeLive->id,
+                    $formattedPhone,
+                    $profileName,
+                    $trimmedBody
+                );
+            }
+
             if ($candidateHandle !== null && $candidateHandle !== '') {
                 $pendingLiveItem = DB::table('live_items')
                     ->where('live_id', $activeLive->id)
@@ -521,6 +534,15 @@ class LiveChatOutboundService
                             $activeLive->id
                         );
                         $autoLinked = $candidateHandle;
+
+                        if ($registeredUser) {
+                            $this->sendWhatsappAutoLinkConfirmation(
+                                $registeredUser,
+                                $fromWaId,
+                                $candidateHandle,
+                                (int) $activeLive->id
+                            );
+                        }
                     } catch (\Throwable $e) {
                         Log::warning("LiveChatOutboundService auto-link @{$candidateHandle} erro: " . $e->getMessage());
                     }
@@ -536,6 +558,200 @@ class LiveChatOutboundService
         } catch (\Throwable $e) {
             Log::warning('LiveChatOutboundService::mirrorInboundWhatsappToActiveLive erro: ' . $e->getMessage());
             return null;
+        }
+    }
+
+    /**
+     * Tenta identificar de forma inequívoca uma compradora pendente (sem telefone) na live ativa
+     * a partir das mensagens enviadas por ela no WhatsApp (ex: "Sou Maria Ferreira" -> MariaFerreira-qn7it)
+     * ou do handle digitado sem "@".
+     */
+    protected function matchPendingLiveBuyerByWhatsappContext(
+        int $liveId,
+        string $formattedPhone,
+        string $profileName,
+        string $currentBody
+    ): ?string {
+        $pendingHandles = DB::table('live_items')
+            ->where('live_id', $liveId)
+            ->whereNull('user_id')
+            ->whereNotNull('buyer_username')
+            ->where('buyer_username', '!=', '')
+            ->pluck('buyer_username')
+            ->map(fn ($h) => trim(ltrim((string) $h, '@')))
+            ->filter()
+            ->unique(fn ($h) => mb_strtolower($h, 'UTF-8'))
+            ->values();
+
+        if ($pendingHandles->isEmpty()) {
+            return null;
+        }
+
+        $recentTexts = DB::table('live_messages')
+            ->where('live_id', $liveId)
+            ->where('plataforma', 'whatsapp')
+            ->where('host_account', $formattedPhone)
+            ->orderByDesc('id')
+            ->limit(6)
+            ->pluck('message')
+            ->implode(' ');
+
+        $msgTextAscii = \Illuminate\Support\Str::ascii(mb_strtolower(trim($recentTexts . ' ' . $currentBody), 'UTF-8'));
+        $allTextAscii = \Illuminate\Support\Str::ascii(mb_strtolower(trim($profileName . ' ' . $recentTexts . ' ' . $currentBody), 'UTF-8'));
+        $msgCompact = preg_replace('/[^a-z0-9]/', '', $msgTextAscii);
+
+        $stopWords = [
+            'oi', 'ola', 'bom', 'boa', 'dia', 'tarde', 'noite', 'sou', 'aqui', 'meu', 'minha',
+            'nome', 'chamo', 'numero', 'num', 'zap', 'whats', 'whatsapp', 'telefone', 'celular',
+            'live', 'mania', 'peca', 'codigo', 'item', 'quero', 'esse', 'essa', 'favor', 'por',
+            'para', 'pra', 'com', 'que', 'nao', 'sim', 'uma', 'uns', 'dos', 'das', 'del',
+            'mandei', 'enviei', 'recebeu', 'cadastro', 'sacolinha', 'obrigada', 'obrigado',
+            'youtube', 'instagram', 'tiktok', 'perfil', 'conta', 'arroba',
+        ];
+
+        preg_match_all('/[a-z]{3,}/', $msgTextAscii, $msgWordMatches);
+        $msgTokens = array_values(array_unique(array_filter(
+            $msgWordMatches[0] ?? [],
+            fn ($w) => !in_array($w, $stopWords, true)
+        )));
+
+        preg_match_all('/[a-z]{3,}/', $allTextAscii, $allWordMatches);
+        $allTokens = array_values(array_unique(array_filter(
+            $allWordMatches[0] ?? [],
+            fn ($w) => !in_array($w, $stopWords, true)
+        )));
+
+        if (empty($msgTokens) && $msgCompact === '') {
+            return null;
+        }
+
+        $isIntroContext = (bool) preg_match('/\b(sou|me\s+chamo|meu\s+nome|aqui\s+e|perfil|youtube|insta|instagram|tiktok)\b/', $msgTextAscii);
+
+        $scores = [];
+        foreach ($pendingHandles as $handle) {
+            $handleAscii = \Illuminate\Support\Str::ascii(mb_strtolower($handle, 'UTF-8'));
+            $handleCompact = preg_replace('/[^a-z0-9]/', '', $handleAscii);
+            if (strlen($handleCompact) < 4) {
+                continue;
+            }
+
+            // 1) Handle inteiro (sem @) presente na mensagem
+            if (strlen($handleCompact) >= 5 && $msgCompact !== '' && str_contains($msgCompact, $handleCompact)) {
+                $scores[$handle] = 100;
+                continue;
+            }
+
+            // 2) Múltiplas palavras do nome presentes no handle (ex: "maria" + "ferreira" em "mariaferreiraqn7it")
+            $matchedTokens = [];
+            $matchedChars = 0;
+            foreach ($allTokens as $tok) {
+                if (str_contains($handleCompact, $tok)) {
+                    $matchedTokens[] = $tok;
+                    $matchedChars += strlen($tok);
+                }
+            }
+
+            // Exige ao menos 1 token vindo da própria mensagem (não só do nome do perfil do WhatsApp)
+            $msgMatchedTokens = array_values(array_filter($msgTokens, fn ($tok) => str_contains($handleCompact, $tok)));
+
+            if (count($matchedTokens) >= 2 && count($msgMatchedTokens) >= 1 && $matchedChars >= 7) {
+                $scores[$handle] = 50 + (count($matchedTokens) * 10) + min(20, $matchedChars);
+                continue;
+            }
+
+            // 3) Token único longo (≥ 6 chars) digitado explicitamente em contexto de apresentação ("Sou Claudete")
+            if ($isIntroContext && !empty($msgMatchedTokens)) {
+                $longestMsgTok = max(array_map('strlen', $msgMatchedTokens));
+                if ($longestMsgTok >= 6) {
+                    $scores[$handle] = 30 + min(15, $longestMsgTok);
+                }
+            }
+        }
+
+        if (empty($scores)) {
+            return null;
+        }
+
+        arsort($scores);
+        $topHandles = array_keys($scores);
+        $topScore = $scores[$topHandles[0]];
+
+        // Só vincula se houver vencedor único sem empate
+        if (count($topHandles) >= 2 && $scores[$topHandles[1]] === $topScore) {
+            return null;
+        }
+
+        return $topHandles[0];
+    }
+
+    /**
+     * Envia confirmação gratuita (janela 24h aberta pela mensagem da cliente) no WhatsApp oficial
+     * avisando que o perfil da live foi vinculado à sacolinha.
+     */
+    protected function sendWhatsappAutoLinkConfirmation(
+        User $user,
+        string $toWaId,
+        string $linkedHandle,
+        int $liveId
+    ): void {
+        try {
+            if (!Cache::add("wa_autolink_ack:{$liveId}:{$user->id}", 1, now()->addHours(6))) {
+                return;
+            }
+
+            $cloud = app(\App\Services\Whatsapp\MetaWhatsappCloudService::class);
+            if (!$cloud->isConfigured()) {
+                return;
+            }
+
+            $codes = DB::table('live_items')
+                ->where('live_id', $liveId)
+                ->where('user_id', $user->id)
+                ->whereNotNull('codigo_live')
+                ->orderBy('id')
+                ->pluck('codigo_live')
+                ->filter()
+                ->map(fn ($c) => '#' . ltrim((string) $c, '#'))
+                ->values()
+                ->all();
+
+            $pecasTxt = '';
+            if (count($codes) === 1) {
+                $pecasTxt = " (peça {$codes[0]})";
+            } elseif (count($codes) > 1) {
+                $pecasTxt = ' (peças ' . implode(', ', $codes) . ')';
+            }
+
+            $rawName = trim((string) ($user->name ?: ''));
+            $cleanFirst = preg_match('/\p{L}{2,}/u', $rawName, $nameMatch) ? $nameMatch[0] : '';
+            $saudacao = $cleanFirst !== '' ? "Oi {$cleanFirst}" : 'Oi';
+
+            $text = "✅ {$saudacao}! Recebemos seu contato e já vinculamos o seu perfil @{$linkedHandle} à sua sacolinha da live{$pecasTxt}! 💖🛍️";
+
+            $res = $cloud->sendText($toWaId, $text, false);
+            $normTo = \App\Services\Whatsapp\MetaWhatsappCloudService::normalizeBrazilPhone($toWaId);
+
+            DB::table('whatsapp_messages')->insert([
+                'user_id'           => $user->id,
+                'live_id'           => $liveId,
+                'direction'         => 'outbound',
+                'status'            => !empty($res['success']) ? 'sent' : 'failed',
+                'message_sid'       => $res['wamid'] ?? null,
+                'account_sid'       => 'meta_cloud',
+                'from'              => 'meta:' . $cloud->getPhoneNumberId(),
+                'to'                => 'whatsapp:+' . $normTo,
+                'body'              => $text,
+                'num_media'         => 0,
+                'message_type'      => 'chat',
+                'wa_id'             => $normTo,
+                'failed_reason'     => !empty($res['success']) ? null : mb_substr((string) ($res['error'] ?? 'Erro envio'), 0, 250),
+                'raw_payload'       => json_encode($res['raw'] ?? $res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'created_at'        => now(),
+                'updated_at'        => now(),
+                'status_updated_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('LiveChatOutboundService::sendWhatsappAutoLinkConfirmation erro: ' . $e->getMessage());
         }
     }
 
@@ -560,13 +776,13 @@ class LiveChatOutboundService
         }
 
         $throttleKey = "ig_dm_poll_throttle:{$live->id}";
-        if (!Cache::add($throttleKey, 1, now()->addSeconds(12))) {
+        if (!Cache::add($throttleKey, 1, now()->addSeconds(18))) {
             return ['polled' => false, 'reason' => 'throttled'];
         }
 
         try {
             $igService = app(\App\Services\Instagram\InstagramService::class);
-            $res = $igService->fetchRecentDirectMessages(10);
+            $res = $igService->fetchRecentDirectMessages(8);
 
             if (empty($res['success'])) {
                 if (!empty($res['needs_reconnect'])) {
@@ -699,6 +915,14 @@ class LiveChatOutboundService
 
     protected function formatBrazilPhoneDisplay(string $digits): string
     {
+        $digits = preg_replace('/\D+/', '', $digits);
+        if (str_starts_with($digits, '55') && strlen($digits) >= 12) {
+            $digits = substr($digits, 2);
+        }
+        // Celular brasileiro vindo da Meta/WhatsApp sem o 9º dígito (ex: 3187148103 -> 31987148103)
+        if (strlen($digits) === 10 && in_array($digits[2], ['6', '7', '8', '9'], true)) {
+            $digits = substr($digits, 0, 2) . '9' . substr($digits, 2);
+        }
         if (strlen($digits) === 11) {
             return sprintf('(%s) %s-%s', substr($digits, 0, 2), substr($digits, 2, 5), substr($digits, 7));
         }
