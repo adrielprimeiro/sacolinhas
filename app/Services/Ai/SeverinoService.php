@@ -238,6 +238,7 @@ class SeverinoService
             "  5. Maiores Sacolinhas em Aberto / Quem está acumulando peças: Use `top_sacolinhas_acumuladas`.\n" .
             "  6. Saúde do Clube Mania / Total de Assinantes / MRR / Inadimplência: Use `resumo_clube_mania`.\n" .
             "  7. Desapegos do Mês / Compras de Peças / Payout a Pagar às Fornecedoras: Use `resumo_desapegos_periodo`.\n" .
+            "  8. Histórico, Soma ou Média Anual/Mensal de uma Categoria Financeira (ex: Pró-labore, Frete, Aluguel, Fornecedores, Energia, etc.): Use SEMPRE `historico_categoria_financeira`! NUNCA responda com valores orçados (`orcamentos`) quando o usuário perguntar quanto gastou, pagou ou qual a média de uma categoria — apresente SEMPRE os valores REALIZADOS/PAGOS (`movimentacoes`), informando quantos meses efetivamente tiveram movimentação no período (ex: 8 meses) e mostrando tanto a divisão por 12 quanto a média real pelos meses com movimento.\n" .
             "REGRAS CONCEITUAIS DO MÓDULO FINANCEIRO E CONCILIAÇÃO:\n" .
             "- REGRAS PADRÃO DE CONCILIAÇÃO BANCÁRIA (`regras_conciliacao`):\n" .
             "  1. Ficam salvas em formato JSON na tabela `configuracoes` onde `chave = 'regras_conciliacao'`.\n" .
@@ -396,6 +397,24 @@ class SeverinoService
                                     "description" => "Opcional. Mês no formato YYYY-MM (ex: 2026-11). Se vazio, usa o mês atual."
                                 ]
                             ]
+                        ]
+                    ],
+                    [
+                        "name" => "historico_categoria_financeira",
+                        "description" => "Retorna o histórico mensal REALIZADO (efetivamente pago/recebido na tabela `movimentacoes`), lançamentos pendentes e valores orçados (`orcamentos`) de uma categoria financeira específica (ex: 'Pro labore', 'Pró-labore', 'Frete', 'Aluguel', 'Fornecedor', 'Devoluções') ao longo de um ano ou últimos 12 meses. Calcula automaticamente a soma total realizada, a média dividida por 12 meses e a média pelos meses que efetivamente tiveram movimentação. Use SEMPRE que perguntarem soma, total anual, média mensal ou histórico de qualquer categoria de despesa ou receita.",
+                        "parameters" => [
+                            "type" => "OBJECT",
+                            "properties" => [
+                                "categoria" => [
+                                    "type" => "STRING",
+                                    "description" => "Nome ou parte do nome da categoria financeira (ex: 'pro labore', 'frete', 'aluguel', 'fornecedor')."
+                                ],
+                                "ano" => [
+                                    "type" => "INTEGER",
+                                    "description" => "Opcional. Ano desejado (ex: 2026). Se omitido, usa o ano atual."
+                                ]
+                            ],
+                            "required" => ["categoria"]
                         ]
                     ],
                     [
@@ -1269,7 +1288,7 @@ class SeverinoService
                     }
 
                     // Incentivo para ferramentas da suíte de gestão executiva
-                    if (in_array($name, ['resumo_fluxo_caixa_mes', 'listar_contas_a_receber', 'comparativo_lives_recentes', 'resumo_envios_pendentes', 'top_sacolinhas_acumuladas', 'resumo_clube_mania', 'resumo_desapegos_periodo']) && empty($resultado['erro'])) {
+                    if (in_array($name, ['resumo_fluxo_caixa_mes', 'historico_categoria_financeira', 'listar_contas_a_receber', 'comparativo_lives_recentes', 'resumo_envios_pendentes', 'top_sacolinhas_acumuladas', 'resumo_clube_mania', 'resumo_desapegos_periodo']) && empty($resultado['erro'])) {
                         $resumoDoResultado .= "\n\n[INSTRUÇÃO CRÍTICA DO SISTEMA]: Dados apurados com sucesso! Você DEVE formular e entregar a resposta final completa e formatada em Markdown diretamente ao usuário agora (com tabelas e totalizadores quando aplicável). Não chame ferramentas adicionais e não invente dados fictícios.";
                     }
 
@@ -2054,6 +2073,144 @@ class SeverinoService
                             "variacao_receitas_pct" => $receitasAnt > 0 ? round((($receitas - $receitasAnt) / $receitasAnt) * 100, 1) . "%" : "N/A"
                         ],
                         "top_5_maiores_despesas" => $topCategoriasDespesa
+                    ];
+
+                case "historico_categoria_financeira":
+                    $termoRaw = trim((string)($args["categoria"] ?? ""));
+                    $ano = (int)($args["ano"] ?? date('Y'));
+                    if ($ano < 2020 || $ano > 2100) {
+                        $ano = (int)date('Y');
+                    }
+
+                    if ($termoRaw === "") {
+                        return ["erro" => "Informe o nome da categoria financeira (ex: 'Pro labore', 'Frete', 'Fornecedor')."];
+                    }
+
+                    // Normalização flexível para achar variações (ex: pró-labore vs pro labore)
+                    $termoSemHifen = str_replace(['-', '_'], ' ', $termoRaw);
+                    $termoLimpo = preg_replace('/[^a-zA-Z0-9\s]/u', '', iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $termoSemHifen) ?: $termoSemHifen);
+                    $palavras = array_values(array_filter(explode(' ', trim($termoLimpo)), fn($w) => strlen($w) >= 3));
+
+                    $todasCats = DB::table('classificacao_financeira')->get();
+                    $matchedIds = [];
+                    $matchedNomes = [];
+
+                    foreach ($todasCats as $cat) {
+                        $nomeNorm = preg_replace('/[^a-zA-Z0-9\s]/u', '', iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', str_replace(['-', '_'], ' ', $cat->nome)) ?: $cat->nome);
+                        $match = stripos($cat->nome, $termoRaw) !== false || stripos($nomeNorm, $termoLimpo) !== false;
+                        if (!$match && !empty($palavras)) {
+                            $todasBatem = true;
+                            foreach ($palavras as $p) {
+                                if (stripos($nomeNorm, $p) === false) {
+                                    $todasBatem = false;
+                                    break;
+                                }
+                            }
+                            $match = $todasBatem;
+                        }
+                        if ($match) {
+                            $matchedIds[] = $cat->id;
+                            $matchedNomes[] = "{$cat->nome} (ID {$cat->id})";
+                        }
+                    }
+
+                    if (empty($matchedIds)) {
+                        return ["erro" => "Nenhuma categoria financeira encontrada para '{$termoRaw}'."];
+                    }
+
+                    // Inclui categorias filhas caso alguma categoria encontrada seja sintética (pai)
+                    $filhas = DB::table('classificacao_financeira')->whereIn('id_pai', $matchedIds)->get();
+                    foreach ($filhas as $f) {
+                        if (!in_array($f->id, $matchedIds)) {
+                            $matchedIds[] = $f->id;
+                            $matchedNomes[] = "{$f->nome} (ID {$f->id})";
+                        }
+                    }
+
+                    // 1. Realizado/Pago (movimentacoes) mês a mês no ano
+                    $movs = DB::table('movimentacoes as m')
+                        ->join('lancamentos as l', 'l.id', '=', 'm.lancamento_id')
+                        ->whereIn('l.classificacao_financeira_id', $matchedIds)
+                        ->whereYear('m.data_pagamento', $ano)
+                        ->select(
+                            DB::raw("DATE_FORMAT(m.data_pagamento, '%Y-%m') as mes"),
+                            DB::raw("COUNT(*) as qtd"),
+                            DB::raw("ROUND(SUM(m.valor_pago), 2) as total_pago")
+                        )
+                        ->groupBy('mes')
+                        ->orderBy('mes')
+                        ->get()
+                        ->keyBy('mes');
+
+                    // 2. Orçado/Previsto (orcamentos) mês a mês no ano
+                    $orcs = DB::table('orcamentos')
+                        ->whereIn('classificacao_financeira_id', $matchedIds)
+                        ->whereYear('periodo', $ano)
+                        ->select(
+                            DB::raw("DATE_FORMAT(periodo, '%Y-%m') as mes"),
+                            DB::raw("ROUND(SUM(valor_previsto), 2) as total_orcado")
+                        )
+                        ->groupBy('mes')
+                        ->orderBy('mes')
+                        ->get()
+                        ->keyBy('mes');
+
+                    // 3. Pendentes (lancamentos não pagos e não cancelados no ano)
+                    $pendentesTotal = (float)DB::table('lancamentos')
+                        ->whereIn('classificacao_financeira_id', $matchedIds)
+                        ->whereYear('data_vencimento', $ano)
+                        ->whereIn('status', ['pendente', 'pago_parcial'])
+                        ->sum('valor_total');
+
+                    $mesesDetalhados = [];
+                    $somaRealizado = 0.0;
+                    $somaOrcado = 0.0;
+                    $mesesComRealizado = 0;
+
+                    for ($m = 1; $m <= 12; $m++) {
+                        $ym = sprintf('%04d-%02d', $ano, $m);
+                        $pago = isset($movs[$ym]) ? (float)$movs[$ym]->total_pago : 0.0;
+                        $qtd = isset($movs[$ym]) ? (int)$movs[$ym]->qtd : 0;
+                        $orc = isset($orcs[$ym]) ? (float)$orcs[$ym]->total_orcado : 0.0;
+
+                        if ($pago > 0) {
+                            $mesesComRealizado++;
+                        }
+                        $somaRealizado += $pago;
+                        $somaOrcado += $orc;
+
+                        if ($pago > 0 || $orc > 0) {
+                            $mesesDetalhados[] = [
+                                "mes" => $ym,
+                                "realizado_pago" => round($pago, 2),
+                                "realizado_formatado" => "R$ " . number_format($pago, 2, ',', '.'),
+                                "qtd_pagamentos" => $qtd,
+                                "orcado_previsto" => round($orc, 2),
+                                "orcado_formatado" => "R$ " . number_format($orc, 2, ',', '.')
+                            ];
+                        }
+                    }
+
+                    $mediaPor12 = round($somaRealizado / 12, 2);
+                    $mediaMesesComMov = $mesesComRealizado > 0 ? round($somaRealizado / $mesesComRealizado, 2) : 0.0;
+
+                    return [
+                        "ano" => $ano,
+                        "termo_buscado" => $termoRaw,
+                        "categorias_encontradas" => $matchedNomes,
+                        "realizado_total_ano" => round($somaRealizado, 2),
+                        "realizado_total_formatado" => "R$ " . number_format($somaRealizado, 2, ',', '.'),
+                        "meses_com_movimentacao" => $mesesComRealizado,
+                        "media_dividida_por_12" => $mediaPor12,
+                        "media_dividida_por_12_formatada" => "R$ " . number_format($mediaPor12, 2, ',', '.'),
+                        "media_real_meses_com_movimentacao" => $mediaMesesComMov,
+                        "media_real_meses_formatada" => "R$ " . number_format($mediaMesesComMov, 2, ',', '.'),
+                        "lancamentos_pendentes_no_ano" => "R$ " . number_format($pendentesTotal, 2, ',', '.'),
+                        "orcado_total_ano" => round($somaOrcado, 2),
+                        "orcado_total_formatado" => "R$ " . number_format($somaOrcado, 2, ',', '.'),
+                        "orcado_dividido_por_12" => "R$ " . number_format($somaOrcado / 12, 2, ',', '.'),
+                        "detalhamento_mensal" => $mesesDetalhados,
+                        "instrucao_apresentacao" => "Apresente PRIMEIRO os valores REALIZADOS (efetivamente pagos), mostrando a tabela mês a mês, o Total Pago no ano, a divisão por 12 meses E a média real pelos {$mesesComRealizado} meses com movimentação. Mencione o valor orçado apenas como referência comparativa secundária."
                     ];
 
                 case "listar_contas_a_receber":
